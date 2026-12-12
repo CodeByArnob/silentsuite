@@ -22,10 +22,11 @@ TOTP_SECRET_BYTES = 20
 TOTP_DIGITS = 6
 TOTP_PERIOD_SECONDS = 30
 RECOVERY_CODE_COUNT = 10
-# 26 Crockford-base32 characters carry 130 bits, satisfying the 128-bit
-# target without ambiguous characters.
-RECOVERY_CODE_LENGTH = 26
+# 16 Crockford-base32 characters carry 80 bits.  That is far beyond offline
+# brute force for a single-use code while remaining practical to copy by hand.
+RECOVERY_CODE_LENGTH = 16
 _RECOVERY_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_RECOVERY_TRANSLATION = str.maketrans({"O": "0", "I": "1", "L": "1"})
 
 
 def decode_encryption_key(value: str | None) -> bytes:
@@ -81,7 +82,7 @@ def verify_totp(secret: bytes, code: str, *, now: float | None = None, skew_step
 
 
 def generate_recovery_code() -> str:
-    raw = int.from_bytes(secrets.token_bytes(17), "big") >> 6
+    raw = int.from_bytes(secrets.token_bytes(10), "big")
     return "".join(_RECOVERY_ALPHABET[(raw >> (5 * index)) & 31] for index in range(RECOVERY_CODE_LENGTH - 1, -1, -1))
 
 
@@ -89,15 +90,31 @@ def generate_recovery_codes() -> list[str]:
     return [generate_recovery_code() for _ in range(RECOVERY_CODE_COUNT)]
 
 
+def format_recovery_code(code: str) -> str:
+    """Group the stored form for display: ``ABCD-EFGH-IJKL-MNOP``."""
+    normalized = normalize_recovery_code(code)
+    return "-".join(normalized[index : index + 4] for index in range(0, len(normalized), 4))
+
+
 def normalize_recovery_code(value: str) -> str:
-    return "".join(char for char in value.upper() if char not in " -")
+    # Crockford base32 treats O/0 and I/L/1 as the same symbol.  Accepting the
+    # visually similar forms is important for codes typed from paper.
+    return "".join(char for char in value.upper().translate(_RECOVERY_TRANSLATION) if char not in " -")
 
 
 def recovery_code_hash(code: str) -> str:
     normalized = normalize_recovery_code(code)
     if len(normalized) != RECOVERY_CODE_LENGTH or any(char not in _RECOVERY_ALPHABET for char in normalized):
         raise ValueError("Invalid recovery code format.")
-    # Codes carry enough entropy that a SHA-256 lookup digest is safe and lets
-    # the database atomically locate and consume one code. It is never used
-    # for a user-selected password.
+    # Codes carry 80 bits of entropy.  A SHA-256 lookup digest is safe at that
+    # size and lets the database atomically locate and consume one code.  It is
+    # never used for a user-selected password, so a password KDF is unnecessary.
     return hashlib.sha256(normalized.encode("ascii")).hexdigest()
+
+
+def generate_enrollment_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

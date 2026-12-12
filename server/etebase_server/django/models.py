@@ -350,8 +350,12 @@ class MfaState(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_state")
     totp_secret = models.BinaryField(null=True, blank=True)
     encryption_key_version = models.PositiveSmallIntegerField(default=1)
-    enabled_at = models.DateTimeField(null=True, blank=True)
+    totp_enabled_at = models.DateTimeField(null=True, blank=True)
     last_accepted_totp_step = models.BigIntegerField(null=True, blank=True)
+    # A pending enrollment is not an active factor until the first code is
+    # confirmed.  The expiry keeps abandoned setup secrets from living forever.
+    totp_pending_expires_at = models.DateTimeField(null=True, blank=True)
+    enrollment_token_hash = models.CharField(max_length=64, null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -362,12 +366,19 @@ class MfaRecoveryCode(models.Model):
     """A recovery code digest. The code itself is intentionally never stored."""
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_recovery_codes")
-    code_hash = models.CharField(max_length=128, unique=True)
+    code_hash = models.CharField(max_length=128)
     batch_id = models.UUIDField(default=uuid.uuid4, db_index=True)
     created_at = models.DateTimeField(default=timezone.now)
     consumed_at = models.DateTimeField(null=True, blank=True)
 
     objects: models.manager.BaseManager["MfaRecoveryCode"]
+
+    class Meta:
+        constraints = [
+            # Recovery codes are looked up together with the user from the
+            # pending challenge, so uniqueness is a per-account property.
+            models.UniqueConstraint(fields=["user", "code_hash"], name="mfa_recovery_code_user_hash_uniq"),
+        ]
 
 
 class MfaPendingLogin(models.Model):
@@ -377,9 +388,41 @@ class MfaPendingLogin(models.Model):
     challenge_hash = models.CharField(max_length=64, unique=True)
     expires_at = models.DateTimeField(db_index=True)
     consumed_at = models.DateTimeField(null=True, blank=True)
+    # The login response's refreshable flag must survive the second step so
+    # /mfa/verify/ returns exactly the token shape the caller asked for.
+    refreshable = models.BooleanField(default=False)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     objects: models.manager.BaseManager["MfaPendingLogin"]
+
+
+class MfaRateLimitEvent(models.Model):
+    """A single failed MFA verification, used for account and source throttling.
+
+    No factor value or challenge secret is stored.  ``ip_hash`` is a keyed
+    digest so an operator reading the table cannot recover source addresses.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="mfa_rate_limit_events",
+    )
+    scope = models.CharField(max_length=32)
+    ip_hash = models.CharField(max_length=64, null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    objects: models.manager.BaseManager["MfaRateLimitEvent"]
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["scope", "user", "created_at"], name="mfa_rl_scope_user_time"),
+            models.Index(fields=["scope", "ip_hash", "created_at"], name="mfa_rl_scope_ip_time"),
+        ]
 
 
 def sha256_hex(value: t.Union[str, bytes]) -> str:

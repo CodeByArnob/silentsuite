@@ -70,11 +70,6 @@ services:
       # Neither covers the installation-owner login or the Django admin panel.
       ETEBASE_MAX_AUTH_REQUEST_BYTES: ${ETEBASE_MAX_AUTH_REQUEST_BYTES:-65536}
       ETEBASE_MAX_REQUEST_BYTES: ${ETEBASE_MAX_REQUEST_BYTES:-67108864}
-      # Multi-factor authentication (see the self-hosting configuration docs).
-      # Enrollment stays off unless enabled; the key encrypts TOTP secrets and
-      # must be backed up with the database.
-      ETEBASE_MFA_ENROLLMENT_ENABLED: ${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}
-      ETEBASE_MFA_ENCRYPTION_KEY: ${ETEBASE_MFA_ENCRYPTION_KEY:-}
     volumes:
       - server_data:/data
       - ./success.html:/app/etebase_server/templates/success.html:ro

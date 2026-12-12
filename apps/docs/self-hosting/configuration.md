@@ -17,6 +17,8 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `TRUSTED_PROXY_IPS` | No | `127.0.0.1` | Comma-separated reverse proxy IPs allowed to set `X-Forwarded-*` headers. Prefer exact addresses. CIDR subnets are also accepted, but trusting an address or subnet is only safe if nothing except your proxy can reach the server from it. Never use `*`. The installer writes `127.0.0.1,docker-gateway`: `docker-gateway` is the Docker network gateway a proxy on the host connects from through the `127.0.0.1` port, looked up each time the server starts. Remove it if you publish the port on any other address. |
 | `ETEBASE_MAX_AUTH_REQUEST_BYTES` | No | `65536` | Largest request body, in bytes, accepted for sign-up, login, password change and billing-link requests. Allowed range: `65536` to `1073741824`. |
 | `ETEBASE_MAX_REQUEST_BYTES` | No | `67108864` | Largest request body, in bytes, accepted for the app's other sync API requests (collections, items, members and invitations), including sync batches and attachment uploads. Allowed range: `1048576` to `1073741824`. |
+| `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` | Allows accounts to enroll a TOTP second factor. Turning this off does not disable enforcement for accounts that already enrolled. |
+| `ETEBASE_MFA_ENCRYPTION_KEY` | For MFA | -- | Base64url-encoded 32-byte key used to encrypt TOTP secrets at rest. Generate it once, back it up with the database, and never commit it. |
 
 After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `SERVER_PORT`), recreate the server container:
 
@@ -31,6 +33,21 @@ docker compose up -d --force-recreate server
 - A 413 page from your reverse proxy: raise the proxy's own limit, for example `client_max_body_size` in nginx, to at least the server limit you need.
 
 These settings apply only to the app's sync API listed above. They do not cover the installation-owner login or the Django `/admin/` panel. They limit how many bytes the server accepts per request; they do not limit the server's total memory use.
+
+## Multi-factor authentication
+
+MFA is opt-in per server and per account. To allow users to enroll a TOTP authenticator app, generate an encryption key, add both values to `.env`, and recreate the server:
+
+```bash
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+```
+
+```bash
+ETEBASE_MFA_ENROLLMENT_ENABLED=true
+ETEBASE_MFA_ENCRYPTION_KEY=<generated-key>
+```
+
+Once an account has confirmed a second factor, every sign-in requires it regardless of `ETEBASE_MFA_ENROLLMENT_ENABLED`; the flag only controls new enrollment. The server never stores TOTP secrets in plaintext. Back up `ETEBASE_MFA_ENCRYPTION_KEY` together with the database: without it, enrolled accounts cannot complete sign-in, and restoring the database alone is not enough. Changing the key is not a supported rotation yet; existing secrets are encrypted with the key that created them.
 
 `SUPER_USER` and `SUPER_PASS` are creation-only. When both are set, the container creates a Django admin login at startup only if no user with that username exists yet. Editing `SUPER_PASS` in `.env` and recreating the container does not change an existing user's password, and choosing a new `SUPER_USER` creates an additional login without renaming or retiring the existing one. To change an existing admin password, run the reset command against the existing username (replace `admin` with your actual admin username if it differs):
 

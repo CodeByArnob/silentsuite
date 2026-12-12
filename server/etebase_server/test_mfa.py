@@ -39,11 +39,14 @@ def test_mfa_key_must_be_a_32_byte_base64url_value():
         mfa.decode_encryption_key("invalid")
 
 
-def test_recovery_codes_are_128_bit_unique_and_normalized():
+def test_recovery_codes_are_80_bit_unique_and_normalized():
     codes = mfa.generate_recovery_codes()
     assert len(codes) == mfa.RECOVERY_CODE_COUNT
     assert len(set(codes)) == len(codes)
-    assert all(len(code) == 26 for code in codes)
-    assert mfa.recovery_code_hash(codes[0]) == mfa.recovery_code_hash(f"{codes[0][:13]}-{codes[0][13:].lower()}")
+    assert all(len(code) == 16 for code in codes)
+    assert mfa.format_recovery_code(codes[0]).count("-") == 3
+    assert mfa.recovery_code_hash(codes[0]) == mfa.recovery_code_hash(f"{codes[0][:8]}-{codes[0][8:].lower()}")
+    # Crockford base32 treats these glyphs as the same symbol.
+    assert mfa.normalize_recovery_code("OIL0") == "0110"
     with pytest.raises(ValueError):
         mfa.recovery_code_hash("abcd")

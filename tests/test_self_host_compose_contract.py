@@ -38,6 +38,8 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "TRUSTED_PROXY_IPS",
     "ETEBASE_MAX_AUTH_REQUEST_BYTES",
     "ETEBASE_MAX_REQUEST_BYTES",
+    "ETEBASE_MFA_ENROLLMENT_ENABLED",
+    "ETEBASE_MFA_ENCRYPTION_KEY",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).

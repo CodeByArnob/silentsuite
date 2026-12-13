@@ -25,10 +25,11 @@ COMMITTED = (201, 204)
 
 
 class ShareError(Exception):
-    def __init__(self, status, code):
+    def __init__(self, status, code, *, retry=None):
         super().__init__(code)
         self.status = status
         self.code = code
+        self.retry = retry
 
 
 def missing():

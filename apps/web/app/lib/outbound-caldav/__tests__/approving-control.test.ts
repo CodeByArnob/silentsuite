@@ -163,3 +163,30 @@ it('leaves an uncertain finish for reconciliation and never continues in a chang
   await expect(pair()).rejects.toThrow()
   expect(actions).toEqual(['/pairings/prepare'])
 })
+
+it('never revokes a reused approval and refuses reordered mixed sources even with matching DAV paths', async () => {
+  const { ExistingApprovalError } = await import('../approval')
+  const { pair, actions, client, responses, review, expiresAt } = pairingFixture()
+  approval.write.mockRejectedValueOnce(new ExistingApprovalError())
+  await expect(pair()).rejects.toBeInstanceOf(ExistingApprovalError)
+  expect(actions).toEqual(['/pairings/prepare'])
+  expect(approval.remove).not.toHaveBeenCalled()
+
+  const task = { uid: 'tasks', kind: 'tasks' } as const
+  const ordered = { ...share, sources: [...share.sources, task], accessLevel: 'read_write' as const }
+  const decision = () => client.approvePairing({ ...review, userCode, kinds: ['notes', 'tasks'] }, ordered)
+  const mixed = { ...prepared, accessLevel: 'read_write', sourceToken: 'combined', sources: [
+    ...prepared.sources, { ...task, token: 'task-token', davPath: `/outbound-caldav/calendars/${id}/tasks-2/` },
+  ] }
+  responses['/pairings/prepare'] = () => Response.json({
+    expiresAt, grant: { ...mixed, sourceUid: task.uid, sources: [
+      { ...mixed.sources[1], davPath: `/outbound-caldav/calendars/${id}/tasks-1/` },
+      { ...mixed.sources[0], davPath: `/outbound-caldav/notes/${id}/notes-2/` },
+    ] },
+  }, { status: 201 })
+  await expect(decision()).rejects.toThrow()
+  expect(approval.write).toHaveBeenCalledTimes(1)
+  responses['/pairings/prepare'] = () => Response.json({ expiresAt, grant: mixed }, { status: 201 })
+  await expect(decision()).resolves.toEqual({ grantId: id, finished: true })
+  expect(approval.write.mock.calls[1]![0]).toMatchObject({ accessLevel: 'read_write', sources: ordered.sources })
+})

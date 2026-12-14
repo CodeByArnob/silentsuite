@@ -646,6 +646,11 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
   useEffect(() => { if (automatic && enabled) setListed(automatic) }, [automatic, enabled])
   const [calendarList, setCalendarList] = useState<ListedGrant[]>()
   useEffect(() => { if (calendarGrants && enabled) setCalendarList(calendarGrants) }, [calendarGrants, enabled])
+  useEffect(() => {
+    if (enabled) return
+    setListed(undefined)
+    setCalendarList(undefined)
+  }, [enabled])
   const [manualPairing, setManualPairing] = useState(false)
   const [pairingRound, setPairingRound] = useState(0)
   const { waiting, failed } = useWaitingPairings(session, pairing || manualPairing, refresh, pairingRound, setListed)

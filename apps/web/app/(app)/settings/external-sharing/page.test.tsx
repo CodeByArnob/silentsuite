@@ -1200,6 +1200,25 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
 })
 
+it('clears both automatic lists on toggle-off and still allows manual listing', async () => {
+  const { routes, state } = useAgentFetch()
+  routes['/capability'] = () => Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'], agentPairing: true })
+  routes['/grants-v2'] = () => Response.json({ grants: [
+    { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 },
+  ] })
+  state.grants = [pairedGrant]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/, undefined, { timeout: 4000 })
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByText('My desk')).toBeNull()
+  expect(screen.queryByText(/Unavailable share cfed0667/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/)
+})
+
 it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [{ ...waiting, state: 'preparing' }]

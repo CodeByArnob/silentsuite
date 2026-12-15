@@ -536,7 +536,7 @@ describe('a page opened inside the app is kept in "app-shell"', () => {
     expect(contents()['app-shell'] ?? {}).toEqual({})
   })
 
-  it('takes every page of the signed-in app except /admin, and no sign-in page, like the "app-shell" route', async () => {
+  it('takes every page of the signed-in app except the root redirect and /admin, and no sign-in page', async () => {
     const pages = (dir: string): string[] => readdirSync(path.join(__dirname, dir), { recursive: true, encoding: 'utf8' })
       .filter((file) => path.basename(file) === 'page.tsx')
       .map((file) => '/' + path.dirname(file).split(path.sep).filter((part) => part !== '.' && !/^\(.*\)$/.test(part)).join('/'))
@@ -547,7 +547,7 @@ describe('a page opened inside the app is kept in "app-shell"', () => {
     }
     const app = pages('app/(app)')
     expect(app).toEqual(expect.arrayContaining(['/', '/notes', '/admin']))
-    for (const pathname of app) expect([pathname, await kept(pathname)]).toEqual([pathname, pathname !== '/admin'])
+    for (const pathname of app) expect([pathname, await kept(pathname)]).toEqual([pathname, pathname !== '/' && pathname !== '/admin'])
     const signIn = pages('app/(auth)')
     expect(signIn).toContain('/login')
     for (const pathname of signIn) expect([pathname, await kept(pathname)]).toEqual([pathname, false])

@@ -633,7 +633,11 @@ export async function readOutstanding(
   guard: OfflineQueueAccountGuard,
 ): Promise<QueueEntry[]> {
   if (!guard) throw new AccountBoundaryChangedError()
-  const entries = await getAll(guard)
+  const entries = await getAll(guard).catch(error => {
+    // At this boundary an abort is a local read failure, never a cancelled fetch.
+    if (error?.name === 'AbortError') throw new DOMException('Queue read interrupted', 'UnknownError')
+    throw error
+  })
   assertGuard(guard)
   return entries.filter((entry) => isOutstandingFor(entry, key, guard))
 }
@@ -837,6 +841,14 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
 }
 
 /** Held sealed custody and legacy entries (#744): kept on this device until the user acts. */
+export function queueCounts(entries: QueueEntry[]) {
+  return {
+    pendingQueueCount: entries.filter(isReplayEligible).length,
+    failedQueueCount: entries.filter(isOrdinaryFailed).length,
+    heldQueueCount: entries.filter(entry => (entry.sealed && entry.held) || isLegacyEntry(entry)).length,
+  }
+}
+
 export async function getHeldCount(guard: OfflineQueueAccountGuard): Promise<number> {
   const entries = await getAll(guard)
   assertGuard(guard)

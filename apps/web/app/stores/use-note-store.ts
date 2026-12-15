@@ -818,7 +818,7 @@ async function runNoteCopy(
         // An earlier revision this tab sent: the current text goes onto it as an edit of that
         // revision. Text the copy already holds here (typing in it, or its own failed save)
         // is never replaced.
-        if (hasUnsavedNoteText(copyId)) return failed('unconfirmed')
+        if (isNoteSaveClosing(copyId) || hasUnsavedNoteText(copyId)) return failed('unconfirmed')
         // The revision holds the text it was sent with, which the server just returned.
         const sentText = ours.text ?? { title: upload.title, content: upload.content }
         const carried: HeldNoteDraft = { draft: { title, content }, base: { ...sentText, revision: ours.revision } }

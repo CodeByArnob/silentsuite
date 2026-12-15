@@ -225,6 +225,18 @@ function noteWriteAccepted(id: string, committed: string | null, older: (string 
   return new Set(superseded)
 }
 
+// A replay may land without a reply. Only retire its proved revision once a later
+// attempt succeeds, since a failed request alone proves no change on the server.
+const replayProofs = new Map<string, { epoch: number; revisions: string[] }>()
+
+export function rememberNoteReplayProof(id: string, revision: string): void {
+  const prior = replayProofs.get(id)
+  const revisions = prior && isCurrentAccountEpoch(prior.epoch) ? prior.revisions : []
+  if (!revisions.includes(revision)) revisions.push(revision)
+  if (revisions.length > MAX_SUPERSEDED_REVISIONS) revisions.shift()
+  replayProofs.set(id, { epoch: getAccountEpoch(), revisions })
+}
+
 /** How many replayed writes of each note the server accepted in this tab; only compared with an earlier count. */
 const replayedNoteWrites = new Map<string, number>()
 
@@ -234,6 +246,9 @@ const replayedNoteWrites = new Map<string, number>()
  * list not loaded yet): a row read before the edit would then leave the note out of the list.
  */
 export function noteReplayAccepted(id: string, committed: string | null, older: (string | null | undefined)[]): void {
+  const proofs = replayProofs.get(id)
+  replayProofs.delete(id)
+  if (proofs && isCurrentAccountEpoch(proofs.epoch)) older = [...proofs.revisions, ...older]
   if (committed !== null && !useNoteStore.getState().notes.some((n) => n.id === id)) return
   if (committed !== null) replayedNoteWrites.set(id, (replayedNoteWrites.get(id) ?? 0) + 1)
   noteWriteAccepted(id, committed, older)
@@ -956,6 +971,7 @@ export function resetNoteLifecycle(): void {
   heldRecordWrites.clear()
   reopenedHeldRows.clear()
   ownNoteWrites.clear()
+  replayProofs.clear()
   heldTextReopen = null
   // The preview keeps the last body it parsed in time, the last body the reader chose
   // to format anyway and the last one whose forced parse failed: all decrypted text.

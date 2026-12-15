@@ -4961,6 +4961,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!await proves(child)) return hold('base-changed')
           const provedRevision = core.savedRevisionOf(child)
           if (!provedRevision) throw new ReplayNotConfirmedError('Sealed custody target revision is unknown')
+          if (kind === 'note') {
+            const { rememberNoteReplayProof } = await import('@/app/stores/use-note-store')
+            assertOfflineQueueAccountGuard(guard, get())
+            rememberNoteReplayProof(itemUid, provedRevision)
+          }
           // After the proof, right before the write: this exact record must still be the item's
           // only, unheld custody at this revision. A successor that replaced it, or was already
           // written and acknowledged meanwhile, is never overwritten by these older bytes.

@@ -5,7 +5,7 @@ import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { useEffect, useState } from 'react'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { loadUsage } from '@/app/lib/hosted-plan-api'
-import { editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { cacheFreeChoices, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
@@ -15,6 +15,14 @@ import { COLLECTION_LABELS, COLLECTION_TYPES, collectionName } from '@/app/(app)
 export function FreePlanSync() {
   const plan = useAuthStore(s => s.hostedPlan)
   const account = useEtebaseStore(s => s.account)
+  const fingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const initialized = useEtebaseStore(s => s.isInitialized)
+  const selection = useFreeSelection()
+  useEffect(() => {
+    if (initialized && fingerprint && plan === 'free') {
+      void cacheFreeChoices(fingerprint, selection).catch(() => undefined)
+    }
+  }, [fingerprint, initialized, plan, selection])
   // The sync engine replaces collection objects on every item refresh. Recheck
   // the allowance only when the membership changes.
   const membership = useEtebaseStore(s => Object.values(s.collections).flatMap(rows => rows.map(c => c.uid)).sort().join(','))

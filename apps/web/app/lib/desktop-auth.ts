@@ -11,6 +11,7 @@ const FRESH_PROOF_DELAY_MS = 1_100
 export const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 export interface DesktopAdmission {
+  free?: boolean
   server: string
   accountId: string
   rememberDevice: boolean

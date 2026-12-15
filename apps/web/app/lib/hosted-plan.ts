@@ -83,3 +83,33 @@ export function parseNoteChoice(content: string) {
     || typeof value.revision !== 'string' || !value.revision) throw new Error('Invalid encrypted choice')
   return { notes: value.notes as string[], noteRevision: value.revision as string }
 }
+
+const OFFLINE_CHOICES = 'hosted-choices-v1'
+
+// Only the encrypted account cache receives UIDs. It is cleared with the
+// account, and the payload itself binds the choices to the restored key.
+export async function cacheFreeChoices(fingerprint: string, selection: Selection) {
+  const { usage, notes, noteRevision, epoch } = selection
+  if (!usage || usage.storagePercent === null || epoch !== getAccountEpoch()) return
+  const { putItem } = await import('./data-cache')
+  if (epoch !== getAccountEpoch() || selection !== useFreeSelection.getState()) return
+  await putItem({
+    collectionType: 'preferences', collectionUid: OFFLINE_CHOICES, itemUid: OFFLINE_CHOICES,
+    lastModified: Date.now(), content: JSON.stringify({ fingerprint, usage, notes, noteRevision }),
+  }, epoch)
+}
+
+export async function restoreFreeChoices(fingerprint: string, epoch: number) {
+  const { getItemsByType } = await import('./data-cache')
+  const rows = await getItemsByType('preferences')
+  const row = rows.find(item => item.itemUid === OFFLINE_CHOICES && item.collectionUid === OFFLINE_CHOICES)
+  if (!row || epoch !== getAccountEpoch() || currentUsage()) return
+  const stored = JSON.parse(row.content)
+  if (stored?.fingerprint !== fingerprint) return
+  const usage = parseFreeUsage({ ...stored.usage, plan: 'free' })
+  if (!usage) return
+  const choice = stored.notes === null ? null : parseNoteChoice(NOTE_CHOICE_PREFIX + JSON.stringify({
+    notes: stored.notes, revision: stored.noteRevision,
+  }))
+  useFreeSelection.setState({ epoch, usage, notes: choice?.notes ?? null, noteRevision: choice?.noteRevision })
+}

@@ -2127,6 +2127,24 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isDegraded()).toBe(false)
     })
 
+    it('keeps only confirmed Free restrictions on a cold offline start, without extending admission', async () => {
+      const key = 'silentsuite-hosted-validation-session'
+      const validatedAt = Date.now() - 10_000
+      sessionStorage.setItem(key, JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt }))
+      seedStore({ user: { id: 'user-1', email: '', isAdmin: false, planId: null } })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'none', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ validatedAt, free: true })
+      seedStore({ user: null, subscriptionStatus: null, hostedPlan: null })
+      secureStore['etebase_session'] = 'fake-session-data'
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, subscriptionStatus: 'billing_unavailable', hostedPlan: 'free' })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'active', hostedPlan: 'premium' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ userId: 'user-1', rememberDevice: false, validatedAt })
+    })
+
     it('restoreSession enters degraded mode on network error with etebase session and validation marker', async () => {
       secureStore['etebase_session'] = 'fake-session-data'
       sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt: Date.now() }))

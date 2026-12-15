@@ -27,6 +27,7 @@ export async function loadUsage(editableCollection?: string, vacate = false): Pr
       body: JSON.stringify({ [clear ? 'vacateCollection' : 'editableCollection']: uid, revision }),
     })
     let conflict = false
+    const priorRevision = currentUsage()?.revision
     if (editableCollection) {
       const previous = currentUsage()
       if (!previous) return false
@@ -43,7 +44,8 @@ export async function loadUsage(editableCollection?: string, vacate = false): Pr
       return false
     }
     const usage = parseFreeUsage({ ...await choices.json(), plan: plan.plan, storagePercent: plan.storagePercent })
-    if (!usage || !current()) return false
+    if (!usage || !current() || (priorRevision !== undefined && usage.revision < priorRevision)) return false
+    if (editableCollection && !conflict && usage.revision === priorRevision) return false
     // Preferences are system data. Use the same writable collection on all devices.
     const target = useEtebaseStore.getState().collections.preferences.map(c => c.uid as string)
       .filter(id => usage.ownedCollections.includes(id)).sort()[0]
@@ -52,7 +54,7 @@ export async function loadUsage(editableCollection?: string, vacate = false): Pr
       if (!current() || confirmed.status !== 204) return false
       const refreshed = await fetch(url + 'selection/', options)
       const checked = refreshed.ok && parseFreeUsage({ ...await refreshed.json(), plan: plan.plan, storagePercent: plan.storagePercent })
-      if (!checked || !current() || !checked.editableCollections.includes(target)) return false
+      if (!checked || !current() || checked.revision <= usage.revision || !checked.editableCollections.includes(target)) return false
       Object.assign(usage, checked)
     }
     useFreeSelection.setState(previous => previous.epoch === epoch ? { usage } : { epoch, usage, notes: null, noteRevision: undefined })

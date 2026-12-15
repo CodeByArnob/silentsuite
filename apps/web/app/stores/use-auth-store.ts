@@ -800,6 +800,7 @@ let hostedActiveTabHeartbeat: number | null = null
 let hostedActiveTabUnloadHooked = false
 
 interface HostedValidationMarker {
+  free?: boolean
   userId: string
   rememberDevice: boolean
   validatedAt: number
@@ -1101,9 +1102,23 @@ function authErrorMessage(err: unknown): string {
   return 'Login failed. Please try again.'
 }
 
+// A cached limit can restrict a validated offline session. It can never
+// grant Premium, restore a session, or extend the validation deadline.
+function rememberFreeLimit(id: string | undefined, free: boolean) {
+  const marker = readHostedValidationMarker()
+  if (!id || !marker || marker.userId !== id || !!marker.free === free) return
+  try {
+    const target = marker.rememberDevice ? localStorage : sessionStorage
+    const key = marker.rememberDevice ? HOSTED_VALIDATION_REMEMBERED_KEY : HOSTED_VALIDATION_SESSION_KEY
+    target.setItem(key, JSON.stringify({ ...marker, free: free || undefined }))
+  } catch { /* The in-memory plan stays authoritative. */ }
+}
+
 function markHostedValidation(userId: string, rememberDevice: boolean) {
   if (typeof window === 'undefined' || !userId) return
+  const previous = readHostedValidationMarker()
   const marker: HostedValidationMarker = { userId, rememberDevice, validatedAt: Date.now() }
+  if (previous?.userId === userId && previous.free === true) marker.free = true
   try {
     if (rememberDevice) {
       localStorage.removeItem(HOSTED_AUTH_INVALIDATED_KEY)
@@ -2134,6 +2149,7 @@ async function readSubscription(
     if (res.ok) {
       const data = await res.json()
       if (!owned()) return discarded()
+      rememberFreeLimit(originalUser?.id, data.hostedPlan === 'free')
       // A read started at or after the expiry claim's own read carries the claim's result.
       set({
         subscriptionStatus: data.status,
@@ -2154,7 +2170,9 @@ async function readSubscription(
     if (!owned()) return discarded()
     const current = get().subscriptionStatus
     if (!current) {
-      set({ subscriptionStatus: 'billing_unavailable', hostedAccess: null, ...clearedAccountNotice })
+      const marker = readHostedValidationMarker()
+      const free = marker?.userId === originalUser?.id && marker?.free === true
+      set({ subscriptionStatus: 'billing_unavailable', hostedAccess: null, ...clearedAccountNotice, hostedPlan: free ? 'free' : null })
     } else {
       set({ accountNotice: null, ...failExpiryClaim(get().trialExpiryRefreshClaim, originalUser?.id, epoch, sequence) })
     }
@@ -2279,7 +2297,8 @@ async function admitDesktopAttempt(
   }
 
   const selfHosted = isSelfHosted || isCustomServer(server)
-  const marker = { server, accountId, rememberDevice, validatedAt: status.kind === 'complete' ? Date.now() : previous!.validatedAt }
+  const free = !selfHosted && (status.kind === 'complete' ? status.hostedPlan === 'free' : previous?.free === true)
+  const marker = { server, accountId, rememberDevice, free: free || undefined, validatedAt: status.kind === 'complete' ? Date.now() : previous!.validatedAt }
   markDesktopAdmission(marker)
   if (selfHosted) localStorage.setItem('silentsuite-server-url', server)
   else localStorage.removeItem('silentsuite-server-url')
@@ -2297,7 +2316,7 @@ async function admitDesktopAttempt(
     isAuthenticated: true, isLoading: false, error: null, desktopAuthIssue: null,
     ...clearedAccountNotice,
     ...(status.kind === 'complete' ? desktopSubscriptionState(status) : {
-      subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: false,
+      subscriptionStatus: 'billing_unavailable', hostedAccess: null, hostedPlan: free ? 'free' : null, desktopReadOnly: false,
     }),
     desktopCheckAt: selfHosted ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
   })
@@ -2404,7 +2423,7 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
     const status = await checkDesktopSubscription(active.principal, op)
     if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
     if (status.kind === 'complete') {
-      active.marker = { ...active.marker, validatedAt: Date.now() }
+      active.marker = { ...active.marker, free: status.hostedPlan === 'free' || undefined, validatedAt: Date.now() }
       markDesktopAdmission(active.marker)
       set({ ...desktopSubscriptionState(status), desktopCheckAt: Date.now() + DESKTOP_CHECK_INTERVAL_MS })
       return true
@@ -2954,6 +2973,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     syncAdminCookie(pending.provisionedUser.isAdmin, pending.rememberDevice === true)
     if (!isSelfHosted && !isCustomServer(pending.serverUrl)) {
       markHostedValidation(pending.provisionedUser.id, pending.rememberDevice === true)
+      rememberFreeLimit(pending.provisionedUser.id, freeSignup)
     }
     set({
       user: {
@@ -3620,6 +3640,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isLoading: false,
           subscriptionStatus: 'billing_unavailable',
           hostedAccess: null, ...clearedAccountNotice,
+          hostedPlan: marker.free === true ? 'free' : null,
         })
       } else if (hasEtebaseSession && activeTabMarker) {
         set({
@@ -3778,6 +3799,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!ownedLatest()) return false
       syncAdminCookie(isAdmin, rememberDevice)
       markHostedValidation(refreshData.id, rememberDevice)
+      rememberFreeLimit(refreshData.id, subData.hostedPlan === 'free')
       set({
         user: { id: refreshData.id, email: refreshData.email ?? '', planId: refreshData.planId ?? 'free', isAdmin, emailVerified: refreshData.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(refreshData.etebasePrincipal), onboardedAt: refreshData.onboardedAt ?? null },
         isAuthenticated: true,

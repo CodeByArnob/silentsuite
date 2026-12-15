@@ -1,6 +1,6 @@
 'use client'
 
-import { collectionPaused, currentUsage, FREE_NOTES, ownNotes } from '@/app/lib/hosted-plan'
+import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetConnectedCalendars } from './connected-calendars'
@@ -1729,6 +1729,40 @@ async function readNotebookFresh(core: typeof import('@silentsuite/core'), accou
   return read
 }
 
+// Only the client knows which items are notes. Count against a fresh
+// notebook and submit its stoken so two devices cannot both take slot ten.
+async function commitNewNotes(
+  core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void,
+) {
+  assertGuard()
+  if (useAuthStore.getState().hostedPlan !== 'free') return manager.transaction(items, [notebook.item])
+  const usage = currentUsage()
+  if (!usage || !usage.editableCollections.includes(notebook.uid) || !notebook.stoken) {
+    throw new ReplayNotConfirmedError('Waiting for current notebook access.')
+  }
+  if (usage.incomingCollections.includes(notebook.uid)) return manager.transaction(items, [notebook.item])
+  const ids = new Set<string>(items.map(item => item.uid))
+  const state = useEtebaseStore.getState()
+  for (const [id, type] of state.itemTypeMap) {
+    const owner = state.itemCollectionMap.get(id)
+    if (type === 'notes' && owner && owner !== notebook.uid && usage.ownedCollections.includes(owner)) ids.add(id)
+  }
+  let stoken: string | undefined
+  const next = nextItemPageStoken()
+  for (;;) {
+    const page = await manager.list({ stoken, limit: FREE_NOTES + 1 })
+    assertGuard()
+    for (const item of page.data) {
+      if (!item.isDeleted && core.isMarkdownNoteItem(item.getMeta())) ids.add(item.uid)
+    }
+    if (ids.size > FREE_NOTES) throw new ReplayNotConfirmedError('Free note allowance reached.')
+    if (page.done) break
+    stoken = next(page)
+  }
+  if (currentUsage()?.revision !== usage.revision) throw new ReplayNotConfirmedError('Notebook choice changed.')
+  await manager.transaction(items, [notebook.item], { stoken: notebook.stoken })
+}
+
 /**
  * New note: sends the note only into a notebook a fresh read finds live, and makes it depend on
  * the notebook as read. The server takes a note into a notebook another device deleted, out of
@@ -1774,7 +1808,7 @@ async function createNoteInLiveNotebook(
     assertGuard()
     try {
       // Depends on the notebook as read, so a delete that lands first is refused (409).
-      await manager.transaction([item], [asRead.item])
+      await commitNewNotes(core, manager, asRead, [item], assertGuard)
       return item
     } catch (err) {
       if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err
@@ -1841,7 +1875,7 @@ export async function uploadNoteCopyItem(collectionUid: string, prepared: any, o
       clone.encryptedItem.lastEtag = null
       // Depends on the notebook as read, so a delete that lands first is refused (409). The copy
       // was prepared with, and goes to, the notebook object already held.
-      await account.getCollectionManager().getItemManager(collection).transaction([clone], [notebook.item])
+      await commitNewNotes(core, account.getCollectionManager().getItemManager(collection), notebook, [clone], assertGuard)
       assertGuard()
       committed = clone
     } catch (err) {
@@ -3679,6 +3713,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         cacheIsThisAccounts = true
         await cacheEnsureEncryptedEnvelope(accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
+        const auth = useAuthStore.getState()
+        if (auth.hostedPlan === 'free' && auth.isDegraded()) {
+          await restoreFreeChoices(accountFingerprint, accountEpoch).catch(() => undefined)
+          assertCurrentAccountEpoch(accountEpoch)
+        }
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
@@ -4969,6 +5008,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       && (collectionPaused(entry.collectionUid) || collectionPaused(entry.targetCollectionUid))) {
       throw new ReplayNotConfirmedError('Choose this collection in Settings to resume syncing.')
     }
+    if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free' && entry.type !== 'delete') {
+      if (!currentUsage()) throw new ReplayNotConfirmedError('Waiting for notebook choices.')
+      if (entry.itemUid && !entry.confirmedTargetUid) {
+        const { useNoteStore } = await import('./use-note-store')
+        assertOfflineQueueAccountGuard(guard, get())
+        const notes = useNoteStore.getState()
+        const note = notes.notes.find(row => row.id === entry.itemUid)
+        if (note && !notes.canWriteNote(note)) throw new ReplayNotConfirmedError('Waiting for note selection.')
+      }
+    }
     const resumed = get().offlineReplayBlocked === false
     if (resumed) {
       for (const uid of [entry.collectionUid, entry.targetCollectionUid]) {
@@ -5104,6 +5153,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
     }
 
+    const replayCreate = async (target: any, content: string) => {
+      if (entry.collectionType !== 'notes' || useAuthStore.getState().hostedPlan !== 'free') {
+        return core.createItem(account, target, content, undefined, ...beforeDispatch)
+      }
+      try {
+        return await createNoteInLiveNotebook(core, account, target, content, undefined,
+          () => assertOfflineQueueAccountGuard(guard, get()), guard.accountEpoch)
+      } catch (error) {
+        if (sdkErrorNamed(error, 'ConflictError')) throw new ReplayNotConfirmedError('Notebook changed during replay.')
+        throw error
+      }
+    }
+
     switch (entry.type) {
       case 'create': {
         if (typeof entry.content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
@@ -5115,7 +5177,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             throw new ReplayNotConfirmedError('Free note allowance reached. Your change remains queued.')
           }
           assertOfflineQueueAccountGuard(guard, get())
-          created = await core.createItem(account, collection, entry.content, undefined, ...beforeDispatch)
+          created = await replayCreate(collection, entry.content)
         }
         const createdUid = created?.uid
         if (!createdUid) throw new ReplayNotConfirmedError('Replay create did not return a server UID')
@@ -5385,7 +5447,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let targetItem = await findRemoteItem(targetCollection, entry.content, entry.confirmedTargetUid)
         if (!targetItem) {
           assertOfflineQueueAccountGuard(guard, get())
-          targetItem = await core.createItem(account, targetCollection, entry.content, undefined, ...beforeDispatch)
+          targetItem = await replayCreate(targetCollection, entry.content)
         }
         const targetItemUid = targetItem?.uid
         if (!targetItemUid) throw new ReplayNotConfirmedError('Replay move create did not return a server UID')
@@ -5637,7 +5699,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         while (attempt < MAX_BATCH_RETRIES) {
           try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-            await itemManager.batch(batch)
+            if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free') {
+              const notebook = await readNotebookFresh(core, account, collection.uid)
+              await commitNewNotes(core, itemManager, notebook, batch,
+                () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()))
+            } else {
+              await itemManager.batch(batch)
+            }
             assertCurrentAccountEpoch(accountEpoch)
             succeeded = true
             lastSuccessfulItemIndex = i + batch.length - 1
@@ -6008,7 +6076,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         for (let sends = 1; ; sends++) {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           try {
-            await targetManager.transaction([created], [target.item])
+            await commitNewNotes(core, targetManager, target, [created],
+              () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()))
             break
           } catch (err) {
             if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err

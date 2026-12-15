@@ -741,7 +741,8 @@
       "minutes": "Minuten",
       "calendar": "Kalender",
       "add": "Hinzufügen",
-      "orClickSlot": "Oder klicke auf ein Zeitfenster.",
+      "orClickSlot": "Oder klicke auf ein Zeitfenster. Drücke Escape zum Abbrechen.",
+      "skippedTime": "Diese Uhrzeit gibt es an diesem Tag nicht. Wähle eine andere Startzeit.",
       "slotError": "Wähle ein Datum und eine Startzeit.",
       "durationError": "Gib eine ganze Zahl von Minuten zwischen {min} und {max} ein."
     },

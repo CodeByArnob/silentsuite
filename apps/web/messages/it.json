@@ -741,7 +741,8 @@
       "minutes": "minuti",
       "calendar": "Calendario",
       "add": "Aggiungi",
-      "orClickSlot": "Oppure fai clic su una fascia oraria.",
+      "orClickSlot": "Oppure fai clic su una fascia oraria. Premi Esc per annullare.",
+      "skippedTime": "Questo orario non esiste in questa data. Scegli un altro orario di inizio.",
       "slotError": "Scegli una data e un'ora di inizio.",
       "durationError": "Inserisci un numero intero di minuti da {min} a {max}."
     },

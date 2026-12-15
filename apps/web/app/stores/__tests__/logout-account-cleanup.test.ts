@@ -157,6 +157,25 @@ beforeEach(async () => {
   expect(await persisted()).toEqual(RETAINED_A)
 })
 
+describe('hosted sign-in after credential verification', () => {
+  it.each([429, 503, null])('keeps only matching offline data on a temporary exchange failure (%s)', async status => {
+    etebaseLogIn.mockResolvedValueOnce({ savedSession: SESSION_A, accountFingerprint: FP_A })
+    if (status) fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+    else fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    await useAuthStore.getState().login(userA.email, 'synthetic-password')
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isLoading: false })
+    expect(useAuthStore.getState().error).toMatch(/wait/i)
+    expect(await persisted()).toEqual({ ...RETAINED_A, session: null })
+  })
+
+  it.each([[FP_B, 503], [null, 503], [FP_A, 401]] as const)('clears offline data for fingerprint %s and status %s', async (accountFingerprint, status) => {
+    etebaseLogIn.mockResolvedValueOnce({ savedSession: SESSION_A, accountFingerprint })
+    fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+    await useAuthStore.getState().login(userA.email, 'synthetic-password')
+    expect(await persisted()).toEqual(CLEARED)
+  })
+})
+
 describe('sync server sign-out', () => {
   const accountA = () => ({ serverUrl: 'https://sync.synthetic.invalid/base/', authToken: 'synthetic-token-A' })
 

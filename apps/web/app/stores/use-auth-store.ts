@@ -1631,6 +1631,7 @@ type ClearOptions = {
   owner?: AccountBoundaryOwner
   departingFingerprint?: string | null
   keepLocalChanges?: boolean
+  retainOfflineData?: boolean
   /** Clears secure storage in place of `secureClear` at a session end without Log out. */
   clearStoredSession?: (current: () => boolean) => Promise<void>
 }
@@ -1647,13 +1648,14 @@ async function clearLocalAuthMaterial(
 async function clearLocalAuthMaterialNow(
   reason: 'logout' | 'invalid-hosted-auth',
   ownerCurrent?: (epoch: number) => boolean,
-  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, clearStoredSession }:
+  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, retainOfflineData: retain = false, clearStoredSession }:
     ClearOptions = {},
 ): Promise<boolean> {
   // The reset assigns this cleanup's own invalidation token before yielding;
   // later teardown may only replace it with the token that teardown produced.
   const current = () => !ownerCurrent || ownerCurrent(owner.epoch)
   const strict = reason === 'logout'
+  const retainOfflineData = !strict && retain
   // The account whose session ends, read before its state is reset.
   const departing = departingFingerprint ?? useEtebaseStore.getState().accountFingerprint
   let complete = true
@@ -1670,7 +1672,7 @@ async function clearLocalAuthMaterialNow(
   }
   // A session end without Log out keeps the account's changes, sealed with its
   // own key, before any of them is cleared (#1267). Joins a seal already begun.
-  if (!strict && keepLocalChanges) {
+  if (!strict && keepLocalChanges && !retainOfflineData) {
     // What it could not keep is deleted below with the rest: the sign-in page says so. The Android
     // app's bundle leaves those records queued, but the key and item copies they need go with the data
     // cache, so they are lost there too.
@@ -1703,9 +1705,9 @@ async function clearLocalAuthMaterialNow(
   }
 
   await credential
-  await clear('local data cache', () => clearLocalDataCache(current))
+  if (!retainOfflineData) await clear('local data cache', () => clearLocalDataCache(current))
   // A session end without Log out keeps the record that the session ended, which refuses later writes.
-  if (!isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
+  if (!retainOfflineData && !isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
   else if (strict) await clear('offline queue', () => clearAccountOfflineQueue(departingFingerprint, current))
   await clear('scheduled reminders', () => clearScheduledAlarms(current))
   // Log out deletes changes kept from an earlier session end, after its own count and confirmation.
@@ -3029,12 +3031,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ etebaseLinkProof, rememberDevice: rememberDevice === true }),
         credentials: 'include',
-      })
+      }).catch(() => null)
       if (!current()) return
 
-      if (res.status === 429) {
-        await clearLocalAuthMaterial('invalid-hosted-auth', epoch => stillAttempting() && boundary() && getAccountEpoch() === epoch)
-        set({ isLoading: false, error: AUTH_RATE_LIMIT_MESSAGE }); return
+      if (!res || res.status === 429 || res.status >= 500) {
+        // Only a verified match may keep this device's cache and queued edits in place.
+        const meta = accountFingerprint ? await readLocalDataCacheMeta().catch(() => null) : null
+        if (!current()) return
+        const retainOfflineData = !!accountFingerprint && meta?.accountFingerprint === accountFingerprint
+        await clearLocalAuthMaterial('invalid-hosted-auth', current, { owner, retainOfflineData })
+        if (current()) set({ isLoading: false, error: res?.status === 429 ? AUTH_RATE_LIMIT_MESSAGE : AUTH_TEMPORARY_UNAVAILABLE_MESSAGE })
+        return
       }
       if (res.status === 404 || res.status === 409) {
         const problem = await Promise.resolve().then(() => res.json()).catch(() => null)

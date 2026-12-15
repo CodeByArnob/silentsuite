@@ -1,7 +1,9 @@
-"""Hosted sync entitlements. Never persist an entitlement across DAV requests."""
+"""Live hosted entitlements and offline restrictions for personal DAV."""
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+import msgpack
 
 from . import scheduler_busy
 
@@ -31,13 +33,13 @@ LEGACY = Plan("legacy")
 _ROUTE = "/api/v1/hosted-plan/"
 
 
-def _hosted(url):
+def is_hosted(url):
     return isinstance(url, str) and (urlsplit(url).hostname or "").rstrip(".") == "server.silentsuite.io"
 
 
 def _endpoint(account):
     endpoint = scheduler_busy.session_endpoint(account)
-    if not _hosted(endpoint[0]) or urlsplit(endpoint[0]).scheme != "https":
+    if not is_hosted(endpoint[0]) or urlsplit(endpoint[0]).scheme != "https":
         raise ValueError("Unexpected hosted endpoint")
     return endpoint
 
@@ -45,7 +47,7 @@ def _endpoint(account):
 def read(account, server):
     """Only a missing status route indicates a pre-rollout server."""
     try:
-        if not _hosted(server):
+        if not is_hosted(server):
             return LEGACY
         endpoint = _endpoint(account)
         try:
@@ -85,11 +87,31 @@ def for_service(service):
     return read(getattr(service, "etebase", None), getattr(service, "remote_url", None))
 
 
+def restrictions(plan):
+    """Keep only Free restrictions, never a cached permission for network work."""
+    if plan.name == "free":
+        return msgpack.packb([sorted(plan.owned), sorted(plan.incoming), sorted(plan.editable)])
+    return None
+
+
 def dav_access(service):
-    # Only fresh DAV sessions carry a request snapshot. Replay and rights
-    # checks can also run independently of the storage request.
-    plan = getattr(service, "dav_plan", None)
-    return plan if isinstance(plan, Plan) else for_service(service)
+    """Fresh DAV sessions already loaded the account's server-bound cache row."""
+    if not is_hosted(getattr(service, "remote_url", None)):
+        return LEGACY
+    data = service.user.free_restrictions
+    if data is None:
+        return LEGACY
+    # A home PROPFIND visits every collection on this one request-local session.
+    cached = getattr(service, "_dav_restrictions", None)
+    if cached is not None and cached[0] == data:
+        return cached[1]
+    try:
+        owned, incoming, editable = msgpack.unpackb(data, raw=False)
+        plan = Plan("free", frozenset(owned), frozenset(incoming), frozenset(editable))
+    except (TypeError, ValueError):
+        return UNKNOWN
+    service._dav_restrictions = (data, plan)
+    return plan
 
 
 def reconcile_calendar_slot(service, plan, collections):

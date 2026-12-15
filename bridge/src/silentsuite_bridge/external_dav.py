@@ -133,7 +133,9 @@ def _proposal(action, original, incoming):
 
 class ExternalDavView:
     def __init__(self, service, collection, *, strict=False):
-        plan = hosted_plan.dav_access(service)
+        # Linked calendars contact a provider. Offline personal DAV restrictions
+        # cannot establish permission to discover a replica or replay a write.
+        plan = hosted_plan.for_service(service)
         if not plan.allows_premium:
             raise DavResult(503 if plan.unavailable else 403)
         self.cache = collection.cache_col

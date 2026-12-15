@@ -332,16 +332,19 @@ def _ensure_cache_tables(database):
     _restrict_cache_database_files(getattr(database, "database", None))
 
 
-def _migrate_user_server_identity(database):
-    if "server_identity" not in {column.name for column in database.get_columns("user")}:
+def _migrate_user_columns(database):
+    columns = {column.name for column in database.get_columns("user")}
+    if "server_identity" not in columns:
         database.execute_sql('ALTER TABLE "user" ADD COLUMN server_identity VARCHAR(255)')
+    if "free_restrictions" not in columns:
+        database.execute_sql('ALTER TABLE "user" ADD COLUMN free_restrictions BLOB')
 
 
 def _migrate_cache_schema(database):
     """Add cache columns without changing the legacy db_version value."""
     tables = set(database.get_tables())
     if "user" in tables:
-        _migrate_user_server_identity(database)
+        _migrate_user_columns(database)
     if "collectionentity" not in tables or "itementity" not in tables:
         return
 
@@ -1185,7 +1188,7 @@ class Etebase:
         # A configured legacy account can need a one-time metadata write even
         # when its first consumer is a fresh DAV reader.
         with _cache_database_init_lock, _private_umask(), db.atomic_connection():
-            _migrate_user_server_identity(database)
+            _migrate_user_columns(database)
             user = models.User.get(username=self.username)
             self.user = self._bind_user_server(user, adopt_legacy=True)
 
@@ -1397,6 +1400,20 @@ class Etebase:
         finally:
             self._sync_plan = None
 
+    def _remember_dav_restrictions(self):
+        # A failed lookup must leave the last confirmed selection intact, even
+        # if the subsequent upload fails or Bridge restarts while offline.
+        if not hosted_plan.is_hosted(getattr(self, "remote_url", None)) or self._sync_plan.unavailable:
+            return
+        data = hosted_plan.restrictions(self._sync_plan)
+        if data == self.user.free_restrictions:
+            return
+        with self._mutation_session_guard(), db.atomic_connection():
+            models.User.update(free_restrictions=data).where(
+                (models.User.id == self.user.id) & (models.User.server_identity == self.user.server_identity)
+            ).execute()
+        self.user.free_restrictions = data
+
     def _sync_cycle(self):
         logger.info("=== Starting full sync cycle ===")
         failures = []
@@ -1407,6 +1424,7 @@ class Etebase:
             raise HostedSessionRefused("Unauthorized")
         if self._sync_plan == hosted_plan.UNKNOWN:
             raise StorageException("Hosted plan unavailable")
+        self._remember_dav_restrictions()
         # Collection uploads failing inside the list sync are deferred here.
         self._deferred_collection_failures = failures
         try:
@@ -1425,6 +1443,7 @@ class Etebase:
                 raise HostedSessionRefused("Unauthorized")
             if self._sync_plan.unavailable:
                 raise StorageException("Hosted selection unavailable")
+            self._remember_dav_restrictions()
         for collection in collections:
             service = SERVICE_FOR_TYPE.get(getattr(collection, "col_type", None))
             services_by_uid[collection.uid] = service

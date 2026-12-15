@@ -5,9 +5,11 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from silentsuite_bridge import birthdays, external_host, hosted_plan, outbound_sharing, scheduler_busy
+from silentsuite_bridge import birthdays, external_dav, external_host, hosted_plan, outbound_sharing, scheduler_busy
 from silentsuite_bridge.external_replica import ReplicaUnavailable
 from silentsuite_bridge.local_cache import StorageException, models
+from silentsuite_bridge.radicale import etesync_cache, storage
+from silentsuite_bridge.radicale.creds import Credentials
 from tests.dav_fixtures import dav_world  # noqa: F401
 from tests.test_carddav_remote_delete_convergence import _vcard
 from tests.test_collection_sync_isolation import BROKEN, HEALTHY, PermissionDenied, _World
@@ -133,8 +135,71 @@ def test_stale_selection_and_failed_refresh_hold_the_pending_edit(tmp_path, monk
     assert kept.dirty and kept.eb_item == pending.eb_item
 
 
+def _hosted_session():
+    credentials = Credentials()
+    credentials.set_etebase(USERNAME, "fake-session", SERVER)
+    credentials.save()
+    return etesync_cache._etesync_cache.fresh_for_user(USERNAME, read_only=False)[0]
+
+
+def test_self_host_wait_finishes_before_opening_writer_session(dav_world, monkeypatch):
+    dav_world.add_collection("contacts")
+    thread = Mock()
+    order = []
+    original = storage.etesync_for_user
+
+    def open_session(account, **options):
+        if options.get("read_only") is False:
+            order.append("writer")
+        return original(account, **options)
+
+    def wait(timeout):
+        order.append("wait")
+        return True
+
+    thread.wait_for_sync.side_effect = wait
+    monkeypatch.setattr(storage, "start_sync_thread", lambda _: thread)
+    monkeypatch.setattr(storage, "etesync_for_user", open_session)
+    assert dav_world.request("PUT", f"/{USERNAME}/contacts/new.vcf", _vcard("new", "New")).status == 201
+    thread.wait_for_sync.assert_called_once_with(20)
+    assert order == ["wait", "writer"]
+
+
+def test_offline_personal_dav_never_waits_for_network_or_sync(dav_world, monkeypatch):
+    # Upgrade an existing cache without losing the account's sync position.
+    models.User.update(stoken="before-upgrade").where(models.User.id == dav_world.user.id).execute()
+    dav_world.database.execute_sql('ALTER TABLE "user" DROP COLUMN free_restrictions')
+    session = _hosted_session()
+    assert session.user.stoken == "before-upgrade"
+    assert session.user.free_restrictions is None
+    thread = Mock()
+    monkeypatch.setattr(storage, "start_sync_thread", lambda _: thread)
+    lookup = Mock(return_value=hosted_plan.UNKNOWN)
+    monkeypatch.setattr(hosted_plan, "for_service", lookup)
+    dav_world.add_collection("contacts")
+    _calendar(dav_world, "generated", "active")
+    base = f"/{USERNAME}/contacts/"
+    assert dav_world.request("PROPFIND", base, PROPS).status == 207
+    assert dav_world.request("PUT", base + "new.vcf", _vcard("new", "New")).status == 201
+    assert dav_world.request("GET", base + "new.vcf").status == 200
+    assert dav_world.request("PROPPATCH", base, PATCH).status == 207
+    assert create(dav_world, "first", "MKCALENDAR").status == 201
+    assert f"/{USERNAME}/generated/" in _home_listing(dav_world)
+    assert models.ItemEntity.select().where(models.ItemEntity.new | models.ItemEntity.dirty).exists()
+    thread.wait_for_sync.assert_not_called()
+    lookup.assert_not_called()
+
+
 def test_free_dav_enforces_selection_and_preserves_export_and_deletion(dav_world, monkeypatch):
-    monkeypatch.setattr(hosted_plan, "for_service", lambda _: FREE)
+    session = _hosted_session()
+    lookup = Mock(side_effect=[FREE, hosted_plan.UNKNOWN])
+    monkeypatch.setattr(hosted_plan, "for_service", lookup)
+    session.sync()
+    with pytest.raises(StorageException, match="Hosted plan unavailable"):
+        session.sync()
+    # DAV sessions must recover the last confirmed restrictions from the cache.
+    dav_world.database.close()
+    dav_world.database.connect()
     world = dav_world
     for uid in ("personal", "shared", "extra", "old"):
         world.add_item(world.add_collection(uid))
@@ -151,9 +216,12 @@ def test_free_dav_enforces_selection_and_preserves_export_and_deletion(dav_world
     assert base + "generated/" not in _home_listing(world)
     assert create(world, "first", "MKCALENDAR").status == 201
     assert create(world, "second", "MKCALENDAR").status == 403
-    monkeypatch.setattr(hosted_plan, "for_service", lambda _: hosted_plan.UNKNOWN)
-    assert create(world, "second", "MKCALENDAR").status == 503
+    assert lookup.call_count == 2
     monkeypatch.setattr(hosted_plan, "for_service", lambda _: hosted_plan.Plan("premium"))
+    # Simulate the confirmed upgrade without uploading the fixture's pending edits.
+    monkeypatch.setattr(session, "sync_collection_list", Mock())
+    monkeypatch.setattr(session, "list", Mock(return_value=[]))
+    session.sync()
     assert create(world, "second", "MKCALENDAR").status == 201
 
 
@@ -179,9 +247,14 @@ def test_downgrade_outage_and_server_refusal_retain_exact_pending_change(tmp_pat
     assert transaction.call_count == 2
 
 
-def test_premium_work_stops_before_provider_or_publisher_access(monkeypatch):
-    monkeypatch.setattr(hosted_plan, "read", lambda *_: FREE)
+@pytest.mark.parametrize("plan", [FREE, hosted_plan.UNKNOWN])
+def test_premium_work_stops_before_provider_or_publisher_access(monkeypatch, plan):
+    monkeypatch.setattr(hosted_plan, "read", lambda *_: plan)
     service = Mock()
+    service.dav_plan = hosted_plan.LEGACY
+    with pytest.raises(external_dav.DavResult) as unavailable:
+        external_dav.ExternalDavView(service, Mock())
+    assert unavailable.value.status == (503 if plan.unavailable else 403)
     provider = Mock()
     with pytest.raises(ReplicaUnavailable):
         external_host.connect(service.etebase, USERNAME, SERVER, Mock(), provider, "user", "secret",

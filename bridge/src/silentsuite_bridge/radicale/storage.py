@@ -59,7 +59,7 @@ from ..local_cache.models import (
 )
 from ..privacy_logging import BoundedDiagnosticError, bounded_exception_class
 from ..web import REAUTH_REQUIRED, log_sync_event, update_status
-from .creds import CREDENTIALS_LOCK
+from .creds import CREDENTIALS_LOCK, Credentials
 from .etesync_cache import etesync_for_user, forget_etesync_user
 
 logger = logging.getLogger("silentsuite-bridge.storage")
@@ -1880,18 +1880,20 @@ class Storage(BaseStorage):
 
         account = config.dav_account(user)
         sync_thread = start_sync_thread(account)
-        logger.info("acquire_lock(%s): pre-yield sync", mode)
         initial_generation = sync_thread.force_sync()
-        try:
-            if not sync_thread.wait_for_sync(20):
+        # This snapshot only decides whether to wait. Never hold credentials or
+        # a DAV session while waiting for the worker that needs them to sync.
+        with CREDENTIALS_LOCK:
+            hosted = hosted_plan.is_hosted(Credentials().get_server_url(account))
+        if not hosted:
+            try:
+                if not sync_thread.wait_for_sync(20):
+                    logger.warning("Sync timed out for configured account; continuing with local cache")
+            except Exception as exc:
                 logger.warning(
-                    "Sync timed out for configured account; continuing with local cache"
+                    "Sync failed for configured account; continuing with local cache (%s)",
+                    bounded_exception_class(exc),
                 )
-        except Exception as exc:
-            logger.warning(
-                "Sync failed for configured account; continuing with local cache (%s)",
-                bounded_exception_class(exc),
-            )
 
         session_options = (
             {"exclusive": False, "read_only": False}
@@ -1899,8 +1901,6 @@ class Storage(BaseStorage):
             else {"timeout": _DAV_SESSION_LOCK_TIMEOUT}
         )
         with etesync_for_user(account, **session_options) as (etesync, _):
-            # Resolve before acquiring SQLite's writer lock. This session is request-local.
-            etesync.dav_plan = hosted_plan.for_service(etesync)
             self.user = user
             self.etesync = etesync
             try:
@@ -1942,7 +1942,6 @@ class Storage(BaseStorage):
         sync_thread.request_sync()
 
         with etesync_for_user(user, exclusive=False) as (etesync, _):
-            etesync.dav_plan = hosted_plan.for_service(etesync)
             self.etesync = etesync
             try:
                 yield

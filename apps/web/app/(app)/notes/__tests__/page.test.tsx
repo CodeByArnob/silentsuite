@@ -1572,7 +1572,11 @@ describe('NotesPage notebook order: the default first, then by name', () => {
     })
     // The first option is the prompt to choose one.
     expect(optionNames('Notebook for the copy').slice(1)).toEqual(['Work', 'test2'])
+  })
+
+  afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    storeMock.notebookState.activeListId = 'all'
   })
 })

@@ -1,4 +1,5 @@
 import type { AcceptedSyncPage, restoreSession } from '@silentsuite/core'
+import { offlineGeneration } from './offline-generation'
 import { admitOfflineCopy, type OfflineAccess } from './offline-admission'
 import { discardOfflineSnapshot, prepareOfflineSnapshot, readOfflineSnapshot, type AcceptedCollection } from './offline-copy'
 import { useExperimentalStore } from '../stores/use-experimental-store'
@@ -17,6 +18,7 @@ export async function resumeOfflineCopy(account: Account, active: () => boolean)
  * synchronously but never hold up a poll for storage or skip a failed link. */
 export class OfflineResume {
   private chains = new Map<string, Chain>()
+  private epochs = new Map<string, number>()
   // Remember membership even if a pending edit prevented local publication.
   readonly members = new Map<string, Set<string>>()
   readonly covered = new Set<string>()
@@ -24,6 +26,18 @@ export class OfflineResume {
   constructor(private account: Account, private access: OfflineAccess) {}
 
   current = () => this.access.current()
+
+  coverageEpoch(domain: string) {
+    return this.epochs.get(domain) ?? 0
+  }
+
+  private retire(domain: string) {
+    // A second replay can retire a refill while membership is still absent.
+    // Invalidate every earlier read before waiting for the disk erase.
+    this.epochs.set(domain, this.coverageEpoch(domain) + 1)
+    this.covered.delete(domain)
+    this.members.delete(domain)
+  }
 
   allowed(domain: string) {
     if (!this.current()) return false
@@ -71,9 +85,28 @@ export class OfflineResume {
     this.prepare(domain, expected ? pages.map(p => ({ ...p, previous: null })) : pages, expected)?.()
   }
 
+  // The server accepted a queued change. Before dropping its overlay, retire
+  // any older base, including a fill racing us in another tab. An expired
+  // admission may still erase its own generation, never read or refill it.
+  async replayed(domain: string, current: () => boolean) {
+    const { generation } = this.access
+    if (offlineGeneration() !== generation) return
+    this.retire(domain)
+    const chain = this.chains.get(domain)
+    const fence = crypto.randomUUID()
+    const erase = async () => {
+      const access = { ...this.access, current: () => current() && offlineGeneration() === generation }
+      await discardOfflineSnapshot(access, domain, fence)
+      if (chain) chain.revision = fence
+    }
+    if (!chain) return erase()
+    const purged = chain.pending.then(erase)
+    chain.pending = purged.catch(() => { chain.stopped = true })
+    await purged
+  }
+
   async invalidate(domain: string) {
-    this.covered.delete(domain)
-    this.members.delete(domain)
+    this.retire(domain)
     const chain = this.chains.get(domain)
     // Even a tab that couldn't read the head can learn about a revocation.
     if (!chain) return discardOfflineSnapshot(this.access, domain).catch(() => {})

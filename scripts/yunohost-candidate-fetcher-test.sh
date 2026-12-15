@@ -170,6 +170,8 @@ userdel "$fetch_user"
 mkdir -p "$work/staging/server" "$work/staging/web/app/apps"
 ln -s "$work" "$work/staging/web/app/apps/web"
 before=$(tree_sums)
+# Keep $work literal until eval expands it inside the check.
+# shellcheck disable=SC2016
 check "refuse linked mount parent" eval '! ( fetch_dir="$work/staging"; _silentsuite_promote_images )'
 check "no swap on invalid mount" test "$before" = "$(tree_sums)"
 check "no external mount directory" test ! -e "$work/.next"

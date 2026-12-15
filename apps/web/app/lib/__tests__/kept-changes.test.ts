@@ -1620,7 +1620,7 @@ describe('note text a tab still signed in stored after another tab\'s session en
 
     expect(failedReads).toBeGreaterThan(0)
     expect(summary).toMatchObject({ count: 0, storedAfterEnd: shown!.storedAfterEnd })
-    expect(summary!.ids).toEqual([`text-after-end:${stored.id}`])
+    expect(summary!.ids).toEqual([`text-after-end:${stored.rev}:${stored.id}`])
     // Once the queue reads again, the count is read from it.
     hooks.beforeTextRead = null
     expect(await signInPageSummary()).toMatchObject({ count: 0, storedAfterEnd: { count: 1 } })

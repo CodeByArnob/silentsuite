@@ -302,10 +302,23 @@ export async function deleteNoteTextQueuedAfterSessionEnd(which: (record: QueueE
  * Whether this account's session ended on this device and no session of it has started since (#1267).
  * The held note-text writer asks it before it puts the envelope key back (data-cache sealQueuePayload).
  */
-export async function hasSessionEnded(accountFingerprint: string): Promise<boolean> {
+export async function hasSessionEnded(accountFingerprint: string, restoringKey = false): Promise<boolean> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getKey(sessionEndedId(accountFingerprint))
+    const store = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME)
+    if (restoringKey) {
+      // Restoring the shared key would also unlock sealed records left by a failed session cleanup.
+      const all = store.getAll()
+      all.onerror = () => reject(all.error)
+      all.onsuccess = () => {
+        const records = all.result as QueueEntry[]
+        const ended = records.some(record => record.id === sessionEndedId(accountFingerprint))
+        const counted = new Set(noteTextQueuedAfterSessionEnd(records))
+        resolve(ended && !records.some(record => record.accountFingerprint === accountFingerprint && record.sealed && !counted.has(record)))
+      }
+      return
+    }
+    const request = store.getKey(sessionEndedId(accountFingerprint))
     request.onsuccess = () => resolve(request.result !== undefined)
     request.onerror = () => reject(request.error)
   })

@@ -827,9 +827,9 @@ export async function writeHeldNoteRecord(
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint) })
+  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
   assertGuard()
-  if (!sealed) return null
+  if (!sealed) return known && afterSessionEnd ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {

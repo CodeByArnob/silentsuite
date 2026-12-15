@@ -1371,8 +1371,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         val names = when (activeServices.size) {
             0 -> getString(R.string.dashboard_services_title)
             1 -> activeServices.single()
-            2 -> "${activeServices[0]} and ${activeServices[1]}"
-            else -> activeServices.dropLast(1).joinToString(", ") + ", and " + activeServices.last()
+            2 -> getString(R.string.post_login_integration_list_two, activeServices[0], activeServices[1])
+            else -> getString(R.string.post_login_integration_list_three,
+                activeServices.dropLast(2).joinToString(", "), activeServices[activeServices.lastIndex - 1], activeServices.last())
         }
         return getString(if (activeServices.size == 1) R.string.dashboard_detail_syncing_single
             else R.string.dashboard_detail_syncing_multiple, names)

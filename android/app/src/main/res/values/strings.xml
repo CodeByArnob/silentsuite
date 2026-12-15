@@ -1188,4 +1188,7 @@
     <string name="notes_uses_web_editor">Notes uses the web editor on this device.</string>
     <string name="notes_open_web_app">Open web app</string>
     <string name="web_notes_delete_warning">Calendar, Tasks, Contacts and Notes may have unsynced changes on this device. Open the web app to sync first. If you delete its local data, any unsynced changes will be lost.</string>
+    <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
+    <string name="collection_save_error">The collection could not be saved.</string>
+    <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
 </resources>

@@ -1089,4 +1089,7 @@
     <string name="widget_complete">Aufgabe als erledigt markieren?</string>
     <string name="widget_book">Notizbuch auswählen</string>
     <string name="widget_list_label">Aufgabenliste auswählen</string>
+    <string name="subscription_check_warning">Das Abo konnte nicht geprüft werden. Die Synchronisierung läuft weiter.</string>
+    <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
+    <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
 </resources>

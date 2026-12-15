@@ -56,9 +56,10 @@ function fakeCaches(initial: Record<string, Array<string | [string, string]>>, f
 type FetchEvent = { request: Request; waitUntil: (p: Promise<unknown>) => void; respondWith: (r: unknown) => void }
 
 /** Runs the worker script against a fake scope and returns its activate and fetch listeners. */
-function load(caches: unknown, { fetch = () => new Promise(() => {}), indexedDB = new IDBFactory(), serviceWorker }: { fetch?: Fetch; indexedDB?: unknown; serviceWorker?: { state: string } } = {}) {
+function load(caches: unknown, { windows = [], fetch = () => new Promise(() => {}), indexedDB = new IDBFactory(), serviceWorker }: { windows?: string[]; fetch?: Fetch; indexedDB?: unknown; serviceWorker?: { state: string } } = {}) {
   const listeners: Record<string, (event: never) => void> = {}
-  const self = { location: new URL(`${ORIGIN}/sw.js`), serviceWorker, addEventListener: (type: string, fn: (event: never) => void) => { listeners[type] = fn } }
+  const clients = { matchAll: async () => windows.map(url => ({ url })) }
+  const self = { clients, location: new URL(`${ORIGIN}/sw.js`), serviceWorker, addEventListener: (type: string, fn: (event: never) => void) => { listeners[type] = fn } }
   runInNewContext(source, { self, caches, fetch, indexedDB, URL, AbortController, setTimeout, clearTimeout })
   return {
     /** Fires activate and waits only for what activation waits for. */
@@ -447,6 +448,18 @@ describe('a page opened inside the app is kept in "app-shell"', () => {
   /** The request Next's router sends when it moves to a page: its RSC data. */
   const move = (pathname: string, headers: Record<string, string> = {}, method = 'GET') =>
     new Request(`${ORIGIN}${pathname}${pathname.includes('?') ? '&' : '?'}_rsc=synthetic`, { method, headers: { RSC: '1', ...headers } })
+
+  it('keeps clean paths for uncontrolled windows and direct query navigations', async () => {
+    const { caches, contents } = fakeCaches({})
+    const fetch = vi.fn(async () => page())
+    const worker = load(caches, { fetch, windows: [ORIGIN + '/calendar?day=x', ORIGIN + '/login', 'https://other.example/tasks'] })
+    await worker.activate()
+    await settle()
+    const request = new Request(ORIGIN + '/tasks?q=x')
+    Object.defineProperty(request, 'mode', { value: 'navigate' })
+    await worker.fetch(request)
+    expect(Object.keys(contents()['app-shell']!).sort()).toEqual([ORIGIN + '/calendar', ORIGIN + '/tasks'])
+  })
 
   it('fetches the page itself once, in the background, and stores it under its path', async () => {
     const { caches, contents } = fakeCaches({})

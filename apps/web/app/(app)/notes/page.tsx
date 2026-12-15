@@ -1462,12 +1462,12 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       <div aria-live="polite" data-testid="offline-live-region" className="empty:-mb-3">
         {!isOnline && (
           <div
-            id={offlineNoticeId}
             className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            {t('offlineMessage')}
-            {webKitStorageCap && ` ${t('storageWarningOffline')}`}
+            <span><span id={offlineNoticeId}>{t('offlineMessage')}</span>
+              {webKitStorageCap && ` ${t('storageWarningOffline')}`}
+            </span>
           </div>
         )}
       </div>

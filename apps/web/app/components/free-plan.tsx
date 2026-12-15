@@ -89,8 +89,8 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
         <div>
           <p>{usage.storagePercent}% of your free storage is used.</p>
           <div role="progressbar" aria-label="Free storage used" aria-valuenow={usage.storagePercent}
-            className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--border))]">
-            <div className="h-full rounded-full bg-emerald-600" style={{ width: usage.storagePercent + '%' }} />
+            className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
+            <div className="h-full rounded-full bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]" style={{ width: usage.storagePercent + '%' }} />
           </div>
         </div>
       ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>Check storage and collections</button>)}

@@ -587,14 +587,15 @@ function refreshRetryDelayMs(value: string | null): number {
 // fetch, or the body read, reject as a dropped connection does, and the caller
 // handles it as one, except that restore skips its sign-out cleanup after a
 // timeout; a server answer within the limit is unchanged.
-const BILLING_REQUEST_TIMEOUT_MS = 5_000
+const REFRESH_TIMEOUT_MS = 15_000
+const SUBSCRIPTION_TIMEOUT_MS = 5_000
 
-/** Aborts `signal` after BILLING_REQUEST_TIMEOUT_MS unless `end()` runs first. `end()` is idempotent. */
-function billingRequestDeadline(): { signal: AbortSignal; end: () => void } {
+/** Aborts `signal` at the deadline unless `end()` runs first. `end()` is idempotent. */
+function billingRequestDeadline(timeoutMs: number): { signal: AbortSignal; end: () => void } {
   const controller = new AbortController()
   const timer = setTimeout(() => {
     controller.abort(new DOMException('Billing did not answer in time', 'TimeoutError'))
-  }, BILLING_REQUEST_TIMEOUT_MS)
+  }, timeoutMs)
   return { signal: controller.signal, end: () => clearTimeout(timer) }
 }
 
@@ -2117,7 +2118,7 @@ async function readSubscription(
     return 'not-published'
   }
 
-  const deadline = billingRequestDeadline()
+  const deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
   try {
     const res = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal })
     if (!owned()) return discarded()
@@ -3401,7 +3402,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null })
     let confirmedRefreshRetrySequence = false
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
         method: 'POST',
@@ -3441,7 +3442,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
 
         try {
-          deadline = billingRequestDeadline()
+          deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
           res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
@@ -3669,7 +3670,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
 
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
@@ -3712,7 +3713,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current() || !latest() || get().user?.id !== refreshData.id) return
         set({ ...failExpiryClaim(get().trialExpiryRefreshClaim, refreshData.id, owner.epoch, sequence) })
       }
-      deadline = billingRequestDeadline()
+      deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
       const subRes = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal }).catch(err => {
         failOwnedExpiryClaim()
         throw err

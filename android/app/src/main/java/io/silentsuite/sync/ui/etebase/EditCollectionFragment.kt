@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.AccountManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -756,6 +757,18 @@ class EditCollectionFragment : Fragment() {
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
                     val creating = draft.needsCreate(isCreating, onScreen.uid)
+                    val plan = HostedPlan.forId(identity.creationId).free.value
+                    if (plan != null) {
+                        if (!creating && plan.paused(onScreen.uid))
+                            throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_paused))
+                        val local = model.value!!.etebaseLocalCache
+                        if (creating && synchronized(local) {
+                            local.collections(colMgr, type = identity.collectionType).any {
+                                it.uid in plan.owned && it.uid != onScreen.uid &&
+                                    (identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR || BirthdayCollections.marker(it) == null)
+                            }
+                        }) throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_collection))
+                    }
                     val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     } else {
@@ -833,7 +846,9 @@ class EditCollectionFragment : Fragment() {
                 }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Collection edit failed: ${e.javaClass.name}")
-                showCollectionSaveError(e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
+                showCollectionSaveError(if (HostedPlan.forId(identity.creationId).limited.value)
+                    applicationContext.getString(R.string.hosted_limit)
+                else e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
             } catch (e: java.io.IOException) {
                 Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
                 showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")

@@ -1299,3 +1299,17 @@ def test_collection_kinds_migration_refuses_to_drop_scope(sharing, owner, _backe
         MigrationExecutor(connection).migrate([LATEST])
     record = Grant.objects.get(pk=legacy["id"])
     assert (record.source_kind, record.extra_sources, record.access_level) == ("events", [], "read_write")
+
+
+def test_free_pauses_grants_without_destroying_credentials(sharing, owner, monkeypatch):
+    from etebase_server.fastapi import hosted
+
+    issued = add_grant(sharing, owner)
+    credentials = issued["username"], issued["password"]
+    monkeypatch.setattr(hosted, "plan", lambda pk: "free")
+    assert dav_store.authenticate(*credentials) is None
+    blocked = sharing.post(f"{BASE}/grants", headers=owner[2], json={})
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == "hosted_limit"
+    monkeypatch.setattr(hosted, "plan", lambda pk: "premium")
+    assert dav_store.authenticate(*credentials) == issued["grant"]["id"]

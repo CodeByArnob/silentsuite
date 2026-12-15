@@ -129,7 +129,7 @@ def session_endpoint(account):
 # --- Owner control requests ---------------------------------------------------
 
 
-def _request(endpoint, method, path, body=None):
+def _request(endpoint, method, path, body=None, *, api=API):
     base, token = endpoint
     url = urlsplit(base)
     if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.query:
@@ -145,7 +145,7 @@ def _request(endpoint, method, path, body=None):
         payload = body if isinstance(body, bytes) else json.dumps(body, separators=(",", ":")).encode("utf-8")
         headers["Content-Type"] = "application/json"
     try:
-        conn.request(method, url.path.rstrip("/") + API + path, body=payload, headers=headers)
+        conn.request(method, url.path.rstrip("/") + api + path, body=payload, headers=headers)
         with conn.getresponse() as response:
             status = response.status
             data = response.read(_MAX_RESPONSE + 1)

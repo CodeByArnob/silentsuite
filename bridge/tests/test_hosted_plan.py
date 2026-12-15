@@ -1,0 +1,120 @@
+"""Hosted DAV admission, session transport and recovery after a rejected write."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+from silentsuite_bridge import birthdays, external_host, hosted_plan, outbound_sharing, scheduler_busy
+from silentsuite_bridge.external_replica import ReplicaUnavailable
+from silentsuite_bridge.local_cache import StorageException, models
+from tests.dav_fixtures import dav_world  # noqa: F401
+from tests.test_carddav_remote_delete_convergence import _vcard
+from tests.test_collection_sync_isolation import BROKEN, HEALTHY, PermissionDenied, _World
+from tests.test_dav_collection_paths import PATCH, PROPS, _calendar, _home_listing, create
+from tests.test_macos_dav_discovery import USERNAME
+from tests.test_scheduler_busy import TOKEN, stored_session
+
+SERVER = "https://server.silentsuite.io/"
+FREE = hosted_plan.Plan("free", frozenset({"personal", "old"}), frozenset({"shared", "extra"}),
+                        frozenset({"personal", "shared"}))
+
+
+def test_native_sync_token_and_exact_route(monkeypatch):
+    account = SimpleNamespace(save=lambda key: stored_session(SERVER, TOKEN))
+    connection = MagicMock()
+    monkeypatch.setattr(scheduler_busy.http.client, "HTTPSConnection", lambda *args, **kwargs: connection)
+    response = connection.getresponse.return_value.__enter__.return_value
+    response.status = 200
+    response.read.return_value = (
+        b'{"plan":"free","storagePercent":32,"ownedCollections":["personal","old"],'
+        b'"incomingCollections":["shared","extra"],"editableCollections":["personal","shared"]}'
+    )
+    assert hosted_plan.read(account, SERVER) == FREE
+    connection.request.assert_called_once_with(
+        "GET", "/api/v1/hosted-plan/", body=None,
+        headers={"Authorization": f"Token {TOKEN}", "Accept": "application/json"},
+    )
+    response.status = 401
+    assert hosted_plan.read(account, SERVER).name == "unauthorized"
+    response.status = 503
+    assert hosted_plan.read(account, SERVER) == hosted_plan.UNKNOWN
+    response.status = 404
+    assert hosted_plan.read(account, SERVER) == hosted_plan.LEGACY
+    response.status = 200
+    response.read.return_value = b'{"plan":"free","storagePercent":32}'
+    assert hosted_plan.read(account, SERVER) == hosted_plan.UNKNOWN
+    response.read.return_value = b'{"plan":"premium"}'
+    assert hosted_plan.read(account, SERVER).allows_premium
+
+
+def test_self_host_never_opens_session_for_entitlements():
+    account = Mock()
+    assert hosted_plan.read(account, "https://server.silentsuite.io.example/") == hosted_plan.LEGACY
+    account.save.assert_not_called()
+
+
+def test_free_dav_enforces_selection_and_preserves_export_and_deletion(dav_world, monkeypatch):
+    monkeypatch.setattr(hosted_plan, "for_service", lambda _: FREE)
+    world = dav_world
+    for uid in ("personal", "shared", "extra", "old"):
+        world.add_item(world.add_collection(uid))
+    base = f"/{USERNAME}/"
+    assert world.request("GET", base + "old/contact-1.vcf").status == 200
+    assert world.request("PROPPATCH", base + "old/", PATCH).status == 403
+    assert world.request("PUT", base + "old/new.vcf", _vcard("new", "New")).status == 403
+    assert world.request("PROPFIND", base + "extra/", PROPS).status == 403
+    for uid in ("personal", "shared"):
+        assert world.request("PUT", base + uid + "/new.vcf", _vcard("new", "New")).status == 201
+    assert world.request("DELETE", base + "old/contact-1.vcf").status in (200, 204)
+    assert create(world).status == 403
+    _calendar(world, "generated", "active")
+    assert base + "generated/" not in _home_listing(world)
+    assert create(world, "first", "MKCALENDAR").status == 201
+    assert create(world, "second", "MKCALENDAR").status == 403
+    monkeypatch.setattr(hosted_plan, "for_service", lambda _: hosted_plan.UNKNOWN)
+    assert create(world, "second", "MKCALENDAR").status == 503
+    monkeypatch.setattr(hosted_plan, "for_service", lambda _: hosted_plan.Plan("premium"))
+    assert create(world, "second", "MKCALENDAR").status == 201
+
+
+def test_downgrade_outage_and_server_refusal_retain_exact_pending_change(tmp_path, monkeypatch):
+    world = _World(tmp_path)
+    pending = world.pending_edit(BROKEN)
+    transaction = world.item_mgrs[BROKEN].transaction
+    paused = hosted_plan.Plan("free", frozenset({BROKEN, HEALTHY}), editable=frozenset({HEALTHY}))
+    for plan in (paused, hosted_plan.UNKNOWN):
+        monkeypatch.setattr(hosted_plan, "for_service", lambda _: plan)
+        with pytest.raises(StorageException):
+            world.service.sync()
+        transaction.assert_not_called()
+    monkeypatch.setattr(hosted_plan, "for_service", lambda _: hosted_plan.Plan("premium"))
+    transaction.side_effect = PermissionDenied("hosted_limit")
+    with pytest.raises(PermissionDenied):
+        world.service.sync()
+    kept = models.ItemEntity.get_by_id(pending.id)
+    assert kept.dirty and kept.eb_item == pending.eb_item
+    transaction.side_effect = None
+    world.service.sync()
+    assert not models.ItemEntity.get_by_id(pending.id).dirty
+    assert transaction.call_count == 2
+
+
+def test_premium_work_stops_before_provider_or_publisher_access(monkeypatch):
+    monkeypatch.setattr(hosted_plan, "read", lambda *_: FREE)
+    service = Mock()
+    provider = Mock()
+    with pytest.raises(ReplicaUnavailable):
+        external_host.connect(service.etebase, USERNAME, SERVER, Mock(), provider, "user", "secret",
+                              current=lambda: True, confirm=lambda _: True)
+    provider.discover.assert_not_called()
+    with pytest.raises(ReplicaUnavailable):
+        external_host.run_scope(service.etebase, SimpleNamespace(server=SERVER), Mock(), current=lambda: True)
+    request = Mock()
+    outbound_sharing.Publisher().poll(service, Mock(), Mock(), request=request)
+    request.assert_not_called()
+    monkeypatch.setattr(birthdays, "_has_cached_own_active_calendar", lambda _: True)
+    engine = Mock()
+    monkeypatch.setattr(birthdays, "reconcile_birthdays", engine)
+    assert birthdays.reconcile_after_sync(service)["status"] == "skipped"
+    engine.assert_not_called()

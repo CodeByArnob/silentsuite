@@ -1,5 +1,6 @@
 package io.silentsuite.sync.notes
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
@@ -22,6 +23,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.edit.EtebasePushRemote
 import io.silentsuite.sync.notes.edit.NotePushPolicy
 import io.silentsuite.sync.notes.edit.NotePushStep
+import io.silentsuite.sync.notes.edit.PendingEntry
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.CollectionListRefresh
 import io.silentsuite.sync.syncadapter.CollectionRefreshIncompleteException
@@ -255,7 +257,30 @@ internal object NotesSyncRunner {
         val identity = ExactAccountIdentity(account.type, account.name, creationId)
         // The guard rereads custody after refreshing the notebook copies.
         if (!guard.mayWrite()) return null
-        val result = NotePushStep(store, EtebasePushRemote(cache, colMgr, store, guard), memory,
+        val hosted = HostedPlan.forId(creationId)
+        // Refresh before counting so an offline create cannot silently become the eleventh note.
+        // Leave the pending store alone. Its encrypted revisions remain the base for conflict handling.
+        val checked = HashSet<String>()
+        val remote = EtebasePushRemote(cache, colMgr, store, guard, beforeUpload = { entry ->
+            val plan = hosted.free.value
+            val uid = entry.notebookUid
+            if (plan != null && entry.state != PendingEntry.State.DELETE) {
+                if (plan.paused(uid)) throw NoteLimitReached()
+                if (uid in plan.owned) {
+                    val book = synchronized(cache) { cache.collectionGet(colMgr, uid).col }
+                    if (uid !in checked) {
+                        fetchNotebookItems(cache, colMgr, book, guard)
+                        checked += uid
+                    }
+                    val ids = synchronized(cache) { cache.noteIds(colMgr.getItemManager(book), uid) }
+                    if (ids.size >= FreeNotes.MAX && entry.noteUid !in FreeNotes(context, creationId, uid).editable(ids)) {
+                        hosted.limited.value = true
+                        throw NoteLimitReached()
+                    }
+                }
+            }
+        })
+        val result = NotePushStep(store, remote, memory,
             userInitiated = request.manual, mayWrite = guard::mayWrite,
             onDeleteNotDone = { reason -> notices.add(identity, mapOf(reason to 1)) }).pass()
         // Counts only: no title, notebook name or text is ever logged.

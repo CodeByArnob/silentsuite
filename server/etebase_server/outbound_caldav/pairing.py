@@ -13,7 +13,7 @@ from django.utils.crypto import salted_hmac
 from fastapi.responses import JSONResponse
 
 from etebase_server.django import models as native
-from etebase_server.fastapi import mfa_service
+from etebase_server.fastapi import hosted, mfa_service
 
 from . import config, control
 from .models import Grant, Pairing
@@ -227,10 +227,10 @@ def poll(body, origin):
 
 
 def redeem(hint, secret, origin):
+    owner_id = Grant.objects.filter(pk=hint.grant_id).values_list("owner_id", flat=True).first()
+    if owner_id is None or hosted.plan(owner_id) == "free":
+        raise gone()
     with native.stoken_write_transaction():
-        owner_id = Grant.objects.filter(pk=hint.grant_id).values_list("owner_id", flat=True).first()
-        if owner_id is None:
-            raise gone()
         active = control.User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists()
         try:
             _, grant = lock_source_and_grant(hint.grant_id, owner_id=owner_id)

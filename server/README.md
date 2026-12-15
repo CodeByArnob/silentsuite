@@ -316,3 +316,22 @@ to work until revoked. Cancel waiting shares or let their ten-minute deadline
 pass and verify cleanup before re-enabling pairing or downgrading. Expiry
 blocks pickup immediately, but database cleanup runs on subsequent requests.
 Never run older workers or reverse the migration while staged shares remain.
+
+### Optional hosted limits
+
+Self-hosted servers leave both settings unset. To prepare a hosted rollout, run
+the Django migrations, roll out all sync writers with enforcement disabled, then
+run `python manage.py backfill_chunk_sizes`. This retryable job reads file lengths
+in batches of 500. Resolve any missing files and verify a clean rerun before
+enabling the checks. Set both `ETEBASE_HOSTED_PLAN_URL` (the private Billing
+endpoint ending in `/internal/hosted-access`) and `ETEBASE_HOSTED_PLAN_TOKEN`
+(the dedicated 64-character lowercase hex bearer credential). Use HTTPS or an
+isolated local network. Missing or invalid responses block protected operations.
+
+Free storage counts current encrypted metadata and distinct linked chunks of live
+owned collections. Historical revisions stay available. Unlinked uploads have
+a separate 25 MiB allowance and expire after 24 hours, reclaimed on the next
+upload. Actual disk use includes history and staging. Check disk headroom before
+enrollment. Paused shares and read-only collections keep their data and membership.
+To roll back server enforcement, remove both settings on all instances and
+restart. Leave the additive schema in place.

@@ -11,6 +11,7 @@ import peewee as pw
 from radicale.item import Item
 
 from . import external_ical as ical
+from . import hosted_plan
 from .external_caldav_wire import is_listed_event
 from .external_replica import LinkedReplica, ReplicaUnavailable
 from .local_cache import db, is_safe_dav_href, opaque_dav_href
@@ -132,6 +133,9 @@ def _proposal(action, original, incoming):
 
 class ExternalDavView:
     def __init__(self, service, collection, *, strict=False):
+        plan = hosted_plan.dav_access(service)
+        if not plan.allows_premium:
+            raise DavResult(503 if plan.unavailable else 403)
         self.cache = collection.cache_col
         self.service = service
         replicas = _sdk(LinkedReplica.discover, service.etebase, service.username,

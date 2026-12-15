@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, status
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
 from ..exceptions import HttpError
 from ..msgpack import MsgpackResponse, MsgpackRoute
@@ -100,7 +101,10 @@ def member_delete(
 def member_patch(
     data: CollectionMemberModifyAccessLevelIn,
     instance: models.CollectionMember = Depends(get_member),
+    user: UserType = Depends(get_authenticated_user),
 ):
+    if hosted.enabled():
+        hosted.require_sharing(user.pk, instance.collection.owner_id)
     member_id = instance.pk
     collection_id = instance.collection_id
     with models.stoken_write_transaction():

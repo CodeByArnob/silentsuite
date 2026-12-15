@@ -125,6 +125,8 @@ class CollectionItemChunk(models.Model):
     uid = models.CharField(db_index=True, blank=False, null=False, max_length=60, validators=[UidValidator])
     collection = models.ForeignKey(Collection, related_name="chunks", on_delete=models.CASCADE)
     chunkFile = models.FileField(upload_to=chunk_directory_path, max_length=150, unique=True)
+    byte_size = models.PositiveBigIntegerField(null=True)
+    staged_until = models.DateTimeField(null=True)
 
     objects: models.manager.BaseManager["CollectionItemChunk"]
 
@@ -245,6 +247,7 @@ class AccessLevels(models.IntegerChoices):
 
 
 class CollectionMember(models.Model):
+    preferred = models.BooleanField(default=False, db_default=False)
     stoken = models.OneToOneField(Stoken, on_delete=models.PROTECT, null=True)
     collection = models.ForeignKey(Collection, related_name="members", on_delete=models.CASCADE)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)

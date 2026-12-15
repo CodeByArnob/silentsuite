@@ -8,6 +8,8 @@ from django.db import DatabaseError, transaction
 from django.db.models import Count, F, Sum
 from django.utils import timezone
 
+from etebase_server.fastapi import hosted
+
 from . import config
 from .kinds import KINDS, collection_name
 from .models import Grant, Intent, Resource
@@ -53,6 +55,8 @@ def authenticate(username, password):
     salt = bytes(grant.salt) if grant else bytes(32)
     verifier = bytes(grant.verifier) if grant else bytes(32)
     if not hmac.compare_digest(password_verifier(salt, password), verifier) or grant is None:
+        return None
+    if hosted.plan(grant.owner_id) == "free":
         return None
     if live_sources(grant.owner_id).filter(pk=grant.source_id).exists():
         return str(grant.pk)

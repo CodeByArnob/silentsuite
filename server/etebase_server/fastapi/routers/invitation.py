@@ -8,6 +8,7 @@ from etebase_server.django import models
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import hosted
 from ..exceptions import HttpError, PermissionDenied
 from ..msgpack import MsgpackResponse, MsgpackRoute
 from ..utils import (
@@ -167,6 +168,8 @@ def incoming_accept(
 ):
     invitation = get_object_or_404(queryset.select_related("fromMember__collection"), uid=invitation_uid)
 
+    hosted.require_sharing(invitation.collection.owner_id, invitation.fromMember.user_id)
+    free = hosted.plan(invitation.user_id) == "free"
     with models.stoken_write_transaction():
         # Removal takes the same collection lock. Re-read after acquiring it:
         # an invitation loaded before removal must not recreate membership.
@@ -179,6 +182,8 @@ def incoming_accept(
                 "User is already a member of this collection",
                 status_code=status.HTTP_409_CONFLICT,
             )
+        if free and hosted.selections(user.pk)[1]:
+            raise hosted.limited()
         collection_type_obj, _ = models.CollectionType.objects.get_or_create(
             uid=data.collectionType,
             defaults={"owner": user},
@@ -228,6 +233,7 @@ def outgoing_create(
             status_code=status.HTTP_409_CONFLICT,
         )
 
+    hosted.require_sharing(user.pk, collection.owner_id)
     member = collection.members.get(user=user)
 
     with transaction.atomic():

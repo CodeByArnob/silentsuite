@@ -1,0 +1,16 @@
+<resources>
+    <string name="hosted_storage">Free · %1$d%% storage used</string>
+    <string name="hosted_limit">Plan limit reached · Check sync</string>
+    <string name="hosted_paused">Make this collection editable before saving changes.</string>
+    <string name="hosted_collection">Free includes one collection of each type.</string>
+    <string name="hosted_sharing">Sending invitations requires Premium.</string>
+    <string name="hosted_incoming">Free includes one shared collection from someone else.</string>
+    <string name="hosted_birthdays">The birthdays calendar requires Premium.</string>
+    <string name="hosted_notes">Free includes ten notes. Delete a note to make room.</string>
+    <string name="hosted_choose">Make editable</string>
+    <string name="hosted_confirm">This replaces your current Free selection across devices. Changes to the previous selection will stop syncing. Sharing permissions still apply.</string>
+    <string name="hosted_selected">Selection updated</string>
+    <string name="hosted_failed">Could not confirm your selection. Sync and try again.</string>
+    <string name="hosted_pick_notes">Free includes ten editable notes. Tap to choose them on this device.</string>
+    <string name="hosted_pick_title">Choose exactly ten notes</string>
+</resources>

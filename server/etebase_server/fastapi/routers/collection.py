@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType
 
+from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import (
     AuthData,
@@ -353,7 +354,7 @@ def collection_list(
     return MsgpackResponse(collection_list_common(queryset, user, stoken, limit, prefetch))
 
 
-def process_revisions_for_item(item: models.CollectionItem, revision_data: CollectionItemRevisionInOut):
+def process_revisions_for_item(item: models.CollectionItem, revision_data: CollectionItemRevisionInOut, files=None):
     chunks_objs = []
 
     revision = models.CollectionItemRevision(**revision_data.dict(exclude={"chunks"}), item=item)
@@ -368,13 +369,19 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
         if chunk_obj is None:
             if content is not None:
                 chunk_obj = models.CollectionItemChunk(uid=uid, collection=item.collection)
-                chunk_obj.chunkFile.save("IGNORED", ContentFile(content))
+                chunk_obj.byte_size = len(content)
+                chunk_obj.chunkFile.save("IGNORED", ContentFile(content), save=False)
+                if files is not None:
+                    files.append(chunk_obj.chunkFile)
                 chunk_obj.save()
             else:
                 raise ValidationError(
                     "chunk_no_content", "Tried to create a new chunk without content", field=item.uid
                 )
 
+        if chunk_obj.staged_until is not None:
+            chunk_obj.staged_until = None
+            chunk_obj.save(update_fields=["staged_until"])
         chunks_objs.append(chunk_obj)
 
     stoken = models.Stoken.objects.create()
@@ -387,7 +394,7 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
 
 
 def _create(data: CollectionIn, user: UserType):
-    with models.stoken_write_transaction():
+    with hosted.write(user.pk, data.item.uid, creating=True) as files:
         if data.item.etag is not None:
             raise ValidationError("bad_etag", "etag is not null")
         instance = models.Collection(uid=data.item.uid, owner=user)
@@ -407,7 +414,7 @@ def _create(data: CollectionIn, user: UserType):
         instance.save()
 
         try:
-            process_revisions_for_item(main_item, data.item.content)
+            process_revisions_for_item(main_item, data.item.content, files)
         except django_exceptions.ValidationError as e:
             transform_validation_error("content", e)
 
@@ -440,7 +447,7 @@ def collection_get(
     return MsgpackResponse(CollectionOut.from_orm_context(obj, Context(user, prefetch)))
 
 
-def item_create(item_model: CollectionItemIn, collection: models.Collection, validate_etag: bool):
+def item_create(item_model: CollectionItemIn, collection: models.Collection, validate_etag: bool, files=None):
     """Function that's called when this serializer creates an item"""
     etag = item_model.etag
     revision_data = item_model.content
@@ -475,7 +482,7 @@ def item_create(item_model: CollectionItemIn, collection: models.Collection, val
             current_revision.save()
 
         try:
-            process_revisions_for_item(instance, revision_data)
+            process_revisions_for_item(instance, revision_data, files)
         except django_exceptions.ValidationError as e:
             transform_validation_error("content", e)
 
@@ -536,9 +543,7 @@ async def item_list_subscription_ticket(
     """Get an authentication ticket that can be used with the websocket endpoint"""
     # Reuse the scoped lookup without a second authentication dependency (and
     # token renewal). Keep all ORM work on the synchronous thread.
-    collection = await sync_to_async(
-        lambda: get_collection(collection_uid, get_collection_queryset(auth_data.user))
-    )()
+    collection = await sync_to_async(get_collection)(collection_uid, auth_data.user)
     return MsgpackResponse(await get_ticket(TicketRequest(collection=collection.uid), auth_data))
 
 
@@ -553,8 +558,8 @@ def item_bulk_common(
     if len(data.items) > MAX_BULK_ITEMS or len(data.deps or ()) > MAX_BULK_ITEMS:
         raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
 
-    queryset = get_collection_queryset(user)
-    with models.stoken_write_transaction():
+    queryset = models.Collection.objects.filter(members__user=user)
+    with hosted.write(user.pk, uid, deleting=all(item.content.deleted for item in data.items)) as files:
         collection_object = queryset.select_for_update().get(uid=uid)
 
         if stoken and stoken != collection_object.stoken:
@@ -571,7 +576,7 @@ def item_bulk_common(
         errors: t.List[HttpError] = []
         for item in data.items:
             try:
-                item_create(item, collection_object, validate_etag)
+                item_create(item, collection_object, validate_etag, files)
             except ValidationError as e:
                 errors.append(e)
 
@@ -711,11 +716,21 @@ def item_batch(
 
 @sync_to_async
 @django_db_cleanup_decorator
-def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile):
-    chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection)
-    chunk_obj.chunkFile.save("IGNORED", content_file)
-    chunk_obj.save()
-    return chunk_obj
+def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile, user: UserType):
+    chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection, byte_size=content_file.size)
+    if not hosted.enabled():
+        chunk_obj.chunkFile.save("IGNORED", content_file)
+        return chunk_obj
+    with hosted.write(user.pk, collection.uid, staging=True) as files:
+        if collection.chunks.filter(uid=chunk_uid).exists():
+            raise IntegrityError
+        if files is not None:
+            hosted.stage(chunk_obj, content_file.size)
+        chunk_obj.chunkFile.save("IGNORED", content_file, save=False)
+        if files is not None:
+            files.append(chunk_obj.chunkFile)
+        chunk_obj.save()
+        return chunk_obj
 
 
 @item_router.put(
@@ -727,6 +742,7 @@ async def chunk_update(
     request: Request,
     chunk_uid: str,
     collection: models.Collection = Depends(get_collection),
+    user: UserType = Depends(get_authenticated_user),
 ):
     # IGNORED FOR NOW: col_it = get_object_or_404(col.items, uid=collection_item_uid)
     if isinstance(request, MsgpackRequest):
@@ -736,7 +752,7 @@ async def chunk_update(
 
     content_file = ContentFile(body)
     try:
-        await chunk_save(chunk_uid, collection, content_file)
+        await chunk_save(chunk_uid, collection, content_file, user)
     except IntegrityError:
         raise HttpError("chunk_exists", "Chunk already exists.", status_code=status.HTTP_409_CONFLICT)
 

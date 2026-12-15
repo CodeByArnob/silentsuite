@@ -19,6 +19,7 @@ from .msgpack import MsgpackResponse
 from .routers.authentication import authentication_router
 from .routers.billing_link import billing_link_router
 from .routers.collection import collection_router, item_router
+from .routers.hosted_plan import router as hosted_plan_router
 from .routers.invitation import invitation_incoming_router, invitation_outgoing_router
 from .routers.member import member_router
 from .routers.owner import owner_router
@@ -49,6 +50,7 @@ def create_application(prefix="", middlewares=[]):
     COLLECTION_UID_MARKER = "{collection_uid}"  # noqa: N806
     app.include_router(authentication_router, prefix=f"{BASE_PATH}/authentication", tags=["authentication"])
     app.include_router(billing_link_router, prefix=f"{BASE_PATH}/billing", tags=["billing"])
+    app.include_router(hosted_plan_router, prefix=f"{BASE_PATH}/hosted-plan", tags=["hosted plan"])
     app.include_router(owner_router, prefix=f"{BASE_PATH}/owner", tags=["owner"])
     app.include_router(collection_router, prefix=f"{BASE_PATH}/collection", tags=["collection"])
     app.include_router(item_router, prefix=f"{BASE_PATH}/collection/{COLLECTION_UID_MARKER}", tags=["item"])

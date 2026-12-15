@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.notes
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
@@ -16,6 +17,7 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.InvalidAccountException
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.notes.FreeNotes
 import io.silentsuite.sync.notes.NotesNetwork
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.edit.HeldReason
@@ -289,7 +291,7 @@ internal object NotesLoader {
                     NoteRow(cached.item.uid, title, previewOf(cached.content), cached.meta.mtime)
                 }
             // Without the local changes, the cached notes show as they are, and the list says why.
-            val writable = isWritable(collection.col)
+            val writable = isWritable(collection.col) && HostedPlan.forId(creationId).free.value?.paused(notebookUid) != true
             val read = (pending as? Pending.Read)?.value
                 ?: return@load NotebookContents(row, sortNotes(notes), unreadable.size, pending.unavailable(), writable)
             val source by lazy { notebookSource(colMgr, read.notebookCopy, collection.col, notebookUid) }
@@ -324,7 +326,10 @@ internal object NotesLoader {
                 null
             }
             // Without the local changes, the cached copy shows, and the viewer says why.
-            val writable = isWritable(collection.col)
+            val plan = HostedPlan.forId(creationId).free.value
+            val writable = isWritable(collection.col) && plan?.paused(notebookUid) != true &&
+                (plan == null || notebookUid !in plan.owned || cached == null ||
+                    noteUid in FreeNotes(context, creationId, notebookUid).editable(cache.noteIds(itemMgr, notebookUid)))
             val read = (pending as? Pending.Read)?.value ?: return@load cached?.copy(pending = pending.unavailable(), writable = writable)
             NotesOverlay.note(noteUid, notebookUid, cached, read.observed.read, read.observed.sequence, writable,
                 confirmed = read.observed.discardConfirmed) { entry ->
@@ -344,9 +349,15 @@ internal object NotesLoader {
             data.notebooks.firstOrNull { it.uid == notebookUid } ?: return NotesLoad.Failed
             return NotesLoad.Loaded(NewNoteOffer(writable = false, discardUnfinished = false, pending = null))
         }
+        val plan = HostedPlan.forId(creationId).free.value
+        if (plan != null && notebookUid in plan.owned) {
+            val current = notebook(context, account, creationId, notebookUid)
+            if (current !is NotesLoad.Loaded || current.value.notes.size + current.value.unreadable >= FreeNotes.MAX)
+                return NotesLoad.Loaded(NewNoteOffer(false, false, null))
+        }
         return load(context, account, creationId, { store -> store.snapshot { false }.discardUnfinished }) { cache, colMgr, pending ->
             val collection = cache.collectionGet(colMgr, notebookUid)
-            NewNoteOffer(isWritable(collection.col), (pending as? Pending.Read)?.value ?: false, pending.unavailable())
+            NewNoteOffer(isWritable(collection.col) && plan?.paused(notebookUid) != true, (pending as? Pending.Read)?.value ?: false, pending.unavailable())
         }
     }
 

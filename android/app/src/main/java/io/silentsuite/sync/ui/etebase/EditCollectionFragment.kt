@@ -755,7 +755,8 @@ class EditCollectionFragment : Fragment() {
                     if (onScreen.isDeleted) return@withContext null
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
-                    val col = if (isCreating) {
+                    val creating = draft.needsCreate(isCreating, onScreen.uid)
+                    val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     } else {
                         colMgr.fetch(onScreen.uid)
@@ -769,7 +770,7 @@ class EditCollectionFragment : Fragment() {
                     synchronized(cache) { cache.admitCollections(colMgr, listOf(col)) }
                     // The server's current content decides: a calendar that is a Birthdays calendar there is never
                     // changed here, also from a screen Android restored with an older copy.
-                    if (!isCreating && col.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
+                    if (!creating && col.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
                         !BirthdayCollections.allowsCollectionActions(col)) {
                         refused = true
                         return@withContext null
@@ -921,6 +922,7 @@ class EditCollectionFragment : Fragment() {
             if (!identity.validate(applicationContext)) return@withWriteAdmission false
             // The retained editor must know about a confirmed delete even if caching fails.
             onScreen?.delete()
+            if (isCreating) draft.acknowledgeCreate(col.uid)
             synchronized(etebaseLocalCache) {
                 try {
                     etebaseLocalCache.collectionSet(colMgr, col)
@@ -943,6 +945,16 @@ class EditCollectionFragment : Fragment() {
 }
 
 class CollectionDraftViewModel : ViewModel() {
+    // The IO upload can finish after rotation cancels navigation or before a failed cache reload.
+    // Keep the create destination, but fetch the now-existing collection on the next Save.
+    @Volatile private var createdUid: String? = null
+
+    internal fun needsCreate(isCreating: Boolean, uid: String) = isCreating && createdUid != uid
+
+    internal fun acknowledgeCreate(uid: String) {
+        createdUid = uid
+    }
+
     var name = ""
     var description: String? = null
     var color = 0

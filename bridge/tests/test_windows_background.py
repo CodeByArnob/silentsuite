@@ -390,3 +390,14 @@ def test_background_bridge_survives_closing_the_terminal_job(tmp_path):
             parent.kill()
         if pid is not None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], check=False, capture_output=True)
+
+
+def test_redirected_status_handles_paths_outside_the_code_page(bg, monkeypatch):
+    import io
+
+    output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", output)
+    monkeypatch.setenv("SILENTSUITE_LOG_FILE", str(bg / "ł.log"))
+    assert wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1)) == 0
+    output.flush()
+    assert rb"\u0142.log" in output.buffer.getvalue()

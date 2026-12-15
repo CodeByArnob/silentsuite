@@ -743,6 +743,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
             collectionUid: target.listId,
             conditional: true,
             expectedRevision: target.revision,
+            ...(settledRefusal ? { offlineAllowed: false } : {}),
           })
           if (!isCurrentAccountEpoch(accountEpoch) || outcome === false) return false
         } catch (err) {

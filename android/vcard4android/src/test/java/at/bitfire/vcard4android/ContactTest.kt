@@ -23,6 +23,12 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class ContactTest {
+    @Test fun photosWithoutDownloader() {
+        fun photo(uri: String) = Contact.fromReader(StringReader(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Test\r\nPHOTO;VALUE=uri:$uri\r\nEND:VCARD\r\n"), null).single().photo
+        assertNull(photo("https://example.invalid/photo.jpg"))
+        assertArrayEquals(byteArrayOf(1, 2, 3), photo("data:image/jpeg;base64,AQID"))
+    }
 
     private fun parseContact(fname: String, charset: Charset = Charsets.UTF_8) =
             javaClass.classLoader!!.getResourceAsStream(fname).use { stream ->

@@ -1462,7 +1462,9 @@ def main():
         if signed_out:
             print("Signed out, local copy kept:")
             for user in signed_out:
-                print(f"- {user} (remove with: silentsuite-bridge --remove-account {user})")
+                print(f"- {user}")
+            print("To remove a local copy, run silentsuite-bridge --remove-account ACCOUNT.")
+            print("Replace ACCOUNT with the email address, quoted for your shell.")
         sys.exit(0)
 
     if "--reset-dav-password" in sys.argv:

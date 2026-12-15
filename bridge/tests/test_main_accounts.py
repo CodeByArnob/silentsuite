@@ -543,6 +543,7 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
     )
     User.create(username="alice@example.com")
     User.create(username="bob@example.com")
+    User.create(username="o'brien@example.com")
 
     code = _run_main(["--list-accounts"], monkeypatch)
 
@@ -550,10 +551,10 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
     assert code == 0
     assert "alice@example.com (https://server-a.test)" in out
     assert "Signed out, local copy kept:" in out
-    assert (
-        "- bob@example.com (remove with: silentsuite-bridge --remove-account bob@example.com)"
-        in out
-    )
+    assert "- bob@example.com" in out
+    assert "- o'brien@example.com" in out
+    assert "silentsuite-bridge --remove-account ACCOUNT" in out
+    assert "--remove-account o'brien" not in out
     assert "alice@example.com (remove with" not in out
 
 

@@ -17,7 +17,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { hiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { canWriteCollection } from '@/app/lib/collection-access'
@@ -961,6 +961,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
   importEvents: async (newEvents: NewCalendarEvent[], facts?: ImportFacts) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
     if (newEvents.length === 0) return 0
+    const importEpoch = getAccountEpoch()
     for (const newEvent of newEvents) {
       if (isConnectedId((newEvent as CalendarEvent).id)) throw new Error('Copying a connected event is unavailable.')
       assertUserWritableCalendar(newEvent.calendarId ?? defaultCalendarId())
@@ -1013,6 +1014,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         })
 
         for (const [targetCollectionUid, positions] of groups) {
+          if (!isCurrentAccountEpoch(importEpoch)) break
           const validPositions: number[] = []
           const contents: Array<{ content: string; tempId: string }> = []
           for (const position of positions) {
@@ -1039,6 +1041,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             continue
           }
           if (uids.filter(Boolean).length < contents.length) uncertain = true
+          if (!isCurrentAccountEpoch(importEpoch)) break
           // Each acknowledged event takes its item id for this concrete collection and keeps its own VEVENT UID.
           const itemIds = new Map<string, string>()
           validPositions.forEach((position, index) => {
@@ -1064,6 +1067,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }
     }
 
+    assertCurrentAccountEpoch(importEpoch)
     if (acknowledged.size === events.length) return events.length
     const unsaved = events.map((_, position) => position).filter((position) => !acknowledged.has(position))
     // Unacknowledged temp events would vanish on the next refresh; the importer keeps their input.

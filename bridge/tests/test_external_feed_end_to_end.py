@@ -66,11 +66,19 @@ def test_feed_is_mirrored_read_only_and_follows_the_source(dav_world, keyring, m
 
     source["raw"] = feed(padded(event("b"), 1 << 20))
     _cycle()
-    assert _served(world, scope)["b"][1].body == got.body
+    with store.open(scope) as journal:
+        assert json.loads(journal.get("host", "attempt"))["result"] == "incomplete"
+        # Allow the next poll without waiting for the retry delay.
+        journal.delete("host", "attempt")
+    retained = _served(world, scope)
+    assert sorted(retained) == ["a", "b", "c"]
+    assert retained["b"][1].body == got.body
 
     # Indico regenerates DTSTAMP on every export, renames one event and drops two others.
     source["raw"] = feed(event("b", "Seminar", stamp="20261224T000000Z"))
     _cycle()
+    with store.open(scope) as journal:
+        assert json.loads(journal.get("host", "attempt"))["result"] == "ok"
     assert _served(world, scope)["b"][1].body == got.body
     source["raw"] = feed(event("b", "Colloquium"), event("d"))
     _cycle()

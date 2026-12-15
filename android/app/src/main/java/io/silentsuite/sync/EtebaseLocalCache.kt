@@ -98,8 +98,9 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     private fun clearUserCache() {
         synchronized(writeFence) {
-            fsCache.clearUserCache()
+            // Keep the native directory intact for a retry if pending removal fails.
             clearPendingUploads(pendingCreatesDir)
+            fsCache.clearUserCache()
         }
     }
 

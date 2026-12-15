@@ -190,7 +190,7 @@ const LAYOUT = {
  */
 type FocusRequest =
   | { kind: 'row'; id: string }
-  | { kind: 'title-if-hidden'; rowId: string }
+  | { kind: 'title-if-hidden'; rowId: string; waiting?: boolean }
   // settled: the delete has finished; a note still shown after that was kept.
   | { kind: 'after-delete'; deletedId: string; candidates: string[]; settled?: boolean }
 
@@ -1407,8 +1407,16 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       // The open note hides the list on a narrow layout, which would leave focus on nothing.
       if (!row || row.getClientRects().length === 0) {
         const title = document.querySelector<HTMLInputElement>('input[data-note-title]')
-        if (title) title.focus()
-        else headingRef.current?.focus()
+        if (selectedNote?.id === focusRequest.rowId && (!focusRequest.waiting || document.activeElement === headingRef.current)) {
+          if (title) title.focus()
+          else if (closingNoteIds?.includes(selectedNote.id) || heldTextReopen === 'running') {
+            if (!focusRequest.waiting) {
+              headingRef.current?.focus()
+              setFocusRequest({ ...focusRequest, waiting: true })
+            }
+            return
+          }
+        }
       }
     } else {
       // Until the store drops the deleted note, its editor is still here, even when a search
@@ -1429,7 +1437,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     setFocusRequest(null)
     // rowFor and listedRows read the DOM this render produced; they need no dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusRequest, listedNotes, visibleNotes, canCreateNote])
+  }, [focusRequest, listedNotes, visibleNotes, canCreateNote, selectedNote, closingNoteIds, heldTextReopen])
 
   const handleDelete = (note: Note) => {
     setConfirmDelete(false)

@@ -306,8 +306,11 @@ export function toScheduleXEvents(
     const color = calendarColors.get(e.calendarId ?? 'default') ?? '#10b981'
     const calendarId = e.calendarId ?? 'default'
     const colorClass = `sx-cal-color-${calendarId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-    const renderAsTimedMonthBar =
-      currentView === 'month' && !e.allDay && isMultiDayTimedRange(e.startDate, e.endDate)
+    // Month bar helpers read local date fields. Give them the display zone's civil dates.
+    const timedMonth = currentView === 'month' && !e.allDay
+    const monthStart = timedMonth ? floatingFromDisplay(e.startDate, userTz) : e.startDate
+    const monthEnd = timedMonth ? floatingFromDisplay(e.endDate, userTz) : e.endDate
+    const renderAsTimedMonthBar = timedMonth && isMultiDayTimedRange(monthStart, monthEnd)
     const allDayMonthEnd = e.allDay ? toAllDayEndPlainDate(e.startDate, e.endDate) : null
     const renderAsAllDayMonthBar =
       currentView === 'month'
@@ -323,12 +326,12 @@ export function toScheduleXEvents(
       id: e.id,
       title: e.isRecurring ? `↻ ${e.title}` : e.title,
       start: e.allDay || renderAsTimedMonthBar
-        ? dateToPlainDate(e.startDate)
+        ? dateToPlainDate(monthStart)
         : toScheduleXDateTime(e.startDate, userTz),
       end: e.allDay
         ? allDayMonthEnd!
         : renderAsTimedMonthBar
-          ? toTimedMonthEndPlainDate(e.startDate, e.endDate)
+          ? toTimedMonthEndPlainDate(monthStart, monthEnd)
           : toScheduleXDateTime(e.endDate, userTz),
       description: e.description || undefined,
       location: e.location || undefined,

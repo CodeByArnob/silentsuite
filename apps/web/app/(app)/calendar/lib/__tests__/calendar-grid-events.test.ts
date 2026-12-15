@@ -851,6 +851,16 @@ describe.each(['UTC', 'Europe/Berlin'])('floating events with the browser in %s'
     expect(projection.sourceByRenderId.get(drawn.id as string)).toBe(expansion.events[0])
   })
 
+  it('keeps a floating event near midnight on one display day in month view', () => {
+    const event = floating('20261127T001500', '20261127T014500')
+    const dates = { start: Temporal.PlainDate.from('2026-11-23'), end: Temporal.PlainDate.from('2026-11-29') }
+    const zone = 'Europe/Berlin'
+    const expansion = expandGridEventsForRange([event], visibleDateRangeToInstantRange(dates, zone), zone)
+    const [chip] = toScheduleXProjection(expansion.events, new Map(), zone, 'month', dates, zdt).events
+    expect(String(chip!.start)).toContain('2026-11-27T00:15')
+    expect(chip!._options?.additionalClasses).not.toContain('ss-month-multiday')
+  })
+
   it('keeps a floating event at the start of the visible range in view', () => {
     const event = floating('20261123T003000', '20261123T004500')
     const dates = { start: Temporal.PlainDate.from('2026-11-23'), end: Temporal.PlainDate.from('2026-11-29') }

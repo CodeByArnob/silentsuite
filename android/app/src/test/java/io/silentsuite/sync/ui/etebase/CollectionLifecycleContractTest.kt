@@ -109,6 +109,19 @@ class CollectionLifecycleContractTest {
     }
 
     @Test
+    fun pinStorageFailureReportsAnErrorAndReleasesSaveForRetry() {
+        val save = File(etebase, "EditCollectionFragment.kt").readText().substringAfter("private fun saveCollection()")
+            .substringBefore("private suspend fun navigateWhenStarted")
+        val steps = listOf("cache.admitCollections(", "NoteMetaCodec.mergeCollection(", "uploadCollection(",
+            "catch (e: java.io.IOException)", "showCollectionSaveError(", "finally {", "loadingModel.setLoading(false)")
+        var position = -1
+        for (step in steps) {
+            position = save.indexOf(step, position + 1)
+            assertTrue(step, position >= 0)
+        }
+    }
+
+    @Test
     fun createRetryFetchesTheAcknowledgedCollectionEvenWithoutPublishingTheCache() {
         val draft = CollectionDraftViewModel()
         assertTrue(draft.needsCreate(true, "new"))

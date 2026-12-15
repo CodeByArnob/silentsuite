@@ -6145,6 +6145,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       : collections[type]
     if (!account || targetCollections.length === 0) return []
 
+    let incomplete = false
     try {
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
@@ -6200,6 +6201,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             } catch (err) {
               if (err instanceof AccountBoundaryChangedError) throw err
               // Skip items whose content, or a note's metadata, fails to decode
+              incomplete = true
               if (report) report.unreadable += 1
             }
           }
@@ -6251,6 +6253,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         domainLoadState: { ...state.domainLoadState, [type]: nextDomainStatus },
       }))
 
+      if (incomplete && !report) {
+        showErrorToast('Some items could not be read. The list may be incomplete.')
+      }
       if (service && !collectionUid) recordWebSyncStep(accountEpoch, 'download', 'recovered', startedAt, service)
       logger.debug(`[etebase-store] Refreshed ${type}: ${allResults.length} items`)
       return allResults

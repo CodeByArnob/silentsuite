@@ -141,14 +141,14 @@ def require_sharing(*principals):
 
 
 @contextmanager
-def sharing_write(*principals, item=None):
-    from .hosted_uploads import GLOBAL_BYTES, claim, prepare
+def sharing_write(*principals, item=None, collection=None):
+    from .hosted_uploads import claim, prepare
 
     plans = require_sharing(*principals)
     uploads = nullcontext()
     if enabled() and item is not None:
-        payloads = chunk_payloads([item])
-        uploads = prepare(principals[0], payloads, GLOBAL_BYTES)
+        payloads = chunk_payloads([item], collection)
+        uploads = prepare(principals[0], payloads)
     with uploads as names, models.stoken_write_transaction():
         for pk in sorted(plans):
             locked(pk, plans[pk])
@@ -235,12 +235,15 @@ def claim_slot(user_id, uid):
     current.save(update_fields=["paused", "preferred"])
 
 
-def chunk_payloads(items):
+def chunk_payloads(items, collection):
     payloads = {}
     for item in items:
         for key, content in item.content.chunks:
             if content is not None and payloads.setdefault(key, content) != content:
                 raise HttpError("invalid_chunk", "Conflicting contents for one chunk.")
+    if collection and payloads:
+        for key in collection.chunks.filter(uid__in=payloads).values_list("uid", flat=True):
+            del payloads[key]
     return payloads
 
 
@@ -251,7 +254,7 @@ def write(user_id, uid, *, items=(), creating=False, upload=None):
             yield None
         return
 
-    from .hosted_uploads import GLOBAL_BYTES, claim, prepare
+    from .hosted_uploads import claim, prepare
 
     collection = None if creating else models.Collection.objects.filter(uid=uid, members__user_id=user_id).first()
     if not creating and collection is None:
@@ -273,12 +276,9 @@ def write(user_id, uid, *, items=(), creating=False, upload=None):
     if upload is not None:
         payloads[upload[0]] = upload[1]
     else:
-        payloads = chunk_payloads(items)
-        if collection and payloads:
-            for key in collection.chunks.filter(uid__in=payloads).values_list("uid", flat=True):
-                del payloads[key]
+        payloads = chunk_payloads(items, collection)
 
-    with prepare(owner_id, payloads, LIMIT if free else GLOBAL_BYTES) as names:
+    with prepare(owner_id, payloads, free=free) as names:
         with models.stoken_write_transaction():
             for pk in sorted(plans):
                 locked(pk, plans[pk])

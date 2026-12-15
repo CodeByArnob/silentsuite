@@ -301,3 +301,46 @@ def test_simultaneous_accepts_share_one_slot(client, account, user_factory):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(accept, invites)) == [201, 403]
     assert models.CollectionMember.objects.filter(user=user).count() == 1
+
+
+@pytest.mark.parametrize("plan,limit", [("free", "files"), ("premium", "bytes"), ("legacy", "bytes")])
+def test_one_owner_cannot_exhaust_staging(client, account, user_factory, monkeypatch, plan, limit):
+    from etebase_server.fastapi import hosted_uploads
+
+    owner, headers, plans = account
+    plans[owner.pk] = plan
+    models.HostedAccount.objects.filter(pk=owner.pk).update(legacy=plan == "legacy")
+    other = user_factory("other-owner", "other-owner@example.com")
+    models.HostedAccount.objects.create(user=other, legacy=True)
+    other_headers = {"Authorization": f"Token {_token(other)}"}
+    first, second = _add_collection(owner), _add_collection(other)
+    if limit == "files":
+        monkeypatch.setattr(hosted_uploads, "OWNER_CHUNKS", 2)
+        monkeypatch.setattr(hosted_uploads, "GLOBAL_CHUNKS", 3)
+    else:
+        monkeypatch.setattr(hosted_uploads, "OWNER_BYTES", 2)
+        monkeypatch.setattr(hosted_uploads, "GLOBAL_BYTES", 3)
+
+    def upload(col, auth):
+        return client.put(f"{COLLECTION_PREFIX}/{col.uid}/item/{col.uid}/chunk/{_uid('chunk')}/",
+                          headers=auth, content=b"x")
+
+    # Both unfinished reservations and unlinked PUTs count against the owner.
+    hosted_uploads.reserve(owner.pk, {"pending": b"x"}, free=plan == "free")
+    assert upload(first, headers).status_code == 201
+    limited(upload(first, headers))
+    assert upload(second, other_headers).status_code == 201
+    assert upload(second, other_headers).status_code == 503
+    limited(upload(first, headers))
+
+
+def test_staging_fits_full_import_batch_with_room_for_other_accounts(account):
+    from etebase_server.fastapi import hosted_uploads
+    from etebase_server.fastapi.routers.collection import MAX_BULK_ITEMS
+
+    owner, _, _ = account
+    # A full batch with a data chunk and mapping header per item.
+    payloads = {str(n): b"x" for n in range(2 * MAX_BULK_ITEMS)}
+    assert len(hosted_uploads.reserve(owner.pk, payloads, free=True)) == len(payloads)
+    assert hosted_uploads.OWNER_CHUNKS <= hosted_uploads.GLOBAL_CHUNKS // 4
+    assert 64 * 1024 * 1024 <= hosted_uploads.OWNER_BYTES <= hosted_uploads.GLOBAL_BYTES // 4

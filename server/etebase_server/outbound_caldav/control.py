@@ -574,7 +574,16 @@ def commit(owner_id, grant_id, intent_id, request, *, kinds=False):
     # Keep commit receipts made by older publishers replayable.
     fingerprint = digest(request.model_dump(exclude={"sourceUid"} if request.sourceUid is None else None))
     notification = None
-    with hosted.sharing_write(owner_id, item=item) as files:
+    # Resolve only the destination for chunk deduplication. Recheck the grant,
+    # intent and actual source under the write lock before committing.
+    destination = None
+    if hosted.enabled() and item.content.chunks:
+        sources = live_sources(owner_id)
+        if request.sourceUid is None:
+            destination = sources.filter(grant__pk=grant_id, grant__owner_id=owner_id).first()
+        else:
+            destination = sources.filter(uid=request.sourceUid).first()
+    with hosted.sharing_write(owner_id, item=item, collection=destination) as files:
         source, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds)
         if grant.mode == "scheduler":

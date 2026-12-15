@@ -15,7 +15,11 @@ from . import hosted
 
 # Bound outstanding work independently of the live allowance and individual HTTP body limit.
 GLOBAL_BYTES = 1024 * 1024 * 1024
-MAX_CHUNKS = 4096
+GLOBAL_CHUNKS = 4096
+# Room for two default 64 MiB request bodies and multiple 200-item batches
+# without letting one owner exhaust the pool with either large or tiny files.
+OWNER_BYTES = 128 * 1024 * 1024
+OWNER_CHUNKS = 1024
 storage = models.CollectionItemChunk._meta.get_field("chunkFile").storage
 
 
@@ -40,22 +44,22 @@ def expire():
             transaction.on_commit(lambda name=path: discard(name), robust=True)
 
 
-def reserve(owner_id, payloads, limit):
+def reserve(owner_id, payloads, free):
     expire()
     with models.stoken_write_transaction():
         existing = models.HostedUpload.objects.all()
         staged = models.CollectionItemChunk.objects.filter(staged_until__isnull=False)
         incoming = sum(len(content) for content in payloads.values())
-        for size_limit, reserved, waiting in (
-            (limit, existing.filter(owner_id=owner_id), staged.filter(collection__owner_id=owner_id)),
-            (GLOBAL_BYTES, existing, staged),
+        owner_bytes = hosted.LIMIT if free else OWNER_BYTES
+        for size_limit, chunk_limit, reserved, waiting, error in (
+            (owner_bytes, OWNER_CHUNKS, existing.filter(owner_id=owner_id),
+             staged.filter(collection__owner_id=owner_id), hosted.limited),
+            (GLOBAL_BYTES, GLOBAL_CHUNKS, existing, staged, hosted.unavailable),
         ):
             size = reserved.aggregate(total=Sum("size"))["total"] or 0
             size += waiting.aggregate(total=Sum("byte_size"))["total"] or 0
-            if incoming + size > size_limit or reserved.count() + waiting.count() + len(payloads) > MAX_CHUNKS:
-                if size_limit == GLOBAL_BYTES:
-                    raise hosted.unavailable()
-                raise hosted.limited()
+            if incoming + size > size_limit or reserved.count() + waiting.count() + len(payloads) > chunk_limit:
+                raise error()
         expires = timezone.now() + timedelta(minutes=10)
         names = {uid: f"user_{owner_id}/uploads/{secrets.token_hex(32)}" for uid in payloads}
         models.HostedUpload.objects.bulk_create([
@@ -75,11 +79,11 @@ def claim(owner_id, names):
 
 
 @contextmanager
-def prepare(owner_id, payloads, limit):
+def prepare(owner_id, payloads, *, free=False):
     if not payloads:
         yield {}
         return
-    names = reserve(owner_id, payloads, limit)
+    names = reserve(owner_id, payloads, free)
     rows = models.HostedUpload.objects.filter(name__in=names.values())
     try:
         for uid, name in names.items():

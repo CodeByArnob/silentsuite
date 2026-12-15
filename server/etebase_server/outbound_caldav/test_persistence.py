@@ -240,7 +240,15 @@ def test_full_crud_and_replay_through_owner_routes(sharing, owner, monkeypatch, 
         assert dav_store.result(grant["id"], created["intentId"]) == created
     committed = sharing.post(path, headers=headers, json=guard(grant) | {"item": item})
     assert committed.json() == {"committed": True}
-    retry = sharing.post(path, headers=headers, json=guard(grant) | {"item": item})
+    # Replaying a hosted commit must not need a staging slot for a chunk
+    # that is already stored in the destination collection.
+    from etebase_server.fastapi import hosted, hosted_uploads
+
+    with monkeypatch.context() as replay:
+        native.HostedAccount.objects.create(user=owner[0], legacy=True)
+        replay.setattr(hosted, "enabled", lambda: True)
+        replay.setattr(hosted_uploads, "reserve", lambda *args: pytest.fail("staged a duplicate"))
+        retry = sharing.post(path, headers=headers, json=guard(grant) | {"item": item})
     assert retry.json() == committed.json()
     assert sharing.post(path, headers=headers, json=guard(grant) | {"item": wire(_uid("other"))}).status_code == 409
     current = source.items.get(uid=target).content

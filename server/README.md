@@ -346,8 +346,9 @@ Free storage counts current encrypted metadata and distinct linked chunks of liv
 owned collections. Historical revisions stay available. Unlinked uploads have
 a separate 25 MiB allowance and expire after 24 hours, reclaimed on the next
 upload or by `python manage.py cleanup_hosted_uploads` in bounded batches.
-Reservations expire after ten minutes. Aggregate staging is limited to 1 GiB
-and 4096 outstanding files. Verify throughput and disk capacity before use.
+Reservations expire after ten minutes. Staging allows up to 1024 files per
+owner and 128 MiB for Premium and legacy accounts. The shared pool allows
+4096 files and 1 GiB. Verify throughput and disk capacity before use.
 Actual disk use includes history and staging. Check disk headroom before
 enrollment. Paused shares and read-only collections keep their data and membership.
 To stop admissions, pause registration and keep both settings for enrolled

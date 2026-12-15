@@ -1,5 +1,7 @@
 'use client'
 
+import { FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
@@ -1248,7 +1250,14 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [creating, setCreating] = useState(false)
   // The offline queue refuses a new note, so New note is off until there is a connection.
   // A notebook row's "+" names its notebook, so it needs no target of New note's own.
-  const canStartNote = canWrite && isOnline && !isLoading && !creating
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  const selection = useFreeSelection()
+  const canDeleteSelected = canEditSelected || (free && canWrite && !editingPaused && !!selectedNote?.notebookId
+    && !!selection.usage?.ownedCollections.includes(selectedNote.notebookId)
+    && canWriteNotebook(notebookById.get(selectedNote.notebookId)))
+  const atNoteLimit = free && !selection.usage?.incomingCollections.includes(newNoteTarget?.id ?? '')
+    && ownNotes(notes, selection.usage).length >= FREE_NOTES
+  const canStartNote = canWrite && isOnline && !isLoading && !creating && !atNoteLimit
   const canCreateNote = canStartNote && newNoteTarget !== undefined
   const offlineNoticeId = useId()
   // Visible words for where New note puts a note, read out as the button's description.
@@ -1575,6 +1584,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
+      {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
           {isLoading ? (
@@ -1688,7 +1698,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               autoFocusTitle={selectedNote.id === newNoteId}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
-              onDelete={canEditSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
+              onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
             />

@@ -1,5 +1,6 @@
 'use client'
 
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -82,6 +83,11 @@ function accessName(grant: Grant) {
 }
 
 export function ExternalSharingPage() {
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  return free ? <PremiumPrompt>Share calendars through DAV with Premium.</PremiumPrompt> : <SharingControls />
+}
+
+function SharingControls() {
   const session = useOutboundSession()
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)

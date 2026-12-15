@@ -1417,7 +1417,15 @@ class Etebase:
         services_by_uid = {}
         # A collection that fails its integrity check fails alone and stays pending.
         unverified = []
-        for collection in self.list(unverified=unverified):
+        collections = self.list(unverified=unverified)
+        if self._sync_plan.name == "free" and not unverified and not failures:
+            self._sync_plan = hosted_plan.reconcile_calendar_slot(self, self._sync_plan, collections)
+            self._assert_session_current()
+            if self._sync_plan.name == "unauthorized":
+                raise HostedSessionRefused("Unauthorized")
+            if self._sync_plan.unavailable:
+                raise StorageException("Hosted selection unavailable")
+        for collection in collections:
             service = SERVICE_FOR_TYPE.get(getattr(collection, "col_type", None))
             services_by_uid[collection.uid] = service
             try:

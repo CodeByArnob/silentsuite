@@ -969,6 +969,7 @@ function ContactDetail({
   const ct = useTranslations('ContactsPage')
   const typeLabel = useTypeLabel()
   const favoriteLabel = useFavoriteLabel()
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const notesEnabled = useNotesEnabled()
   // This detail owns its late results only while it is mounted for this contact.
   const mountedRef = useRef(true)
@@ -1280,7 +1281,7 @@ function ContactDetail({
               )}
             </DetailSection>
           )}
-          {notesEnabled && <ContactLinkedNotes contactId={contact.id} />}
+          {notesEnabled && !free && <ContactLinkedNotes contactId={contact.id} />}
           {contact.categories && contact.categories.length > 0 && (
             <DetailSection icon={<Tag className="h-4 w-4" />} title={t('sectionTitle')}>
               <LabelChips labels={contact.categories} />

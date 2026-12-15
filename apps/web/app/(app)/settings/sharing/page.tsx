@@ -1,5 +1,7 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { appPageHref, isAndroidBundle } from '@/app/lib/android-bundle'
 
@@ -108,6 +110,7 @@ function ShareButton({ external, onShare }: { external?: ExternalShareOptions; o
 }
 
 export default function SharingSettingsPage() {
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const account = useEtebaseStore((state) => state.account)
   const accountFingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const collections = useEtebaseStore((state) => state.collections)
@@ -657,7 +660,8 @@ export default function SharingSettingsPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {isAndroidBundle || isIOSStore ? shareButton() : <ExternalSharingLink>{shareButton}</ExternalSharingLink>}
+        {free ? <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
+          : isAndroidBundle || isIOSStore ? shareButton() : <ExternalSharingLink>{shareButton}</ExternalSharingLink>}
       </div>
 
       {!sheetOpen && status}

@@ -95,7 +95,7 @@ const statuses = new Set(['none', 'trialing', 'active', 'past_due', 'cancelled',
 const hostedAccessValues = new Set(['entitled', 'trial_ended', 'unknown'])
 
 export type DesktopSubscription =
-  | { kind: 'complete'; status: string; hostedAccess: 'entitled' | 'trial_ended' | 'unknown' | null; readOnly: boolean; notice: AccountNotice | null }
+  | { kind: 'complete'; hostedPlan?: unknown; status: string; hostedAccess: 'entitled' | 'trial_ended' | 'unknown' | null; readOnly: boolean; notice: AccountNotice | null }
   | { kind: 'unfinished' | 'unavailable' | 'refused' | 'serverUnreachable' | 'superseded' }
   | { kind: 'rateLimited'; retryAt: number }
 
@@ -177,7 +177,7 @@ export async function readDesktopSubscription(
     if (data.signup !== 'complete' || !statuses.has(data.status) || typeof data.readOnly !== 'boolean'
       || (data.hostedAccess !== null && !hostedAccessValues.has(data.hostedAccess))) return { kind: 'refused' }
     return {
-      kind: 'complete', status: data.status, hostedAccess: data.hostedAccess,
+      kind: 'complete', ...(data.hostedPlan ? { hostedPlan: data.hostedPlan } : {}), status: data.status, hostedAccess: data.hostedAccess,
       readOnly: data.readOnly, notice: parseAccountNotice(data.notice),
     }
   }

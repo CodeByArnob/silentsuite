@@ -70,7 +70,7 @@ export function useExternalSharingEnabled(session: Session | null) {
 
 export function useCanShare(enabled: boolean) {
   // The publisher must wait for the account-scoped opt-in before checking write access.
-  const canWrite = useAuthStore((s) => enabled && s.isAuthenticated && s.canWrite())
+  const canWrite = useAuthStore((s) => enabled && s.hostedPlan !== 'free' && s.isAuthenticated && s.canWrite())
   const online = useSyncStore((s) => s.isOnline)
   return canWrite && online
 }
@@ -79,7 +79,7 @@ function holdsSession({ epoch, account, fingerprint, origin, userId }: Session) 
   const auth = useAuthStore.getState()
   const native = useEtebaseStore.getState()
   return window.isSecureContext && isCurrentAccountEpoch(epoch) && native.account === account && native.accountFingerprint === fingerprint
-    && native.isInitialized && !native.restoreBlocked && auth.isAuthenticated && auth.user?.id === userId
+    && native.isInitialized && !native.restoreBlocked && auth.hostedPlan !== 'free' && auth.isAuthenticated && auth.user?.id === userId
     && verifiedNativeOrigin(account.serverUrl) === origin
 }
 

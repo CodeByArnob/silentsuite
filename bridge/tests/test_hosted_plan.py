@@ -1,7 +1,7 @@
 """Hosted DAV admission, session transport and recovery after a rejected write."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
@@ -17,7 +17,7 @@ from tests.test_scheduler_busy import TOKEN, stored_session
 
 SERVER = "https://server.silentsuite.io/"
 FREE = hosted_plan.Plan("free", frozenset({"personal", "old"}), frozenset({"shared", "extra"}),
-                        frozenset({"personal", "shared"}))
+                        frozenset({"personal", "shared"}), revision=7)
 
 
 def test_native_sync_token_and_exact_route(monkeypatch):
@@ -26,15 +26,18 @@ def test_native_sync_token_and_exact_route(monkeypatch):
     monkeypatch.setattr(scheduler_busy.http.client, "HTTPSConnection", lambda *args, **kwargs: connection)
     response = connection.getresponse.return_value.__enter__.return_value
     response.status = 200
-    response.read.return_value = (
-        b'{"plan":"free","storagePercent":32,"ownedCollections":["personal","old"],'
-        b'"incomingCollections":["shared","extra"],"editableCollections":["personal","shared"]}'
-    )
+    response.read.side_effect = [
+        b'{"plan":"free","storagePercent":32}',
+        b'{"revision":7,"ownedCollections":["personal","old"],'
+        b'"incomingCollections":["shared","extra"],"editableCollections":["personal","shared"]}',
+    ]
     assert hosted_plan.read(account, SERVER) == FREE
-    connection.request.assert_called_once_with(
-        "GET", "/api/v1/hosted-plan/", body=None,
-        headers={"Authorization": f"Token {TOKEN}", "Accept": "application/json"},
-    )
+    headers = {"Authorization": f"Token {TOKEN}", "Accept": "application/json"}
+    assert connection.request.call_args_list == [
+        call("GET", "/api/v1/hosted-plan/", body=None, headers=headers),
+        call("GET", "/api/v1/hosted-plan/selection/", body=None, headers=headers),
+    ]
+    response.read.side_effect = None
     response.status = 401
     assert hosted_plan.read(account, SERVER).name == "unauthorized"
     response.status = 503
@@ -42,16 +45,92 @@ def test_native_sync_token_and_exact_route(monkeypatch):
     response.status = 404
     assert hosted_plan.read(account, SERVER) == hosted_plan.LEGACY
     response.status = 200
-    response.read.return_value = b'{"plan":"free","storagePercent":32}'
-    assert hosted_plan.read(account, SERVER) == hosted_plan.UNKNOWN
     response.read.return_value = b'{"plan":"premium"}'
     assert hosted_plan.read(account, SERVER).allows_premium
+    assert connection.request.call_count == 6
+
+
+@pytest.mark.parametrize("selection", [
+    scheduler_busy._Refused(404), scheduler_busy._Refused(503),
+    {"revision": True, "ownedCollections": [], "incomingCollections": [], "editableCollections": []},
+    {"revision": 0, "ownedCollections": [], "incomingCollections": [], "editableCollections": ["unknown"]},
+])
+def test_missing_or_invalid_free_selection_never_grants_legacy_access(monkeypatch, selection):
+    account = SimpleNamespace(save=lambda key: stored_session(SERVER, TOKEN))
+    monkeypatch.setattr(scheduler_busy, "_request", Mock(side_effect=[{"plan": "free"}, selection]))
+    assert hosted_plan.read(account, SERVER) == hosted_plan.UNKNOWN
+
+
+@pytest.mark.parametrize("status", [204, 409])
+@pytest.mark.parametrize("personal", [True, False])
+def test_conditional_calendar_choice_refetches_without_retry(monkeypatch, status, personal):
+    service = Mock(remote_url=SERVER)
+    service.etebase.save.return_value = stored_session(SERVER, TOKEN)
+    connection = MagicMock()
+    monkeypatch.setattr(scheduler_busy.http.client, "HTTPSConnection", lambda *args, **kwargs: connection)
+    response = connection.getresponse.return_value.__enter__.return_value
+    response.status = status
+    response.read.return_value = b""
+    refresh = Mock(return_value=FREE)
+    monkeypatch.setattr(hosted_plan, "for_service", refresh)
+    calendars = [_entry("generated", birthdays.marker_content("active"))]
+    if personal:
+        calendars.append(_entry("personal", b""))
+    plan = hosted_plan.Plan("free", frozenset(c.uid for c in calendars),
+                            editable=frozenset({"generated"}), revision=6)
+    assert hosted_plan.reconcile_calendar_slot(service, plan, calendars) == FREE
+    expected = (b'{"editableCollection":"personal","revision":6}' if personal
+                else b'{"vacateCollection":"generated","revision":6}')
+    connection.request.assert_called_once_with(
+        "POST", "/api/v1/hosted-plan/", body=expected,
+        headers={"Authorization": f"Token {TOKEN}", "Accept": "application/json", "Content-Type": "application/json"},
+    )
+    refresh.assert_called_once_with(service)
+
+
+def _entry(uid, content):
+    return SimpleNamespace(uid=uid, col_type=birthdays.CALENDAR_TYPE, col=SimpleNamespace(content=content))
+
+
+def test_ambiguous_or_unreadable_calendars_never_trigger_selection(monkeypatch):
+    request = Mock()
+    monkeypatch.setattr(scheduler_busy, "_request", request)
+    service = Mock()
+    service.etebase.save.return_value = stored_session(SERVER, TOKEN)
+    for other in (b"", None):
+        calendars = [_entry("one", b""), _entry("two", other), _entry("retired", birthdays.marker_content("retired"))]
+        plan = hosted_plan.Plan("free", frozenset(c.uid for c in calendars), revision=0)
+        assert hosted_plan.reconcile_calendar_slot(service, plan, calendars) == plan
+    request.assert_not_called()
 
 
 def test_self_host_never_opens_session_for_entitlements():
     account = Mock()
     assert hosted_plan.read(account, "https://server.silentsuite.io.example/") == hosted_plan.LEGACY
     account.save.assert_not_called()
+
+
+def test_stale_selection_and_failed_refresh_hold_the_pending_edit(tmp_path, monkeypatch):
+    world = _World(tmp_path)
+    world.service.remote_url = SERVER
+    world.service.etebase.save.return_value = stored_session(SERVER, TOKEN)
+    world.store.load(world.rows[BROKEN].eb_col).content = b""
+    world.store.load(world.rows[HEALTHY].eb_col).content = birthdays.marker_content("retired")
+    pending = world.pending_edit(BROKEN)
+    choices = {"revision": 4, "ownedCollections": [BROKEN, HEALTHY],
+               "incomingCollections": [], "editableCollections": []}
+    request = Mock(side_effect=[
+        {"plan": "free"}, choices, scheduler_busy._Refused(409),
+        {"plan": "free"}, scheduler_busy._Refused(503),
+    ])
+    monkeypatch.setattr(scheduler_busy, "_request", request)
+    with pytest.raises(StorageException, match="Hosted selection unavailable"):
+        world.service.sync()
+    assert [args.args[1] for args in request.call_args_list] == ["GET", "GET", "POST", "GET", "GET"]
+    assert request.call_args_list[2].args[3] == {"editableCollection": BROKEN, "revision": 4}
+    world.item_mgrs[BROKEN].transaction.assert_not_called()
+    kept = models.ItemEntity.get_by_id(pending.id)
+    assert kept.dirty and kept.eb_item == pending.eb_item
 
 
 def test_free_dav_enforces_selection_and_preserves_export_and_deletion(dav_world, monkeypatch):

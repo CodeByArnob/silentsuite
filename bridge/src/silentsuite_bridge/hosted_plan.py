@@ -12,6 +12,7 @@ class Plan:
     owned: frozenset[str] = frozenset()
     incoming: frozenset[str] = frozenset()
     editable: frozenset[str] = frozenset()
+    revision: int | None = None
 
     @property
     def allows_premium(self):
@@ -27,36 +28,53 @@ class Plan:
 
 UNKNOWN = Plan("unknown")
 LEGACY = Plan("legacy")
+_ROUTE = "/api/v1/hosted-plan/"
 
 
 def _hosted(url):
     return isinstance(url, str) and (urlsplit(url).hostname or "").rstrip(".") == "server.silentsuite.io"
 
 
+def _endpoint(account):
+    endpoint = scheduler_busy.session_endpoint(account)
+    if not _hosted(endpoint[0]) or urlsplit(endpoint[0]).scheme != "https":
+        raise ValueError("Unexpected hosted endpoint")
+    return endpoint
+
+
 def read(account, server):
-    """Use only the SDK's own endpoint. Older hosted servers lack this route."""
+    """Only a missing status route indicates a pre-rollout server."""
     try:
         if not _hosted(server):
             return LEGACY
-        endpoint = scheduler_busy.session_endpoint(account)
-        if not _hosted(endpoint[0]) or urlsplit(endpoint[0]).scheme != "https":
-            return UNKNOWN
-        data = scheduler_busy._request(endpoint, "GET", "/api/v1/hosted-plan/", api="")
+        endpoint = _endpoint(account)
+        try:
+            data = scheduler_busy._request(endpoint, "GET", _ROUTE, api="")
+        except scheduler_busy._Refused as error:
+            if error.status == 404:
+                return LEGACY
+            raise
         name = data["plan"]
         if name in ("legacy", "premium"):
             return Plan(name)
-        percent = data.get("storagePercent")
-        if name != "free" or type(percent) is not int or not 0 <= percent <= 100:
+        if name != "free":
             return UNKNOWN
-        keys = ("ownedCollections", "incomingCollections", "editableCollections")
-        groups = [data[key] for key in keys]
+        if "storagePercent" in data:
+            percent = data["storagePercent"]
+            if type(percent) is not int or not 0 <= percent <= 100:
+                return UNKNOWN
+        choices = scheduler_busy._request(endpoint, "GET", _ROUTE + "selection/", api="")
+        revision = choices["revision"]
+        if type(revision) is not int or revision < 0:
+            return UNKNOWN
+        groups = [choices[key] for key in ("ownedCollections", "incomingCollections", "editableCollections")]
         if all(isinstance(group, list) and all(isinstance(uid, str) and uid for uid in group) for group in groups):
-            return Plan("free", *map(frozenset, groups))
+            owned, incoming, editable = map(frozenset, groups)
+            if owned.isdisjoint(incoming) and editable <= (owned | incoming):
+                return Plan("free", owned, incoming, editable, revision)
     except scheduler_busy._Refused as error:
         if error.status == 401:
             return Plan("unauthorized")
-        if error.status == 404:
-            return LEGACY
     except Exception:
         # Never pass SDK session data, response bodies or network errors to logs.
         pass
@@ -72,3 +90,49 @@ def dav_access(service):
     # checks can also run independently of the storage request.
     plan = getattr(service, "dav_plan", None)
     return plan if isinstance(plan, Plan) else for_service(service)
+
+
+def reconcile_calendar_slot(service, plan, collections):
+    """The server groups generated and personal calendars by the same opaque type."""
+    from . import birthdays
+
+    if plan.revision is None:
+        return plan
+    personal, generated = [], []
+    for entry in collections:
+        if entry.uid not in plan.owned or entry.col_type != birthdays.CALENDAR_TYPE:
+            continue
+        content = birthdays._read_content(entry.col)
+        if content is None:
+            return plan
+        if birthdays.parse_birthday_marker(content) is None:
+            personal.append(entry.uid)
+        else:
+            generated.append(entry.uid)
+
+    # Never choose between personal calendars. A generated calendar alone
+    # must leave its slot vacant so a first personal calendar can be created.
+    if generated and len(personal) == 1 and personal[0] not in plan.editable:
+        change = {"editableCollection": personal[0]}
+    elif not personal and len(generated) == 1 and generated[0] in plan.editable:
+        change = {"vacateCollection": generated[0]}
+    else:
+        return plan
+
+    service._assert_session_current()
+    try:
+        scheduler_busy._request(
+            _endpoint(service.etebase), "POST", _ROUTE,
+            {**change, "revision": plan.revision}, api="", expected=204,
+        )
+    except scheduler_busy._Refused as error:
+        if error.status == 401:
+            return Plan("unauthorized")
+        if error.status != 409:
+            return UNKNOWN
+    except Exception:
+        return UNKNOWN
+    # Both success and a stale revision require a fresh authoritative read.
+    # Never replay a stale choice over another device's decision.
+    service._assert_session_current()
+    return for_service(service)

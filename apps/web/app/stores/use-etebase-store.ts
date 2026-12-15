@@ -1,5 +1,7 @@
 'use client'
 
+import { collectionPaused, currentUsage, FREE_NOTES, ownNotes } from '@/app/lib/hosted-plan'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
@@ -2968,6 +2970,36 @@ function collectionItemNoun(type: CollectionTypeKey): string {
   return 'contacts'
 }
 
+async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAccountGuard, replay = false) {
+  const usage = currentUsage()
+  if (usage?.incomingCollections.includes(uid)) return true
+  const { useNoteStore } = await import('./use-note-store')
+  const entries = replay ? [] : await getQueuedMutations(guard)
+  const state = useEtebaseStore.getState()
+  assertOfflineQueueAccountGuard(guard, state)
+  if (state.domainLoadState.notes !== 'loaded') return false
+  const ids = new Set(ownNotes(useNoteStore.getState().notes, usage).map(note => note.id))
+  // A replayed create is in the SDK cache before the Notes view refreshes.
+  for (const [id, type] of state.itemTypeMap) {
+    if (type === 'notes' && !usage?.incomingCollections.includes(state.itemCollectionMap.get(id) ?? '')) ids.add(id)
+  }
+  for (const entry of entries) {
+    if (entry.type === 'create' && entry.collectionType === 'notes'
+      && !usage?.incomingCollections.includes(entry.collectionUid ?? '')) ids.add(entry.confirmedTargetUid ?? entry.tempId ?? entry.id)
+  }
+  return ids.size + count <= FREE_NOTES
+}
+
+function freeLimit(message: string) {
+  showErrorToast(message + ' See your plan in Settings.')
+}
+
+function paused(uid?: string) {
+  if (useAuthStore.getState().hostedPlan !== 'free' || !collectionPaused(uid)) return false
+  freeLimit('Choose this collection to edit it on Free.')
+  return true
+}
+
 function collectionDisplayName(type: CollectionTypeKey): string {
   if (type === 'calendar') return 'calendar'
   if (type === 'tasks') return 'task list'
@@ -4026,7 +4058,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   createCollection: async (type: CollectionTypeKey, name: string, color?: string, options?: { suppressErrorToast?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
-    const { account, syncEngine } = get()
+    const { account, syncEngine, collections: existing } = get()
+    if (type !== 'preferences' && useAuthStore.getState().hostedPlan === 'free') {
+      const usage = currentUsage()
+      const owned = existing[type].filter(c => usage?.ownedCollections.includes(c.uid) ?? c.accessLevel === 1)
+      if (owned.length === 1 && type === 'calendar' && usage
+        && isMarkedBirthdayCalendar(owned[0].uid, accountEpoch, get().accountFingerprint)) {
+        // The server cannot recognise a generated calendar. Release its slot
+        // without deleting it, then create the personal calendar normally.
+        if (usage.editableCollections.includes(owned[0].uid)) {
+          const { loadUsage } = await import('@/app/lib/hosted-plan-api')
+          if (!isCurrentAccountEpoch(accountEpoch) || !await loadUsage(owned[0].uid, true)) return null
+        }
+      } else if (owned.length) {
+        freeLimit('Free includes one ' + collectionDisplayName(type) + '. Upgrade to Premium to add another.')
+        return null
+      }
+    }
     if (!account) {
       logger.warn('[etebase-store] Cannot create collection: no account')
       return null
@@ -4144,6 +4192,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   updateCollectionMeta: async (type: CollectionTypeKey, collectionUid: string, updates: CollectionMetaUpdates) => {
+    if (paused(collectionUid)) return false
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
     const { account, collections, accountFingerprint } = get()
@@ -4474,6 +4523,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   acceptInvitation: async (view: IncomingInvitationView, displayedFingerprint: string) => {
+    if (useAuthStore.getState().hostedPlan === 'free' && currentUsage()?.incomingCollections.length) {
+      freeLimit('Free includes one incoming share. Upgrade to Premium to accept more.')
+      return false
+    }
     const binding = incomingInvitationBindings.get(view)
     if (
       !binding || binding.used || !binding.confirmedFromPubkey
@@ -4533,6 +4586,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const notesAccess = captureAndroidNotesAccess(type)
     const { account, collections, accountFingerprint } = get()
     const collection = findExactSharingCollection(collections, type, collectionUid)
+    if (useAuthStore.getState().hostedPlan === 'free') {
+      freeLimit('Inviting others requires Premium.')
+      return null
+    }
     const recipient = username.trim()
     if (!account || !collection || !recipient) {
       logger.warn(`[etebase-store] Cannot prepare ${type} invite: missing account, exact collection, or username`)
@@ -4566,6 +4623,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const binding = pendingInviteBindings.get(pending)
     // Single-use: the token is spent before any await, so a second confirm can never dispatch.
     pendingInviteBindings.delete(pending)
+    if (useAuthStore.getState().hostedPlan === 'free') return false
     if (!binding) {
       logger.warn('[etebase-store] Cannot send invite: confirmation is unknown, discarded, or already used')
       return false
@@ -4907,6 +4965,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       throw new ReplayNotConfirmedError('Connected calendars require an encrypted provider operation.')
     }
 
+    if (entry.type !== 'delete' && useAuthStore.getState().hostedPlan === 'free'
+      && (collectionPaused(entry.collectionUid) || collectionPaused(entry.targetCollectionUid))) {
+      throw new ReplayNotConfirmedError('Choose this collection in Settings to resume syncing.')
+    }
     const resumed = get().offlineReplayBlocked === false
     if (resumed) {
       for (const uid of [entry.collectionUid, entry.targetCollectionUid]) {
@@ -5048,6 +5110,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const collection = requireCollection(entry.collectionUid, 'target')
         let created = await findRemoteItem(collection, entry.content, entry.confirmedTargetUid)
         if (!created) {
+          if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+            && !await canAddFreeNotes(collection.uid, 1, guard, true)) {
+            throw new ReplayNotConfirmedError('Free note allowance reached. Your change remains queued.')
+          }
           assertOfflineQueueAccountGuard(guard, get())
           created = await core.createItem(account, collection, entry.content, undefined, ...beforeDispatch)
         }
@@ -5350,6 +5416,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       logger.warn(`[etebase-store] Cannot create item: no ${type} collection`)
       return null
     }
+    if (paused(collection.uid)) return null
+    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+      && !await canAddFreeNotes(collection.uid, 1, offlineQueueGuard)) {
+      freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      return null
+    }
     if (contactAttempt && !canWriteCollection(collection)) return null
 
     const queueCreate = async () => {
@@ -5487,6 +5559,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   createItemsBatch: async (type: CollectionTypeKey, contents: { content: string; tempId: string }[], collectionUid?: string, onCommitted?: (tempId: string, item: any) => void, options?: { fileImport?: FileImportUpload; report?: ImportFacts }) => {
+    if (paused(resolveCollection(get().collections, type, collectionUid)?.uid)) return contents.map(() => null)
     if (options?.fileImport) return createItemsForFileImport(get, set, type, contents, collectionUid, onCommitted, options.fileImport, options.report)
     const report = options?.report
     const accountEpoch = getAccountEpoch()
@@ -5496,6 +5569,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const collection = resolveCollection(collections, type, collectionUid)
     if (!collection) {
       logger.warn(`[etebase-store] Cannot create items: no ${type} collection`)
+      return contents.map(() => null)
+    }
+
+    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+      && !await canAddFreeNotes(collection.uid, contents.length, offlineQueueGuard)) {
+      freeLimit('Free includes up to 10 notes. Choose fewer notes or upgrade to Premium.')
       return contents.map(() => null)
     }
 
@@ -5655,6 +5734,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   updateItem: async (type: CollectionTypeKey, itemUid: string, content: string, options) => {
+    if (paused(get().itemCollectionMap.get(itemUid) ?? options?.collectionUid)) {
+      options?.onRefused?.()
+      return false
+    }
     // Sealed-intent note saves dispatch only at their captured editing base (#744 §7).
     if (options?.sealIntent === 'note') {
       if (type !== 'notes') {
@@ -5868,6 +5951,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+    if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
     const { account, collections, itemCache, itemCollectionMap, accountFingerprint } = get()

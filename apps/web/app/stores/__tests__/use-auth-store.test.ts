@@ -2349,6 +2349,20 @@ describe('useAuthStore', () => {
       localStorage.removeItem(LOGOUT_GENERATION_KEY)
     })
 
+    it('allows Free after expiry only on explicit billing evidence and retains it through a network failure', async () => {
+      seedStore({ user: { ...userU, planId: 'free' }, subscriptionStatus: 'expired', hostedPlan: null })
+      expect(useAuthStore.getState().canWrite()).toBe(false)
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(true)
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().hostedPlan).toBe('free')
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(false)
+    })
+
     it('[RED] isReadOnly is true for trialing with hostedAccess trial_ended', () => {
       seedStore({ user: userU, subscriptionStatus: 'trialing', hostedAccess: 'trial_ended' })
       expect(useAuthStore.getState().isReadOnly()).toBe(true)

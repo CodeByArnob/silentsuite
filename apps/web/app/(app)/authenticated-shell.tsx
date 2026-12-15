@@ -1,5 +1,6 @@
 'use client'
 
+import { FreePlanSync } from '@/app/components/free-plan'
 import { useTranslations } from 'next-intl'
 import { Sidebar } from '@/app/components/sidebar'
 import { RightSidebarSlot } from '@/app/components/right-sidebar'
@@ -34,6 +35,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
   return (
       <SyncProvider key={userId}>
         <NotificationProvider>
+          <FreePlanSync />
           {!isAndroidBundle && <ExternalSharingPublisher />}
           <div className="flex h-screen bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}

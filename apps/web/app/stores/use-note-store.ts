@@ -1,5 +1,6 @@
 'use client'
 
+import { collectionPaused, currentUsage, editableNotes, FREE_NOTES, ownNotes } from '@/app/lib/hosted-plan'
 import { create } from 'zustand'
 import type { ItemMeta, Note, SyncStatus } from '@silentsuite/core'
 import {
@@ -733,7 +734,7 @@ async function runNoteCopy(
     // Its own notebook is gone and no other one was chosen: the user picks one.
     if (!notebookId) return failed(ownGone ? 'notebook-deleted' : 'no-notebook')
     if (!notebook) return failed('no-notebook')
-    if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook)) return failed('read-only')
+    if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook) || freeNoteLimit(notebookId)) return failed('read-only')
     // Nothing is built or sent while the browser knows it is offline.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return failed('offline')
     const { noteToItemMeta } = await import('@silentsuite/core')
@@ -1375,6 +1376,14 @@ function defaultNotebookId(): string | undefined {
   return newNoteNotebook(lists, activeListId)?.id
 }
 
+function freeNoteLimit(notebookId: string) {
+  if (useAuthStore.getState().hostedPlan !== 'free') return false
+  const usage = currentUsage()
+  if (collectionPaused(notebookId, usage)) return true
+  return !usage?.incomingCollections.includes(notebookId)
+    && ownNotes(useNoteStore.getState().notes, usage).length >= FREE_NOTES
+}
+
 export const useNoteStore = create<NoteState & NoteActions>()(
   (set, get) => ({
     notes: [],
@@ -1390,6 +1399,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const notebookId = newNote.notebookId ?? defaultNotebookId()
       const notebook = useNotebookStore.getState().lists.find((list) => list.id === notebookId)
       if (!notebook || !canWriteNotebook(notebook)) throw new Error('No writable notebook is available.')
+      if (freeNoteLimit(notebook.id)) throw new Error('Free includes up to 10 notes. Upgrade to Premium to add more.')
 
       const now = new Date()
       const draft: Omit<Note, 'id' | 'uid'> = {
@@ -1557,7 +1567,9 @@ export const useNoteStore = create<NoteState & NoteActions>()(
     deleteNote: async (id) => {
       if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
       const note = get().notes.find((n) => n.id === id)
-      if (!note || !get().canWriteNote(note)) return false
+      // Deleting an excess note remains possible after a downgrade.
+      if (!note || !androidDomainCanWrite('notes')
+        || !canWriteNotebook(useNotebookStore.getState().lists.find(list => list.id === note.notebookId))) return false
 
       const accountEpoch = getAccountEpoch()
       const notesAccess = captureAndroidNotesAccess('notes')
@@ -1702,6 +1714,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       if (!androidDomainCanWrite('notes')) return false
       if (!useAuthStore.getState().canWrite()) return false
       const notebook = useNotebookStore.getState().lists.find((list) => list.id === note.notebookId)
+      if (useAuthStore.getState().hostedPlan === 'free') {
+        if (collectionPaused(note.notebookId)) return false
+        if (!currentUsage()?.incomingCollections.includes(note.notebookId ?? '') && !editableNotes(get().notes).includes(note.id)) return false
+      }
       return canWriteNotebook(notebook)
     },
 

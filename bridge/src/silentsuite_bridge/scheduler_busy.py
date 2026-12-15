@@ -129,7 +129,7 @@ def session_endpoint(account):
 # --- Owner control requests ---------------------------------------------------
 
 
-def _request(endpoint, method, path, body=None, *, api=API):
+def _request(endpoint, method, path, body=None, *, api=API, expected=200):
     base, token = endpoint
     url = urlsplit(base)
     if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.query:
@@ -151,7 +151,7 @@ def _request(endpoint, method, path, body=None, *, api=API):
             data = response.read(_MAX_RESPONSE + 1)
     finally:
         conn.close()
-    if status != 200:
+    if status != expected:
         code = None
         if path.endswith("?kinds=1") and len(data) <= 128:
             try:
@@ -161,6 +161,8 @@ def _request(endpoint, method, path, body=None, *, api=API):
             except ValueError:
                 pass
         raise _Refused(status, code)
+    if status == 204:
+        return None
     if len(data) > _MAX_RESPONSE:
         raise _Skip()
     return json.loads(data.decode("utf-8"))

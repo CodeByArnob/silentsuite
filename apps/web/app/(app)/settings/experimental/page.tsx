@@ -1,5 +1,7 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
@@ -45,11 +47,14 @@ function ExperimentalSettings() {
 
 function ContactsMapSetting() {
   const t = useTranslations('Experiments')
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const mode = useContactsMapMode()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const hydrated = useExperimentalStore((state) => state.hydrated)
   const [error, setError] = useState('')
   const disabled = !fingerprint || !hydrated
+
+  if (free) return <PremiumPrompt>The contacts map is available on Premium.</PremiumPrompt>
 
   const save = (next: ContactsMapMode) => {
     if (disabled) return

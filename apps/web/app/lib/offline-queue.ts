@@ -1432,7 +1432,11 @@ export async function replay(
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })
         break
       }
-      if (err instanceof ReplayNotConfirmedError || isOfflineError(err)) {
+      // Etebase drops the structured 403 code. A plan limit can clear after
+      // an upgrade or deletion, so the original edit must remain pending.
+      const planLimit = err instanceof Error && err.name === 'PermissionDeniedError'
+        && err.message === 'This action exceeds your hosted plan.'
+      if (planLimit || err instanceof ReplayNotConfirmedError || isOfflineError(err)) {
         results.push({
           entry,
           success: false,

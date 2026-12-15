@@ -1,6 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
+import { parseHostedPlan, type HostedPlan } from '@/app/lib/hosted-plan'
 import { cancelMfaSignIns, captureMfaAttempt, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
 import { resolveLocale } from '@/i18n/locale'
 import { getMessagesForLocale } from '@/i18n/messages'
@@ -168,7 +169,7 @@ function tupleForIdentity(previous: User | null, nextId: string | undefined) {
 }
 
 /** The informational notice, its expiry claim and the ended wording belong to one account generation. */
-const clearedAccountNotice = { accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
+const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
 
 /**
  * One expiry refresh for an account generation and trial-end instant. `readSequence` is the
@@ -207,6 +208,7 @@ interface AuthState {
   /** Checkpoint durability only, never payment or authenticated-session authority. */
   signupRecoveryDurability: 'none' | 'memory-only' | 'persisted'
   /** Published together with hostedAccess as one tuple. */
+  hostedPlan: HostedPlan
   subscriptionStatus: string | null
   hostedAccess: HostedAccess | null
   /** Informational only; published by an owned read and cleared on every reset or owned failure. */
@@ -225,7 +227,7 @@ interface AuthState {
   createEtebaseAccount: (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => Promise<void>
   /** Historical signature retained for callers; fresh hosted v1 creation rejects. */
   signup: (planId: string, trialPath: string) => Promise<SignupResult>
-  provisionAnnualNoCard: (checkoutIntentToken: string) => Promise<void>
+  provisionAnnualNoCard: (authority: string | Extract<SignupPassAuthority, { kind: 'ownership' }>) => Promise<void>
   startAnnualSignupPayment: (checkoutIntentToken: string, provider: 'stripe' | 'btcpay', returnUrl: string, selectedInterval: AnnualOffer['billingInterval']) => Promise<SignupResult>
   /** Clear only this exact authority after Billing proved it terminal/cancelled. */
   clearPendingSignupPaymentRecovery: (identity: PaidSignupRecoveryRelease) => void
@@ -463,11 +465,11 @@ function isUtcTimestamp(value: unknown): value is string {
   return parsed.toISOString() === (value.includes('.') ? value : value.replace('Z', '.000Z'))
 }
 
-function isExactNoCardProvision(value: unknown, email: string): value is {
+function isExactNoCardProvision(value: unknown, email: string, free: boolean): value is {
   contractVersion: 2
   id: string
   email: string
-  provisioningStatus: 'trialing_no_card'
+  provisioningStatus: 'trialing_no_card' | 'active'
   emailVerified: true
   earlyAdopter: boolean
   rememberDevice: boolean
@@ -480,13 +482,18 @@ function isExactNoCardProvision(value: unknown, email: string): value is {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const data = value as Record<string, unknown>
   const expected = ['clientSecret', 'contractVersion', 'createdAt', 'cryptoCheckoutUrl', 'cryptoInvoiceId', 'cryptoInvoiceLookupToken', 'earlyAdopter', 'email', 'emailVerified', 'id', 'provisioningStatus', 'rememberDevice']
+  if (free) {
+    if (data.planId !== 'free') return false
+    expected.push('planId')
+    expected.sort()
+  }
   const keys = Object.keys(data).sort()
   return keys.length === expected.length
     && keys.every((key, index) => key === expected[index])
     && data.contractVersion === 2
     && typeof data.id === 'string' && UUID.test(data.id)
     && data.email === email
-    && data.provisioningStatus === 'trialing_no_card'
+    && data.provisioningStatus === (free ? 'active' : 'trialing_no_card')
     && data.emailVerified === true
     && typeof data.earlyAdopter === 'boolean'
     && typeof data.rememberDevice === 'boolean'
@@ -2130,8 +2137,9 @@ async function readSubscription(
       // A read started at or after the expiry claim's own read carries the claim's result.
       set({
         subscriptionStatus: data.status,
+        hostedPlan: parseHostedPlan(data.hostedPlan),
         hostedAccess: parseHostedAccess(data.hostedAccess),
-        accountNotice: parseAccountNotice(data.accountNotice),
+        accountNotice: data.hostedPlan === 'free' ? null : parseAccountNotice(data.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(data),
         ...settleExpiryClaim(get().trialExpiryRefreshClaim, originalUser?.id, epoch, sequence, data),
@@ -2214,8 +2222,9 @@ async function checkDesktopSubscription(principal: DesktopPrincipal, op: Desktop
 function desktopSubscriptionState(status: Extract<DesktopSubscription, { kind: 'complete' }>) {
   return {
     subscriptionStatus: status.status,
+    hostedPlan: parseHostedPlan(status.hostedPlan),
     hostedAccess: status.hostedAccess,
-    accountNotice: status.notice,
+    accountNotice: status.hostedPlan === 'free' ? null : status.notice,
     accountNoticeCheckedAt: Date.now(),
     desktopReadOnly: status.readOnly,
   }
@@ -2474,6 +2483,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (isDesktopBundle) return !getAdmittedDesktopSession() || get().desktopReadOnly
     if (isSelfHosted) return false
     if (get().user?.isAdmin) return false
+    if (get().hostedPlan === 'free') return false
     const status = get().subscriptionStatus
     // billing_unavailable = degraded mode → full access (our infra problem, not theirs)
     if (status === 'billing_unavailable') return false
@@ -2609,34 +2619,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   }),
 
-  provisionAnnualNoCard: signupSingleFlight(async (checkoutIntentToken: string) => {
+  provisionAnnualNoCard: signupSingleFlight(async (authority: string | Extract<SignupPassAuthority, { kind: 'ownership' }>) => {
+    const free = typeof authority !== 'string'
+    const failure = free ? 'Billing did not confirm the Free account.' : 'Billing did not confirm the no-card annual trial.'
     const pending = get().pendingSignup
     if (!pending || isSelfHosted || isCustomServer(pending.serverUrl)) throw new Error('No hosted annual signup is ready to provision.')
     if (pending.provisionedUser) return establishSignupBillingSession(pending, get, set)
     const savedEtebaseSession = await secureGet('etebase_session')
-    if (!savedEtebaseSession) throw new Error('Create your account before starting the no-card trial.')
+    if (!savedEtebaseSession) throw new Error('Create your account before continuing.')
     if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
     const attemptId = crypto.randomUUID()
     set({ pendingSignup: { ...pending, noCardProvisionAttemptId: attemptId }, isLoading: true, error: null })
     try {
       const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
       const etebaseLinkProof = await issueBillingLinkProof(savedEtebaseSession)
-      const response = await fetch(`${BILLING_API_URL}/auth/provision/v2`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ contractVersion: 2, checkoutIntentToken, etebaseLinkProof, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true }) })
+      if (get().pendingSignup?.noCardProvisionAttemptId !== attemptId) throw new Error('Signup was superseded.')
+      const proof = free
+        ? { email: pending.email, requestId: authority.requestId, emailOwnershipToken: authority.emailOwnershipToken }
+        : { checkoutIntentToken: authority }
+      const response = await fetch(BILLING_API_URL + (free ? '/auth/signup/free' : '/auth/provision/v2'), {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ contractVersion: 2, ...proof, etebaseLinkProof, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true }),
+      })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new BillingResponseError(
-        typeof (data as { detail?: unknown } | null)?.detail === 'string' ? (data as { detail: string }).detail : 'Billing did not confirm the no-card annual trial.',
+        typeof (data as { detail?: unknown } | null)?.detail === 'string' ? (data as { detail: string }).detail : failure,
         response.status,
         typeof (data as { type?: unknown } | null)?.type === 'string' ? (data as { type: string }).type : null,
       )
-      if (!isExactNoCardProvision(data, pending.email)) throw new Error('Billing did not confirm the no-card annual trial.')
+      if (!isExactNoCardProvision(data, pending.email, free) || (free && response.status !== 201)) throw new Error(failure)
       const current = get().pendingSignup
       if (!current || current.noCardProvisionAttemptId !== attemptId || current.email.trim().toLowerCase() !== pending.email.trim().toLowerCase()) throw new Error('Signup was superseded.')
-      const completed: PendingSignup = { ...current, noCardProvisionAttemptId: undefined, billingContractVersion: 2, earlyAdopter: data.earlyAdopter, provisionedUser: { id: data.id, planId: null, isAdmin: false }, provisionedSubscriptionStatus: data.provisioningStatus, rememberDevice: data.rememberDevice }
+      const completed: PendingSignup = { ...current, noCardProvisionAttemptId: undefined, billingContractVersion: 2, earlyAdopter: data.earlyAdopter, provisionedUser: { id: data.id, planId: free ? 'free' : null, isAdmin: false }, provisionedSubscriptionStatus: free ? 'none' : data.provisioningStatus, rememberDevice: data.rememberDevice }
       // Retain completion even if the separate cookie boundary fails.
       set({ pendingSignup: completed })
       await establishSignupBillingSession(completed, get, set)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not start the no-card annual trial.'
+      const message = err instanceof Error ? err.message : failure
       if (get().pendingSignup?.noCardProvisionAttemptId === attemptId) set({ error: message, isLoading: false }); throw err
     }
   }),
@@ -2928,6 +2947,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Signup completion must not be interrupted by unavailable tab storage.
       }
     }
+    // Only the confirmed hosted Free provisioning path produces this tuple.
+    const freeSignup = pending.billingContractVersion === 2 && pending.provisionedUser.planId === 'free'
+      && pending.provisionedSubscriptionStatus === 'none' && !isSelfHosted && !isCustomServer(pending.serverUrl)
     // Sync admin cookie so middleware allows /admin access
     syncAdminCookie(pending.provisionedUser.isAdmin, pending.rememberDevice === true)
     if (!isSelfHosted && !isCustomServer(pending.serverUrl)) {
@@ -2949,7 +2971,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       pendingSignup: null,
       subscriptionStatus: pending.provisionedSubscriptionStatus ?? null,
       hostedAccess: null, ...clearedAccountNotice,
+      hostedPlan: freeSignup ? 'free' : null,
     })
+    if (freeSignup) void get().fetchSubscription()
   },
 
   login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
@@ -3758,8 +3782,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: { id: refreshData.id, email: refreshData.email ?? '', planId: refreshData.planId ?? 'free', isAdmin, emailVerified: refreshData.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(refreshData.etebasePrincipal), onboardedAt: refreshData.onboardedAt ?? null },
         isAuthenticated: true,
         subscriptionStatus: subData.status,
+        hostedPlan: parseHostedPlan(subData.hostedPlan),
         hostedAccess: parseHostedAccess(subData.hostedAccess),
-        accountNotice: parseAccountNotice(subData.accountNotice),
+        accountNotice: subData.hostedPlan === 'free' ? null : parseAccountNotice(subData.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(subData),
         // After every ownership, reset and latest-read check above: this retry's own verified

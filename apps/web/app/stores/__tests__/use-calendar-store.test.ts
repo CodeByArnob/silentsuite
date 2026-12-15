@@ -976,6 +976,16 @@ describe('useCalendarStore.updateEvent calendar moves', () => {
     expect(useCalendarStore.getState().events[0]!.calendarId).toBe('cal-a')
   })
 
+  it('moves cancelled slots along with an all-events time change', async () => {
+    const master = makeRecurringEvent({ exceptions: [new Date('2026-06-03T09:00:00Z')] })
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-01T10:00:00Z'),
+      endDate: new Date('2026-06-01T10:30:00Z'),
+    }, 'all', master.startDate)
+    expect(useCalendarStore.getState().events[0]!.exceptions).toEqual([new Date('2026-06-03T10:00:00Z')])
+  })
+
   it('moves a recurring master when all occurrences are changed to another calendar', async () => {
     const master = makeRecurringEvent({ id: 'master-old', uid: 'stable-master-uid', calendarId: 'cal-a' })
     etebaseMock.state.account = {}
@@ -1842,6 +1852,23 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     toastMock.showErrorToast.mockReset()
   })
   afterEach(() => _setEncryptedQueuePersistenceAvailableForTests(true))
+
+  it('syncs edits and deletes during import under the corresponding batch item ids', async () => {
+    acknowledgeImports()
+    etebaseMock.state.createItemsBatch.mockImplementation(async () => {
+      etebaseMock.state.itemCache = new Map([['first', {}], ['second', {}]])
+      return ['first', 'second']
+    })
+    const store = useCalendarStore.getState()
+    const importing = store.importEvents([input, { ...input, title: 'Second' }])
+    const [first, second] = useCalendarStore.getState().events
+    const edit = store.updateEvent(first!.id, { title: 'Edited' })
+    const remove = store.deleteEvent(second!.id)
+    await Promise.all([importing, edit, remove])
+    expect(etebaseMock.state.updateItem.mock.calls[0]?.[1]).toBe('first')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second')
+    expect(useCalendarStore.getState().events).toMatchObject([{ id: 'first', title: 'Edited' }])
+  })
 
   it('uploads an edit made before the create was acknowledged', async () => {
     const finish = deferredCreate()

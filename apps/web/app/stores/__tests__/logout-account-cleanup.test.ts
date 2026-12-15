@@ -775,6 +775,14 @@ describe('remembered sessions after a browser restart', () => {
     expect(await persisted()).toEqual(RETAINED_A)
   })
 
+  it('removes the previous pending marker after publishing a new sign-out', async () => {
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'previous')
+    localStorage.setItem(pendingKey('previous'), '1')
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await useAuthStore.getState().logout()
+    expect(localStorage.getItem(pendingKey('previous'))).toBeNull()
+  })
+
   it('finishes local sign-out while the server request is still pending', async () => {
     signInA()
     const request = deferred<Response>()
@@ -1684,6 +1692,18 @@ describe('a 2FA code step and Log out', () => {
     stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
     await unlock
     expect(prompt.getState().challenge).toBeNull()
+    expect(mfaVerifyMock).not.toHaveBeenCalled()
+  })
+
+  it('releases the login button when another tab logs out during the first code prompt', async () => {
+    const { useMfaPromptStore } = await import('@/app/lib/mfa')
+    await withCodeStep()
+    const login = useAuthStore.getState().login(userA.email, 'synthetic-password')
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'other-tab')
+    window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: 'other-tab' }))
+    await login
+    expect(useAuthStore.getState()).toMatchObject({ isLoading: false, isAuthenticated: false, signInCancelled: true })
     expect(mfaVerifyMock).not.toHaveBeenCalled()
   })
 

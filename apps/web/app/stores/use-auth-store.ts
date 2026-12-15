@@ -2953,6 +2953,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl, rememberDevice); return }
     const attempt = ++loginAttempt
+    const originalUser = get().user
+    const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
@@ -2977,7 +2979,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Failed login attempts never reach this point.
       // Reset all decrypted account-scoped stores at the same verified account
       // boundary so a partial restore cannot retain the prior account's data.
-      const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
+      owner.epoch = getAccountEpoch()
       const current = () => stillAttempting() && boundary() && getAccountEpoch() === owner.epoch
       if (!(await resetInMemoryAccountState('login', current, owner)) || !current()) return
       if (!isAndroidBundle) {
@@ -3081,6 +3083,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
+    } finally {
+      // An unbound tab has no logout listener to release a cancelled sign-in.
+      if (attempt === loginAttempt && !generation() && get().user === originalUser
+        && getAccountEpoch() === owner.epoch && !get().pendingSignup && get().isLoading) {
+        set({ isLoading: false, signInCancelled: true })
+      }
     }
   },
 

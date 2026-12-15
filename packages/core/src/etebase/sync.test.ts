@@ -1180,6 +1180,7 @@ it('defers a whole failed-domain snapshot from zero and preserves a real sibling
   // @ts-expect-error partial SDK fixture
   await engine.start(account, outcome);
   expect(outcome).not.toHaveBeenCalled();
+  expect(engine.getStatus()).toBe('synced');
   expect(publish.mock.calls).toEqual([['other']]);
   expect(engine.getStoken('a')).toBe('old');
   broken = true;

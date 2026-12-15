@@ -139,6 +139,8 @@ export class SyncEngine {
    */
   async start(account: Etebase.Account, onInitialResult?: (success: boolean) => void): Promise<void> {
     this.account = account;
+    // A deferred first read has no settled poll to restore. Keep manual sync available.
+    this.settledStatus = 'synced';
     this.isDestroyed = false;
     this.reconnectAttempt = 0;
     await this.runSyncCycle(onInitialResult);

@@ -612,6 +612,11 @@ def _bind_relay(server, tls, mfa=None, proxy=None):
                     return
                 upstream.request(self.command, path, body, headers)
                 response = upstream.getresponse()
+                if mfa is not None and is_login and response.status == 429:
+                    # The SDK drops the HTTP status when the gateway replies without msgpack.
+                    retry = response.getheader("Retry-After", "")
+                    seconds = int(retry) if retry.isascii() and retry.isdigit() and len(retry) <= 9 else None
+                    mfa.error = MfaError("mfa_too_many_attempts", seconds)
                 reply = None
                 if (
                     mfa is not None and is_login and self.command == "POST"

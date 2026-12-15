@@ -259,6 +259,26 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getByText(/Email confirmed/)).toBeVisible()
   })
 
+  it('continues to the existing trial options when older Billing returns 404 for Free discovery', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'legacy@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (String(input).endsWith('/auth/signup/free')) return new Response('Not Found', { status: 404 })
+      return Response.json(offer)
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    expect(screen.queryByRole('button', { name: 'Retry Free availability' })).not.toBeInTheDocument()
+    const next = screen.getByRole('button', { name: /continue to trial options/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByRole('heading', { name: /choose your free trial/i })
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+  })
+
   it('shows a discovery outage and retries before offering the signed Premium path', async () => {
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
       [requestId]: { email: 'premium@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },

@@ -247,6 +247,8 @@ async function discoverFreeSignup(): Promise<boolean | null> {
     const response = await fetch(BILLING_API_URL + '/auth/signup/free', {
       cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
     })
+    // Older Billing versions predate Free discovery and still serve annual signup.
+    if (response.status === 404) return false
     if (!response.ok) return null
     const data = await response.json()
     return typeof data?.available === 'boolean' ? data.available : null

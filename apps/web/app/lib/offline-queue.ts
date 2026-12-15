@@ -624,6 +624,8 @@ function isOutstandingFor(
     && (entry.itemUid === key.itemUid || entry.tempId === key.itemUid)
 }
 
+class QueueReadAbort extends DOMException {}
+
 /**
  * Every queue record that is outstanding custody for one item in this account
  * (#744): sealed records, legacy entries, and pending or failed work.
@@ -635,7 +637,7 @@ export async function readOutstanding(
   if (!guard) throw new AccountBoundaryChangedError()
   const entries = await getAll(guard).catch(error => {
     // At this boundary an abort is a local read failure, never a cancelled fetch.
-    if (error?.name === 'AbortError') throw new DOMException('Queue read interrupted', 'UnknownError')
+    if (error?.name === 'AbortError') throw new QueueReadAbort('Queue read interrupted', 'AbortError')
     throw error
   })
   assertGuard(guard)
@@ -840,7 +842,6 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
   })
 }
 
-/** Held sealed custody and legacy entries (#744): kept on this device until the user acts. */
 export function queueCounts(entries: QueueEntry[]) {
   return {
     pendingQueueCount: entries.filter(isReplayEligible).length,
@@ -849,6 +850,7 @@ export function queueCounts(entries: QueueEntry[]) {
   }
 }
 
+/** Held sealed custody and legacy entries (#744): kept on this device until the user acts. */
 export async function getHeldCount(guard: OfflineQueueAccountGuard): Promise<number> {
   const entries = await getAll(guard)
   assertGuard(guard)
@@ -1411,7 +1413,7 @@ export async function replay(
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })
         continue
       }
-      if (isStorageError(err)) {
+      if (err instanceof QueueReadAbort || isStorageError(err)) {
         // This device's storage failed before the server confirmed anything: not a refusal by the
         // server, so no retry is counted, and the rest waits for storage that works.
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })

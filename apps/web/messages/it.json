@@ -9,6 +9,14 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "CollectionLoad": {
+    "calendar": "Impossibile caricare il calendario",
+    "contacts": "Impossibile caricare i contatti",
+    "notes": "Impossibile caricare le note",
+    "failed": "Ricarica la pagina per riprovare.",
+    "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
+    "retry": "Riprova"
+  },
   "Login": {
     "invalidEmail": "Inserisci un indirizzo email valido.",
     "requiredPassword": "Inserisci la password.",

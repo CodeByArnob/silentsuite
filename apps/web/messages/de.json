@@ -9,6 +9,14 @@
     "ok": "OK",
     "syncFailed": "Das Schließen konnte nicht synchronisiert werden. Auf einem anderen Gerät siehst du diese Hinweise möglicherweise erneut."
   },
+  "CollectionLoad": {
+    "calendar": "Dein Kalender konnte nicht geladen werden",
+    "contacts": "Deine Kontakte konnten nicht geladen werden",
+    "notes": "Deine Notizen konnten nicht geladen werden",
+    "failed": "Lade die Seite neu und versuche es erneut.",
+    "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
+    "retry": "Erneut versuchen"
+  },
   "Login": {
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",

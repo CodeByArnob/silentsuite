@@ -222,7 +222,7 @@ describe('NotesPage loading skeleton (#747)', () => {
     settle()
     renderWithIntl(<NotesPage />)
     expect(hasSkeleton()).toBe(false)
-    expect(screen.getByText('No notes yet')).toBeInTheDocument()
+    expect(screen.getByText(storeMock.etebaseState.domainLoadState.notes === 'failed' ? "Couldn't load your notes" : 'No notes yet')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'New note' })[0]).toBeEnabled()
   })
 

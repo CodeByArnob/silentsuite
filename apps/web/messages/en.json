@@ -9,6 +9,14 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "CollectionLoad": {
+    "calendar": "Couldn't load your calendar",
+    "contacts": "Couldn't load your contacts",
+    "notes": "Couldn't load your notes",
+    "failed": "Reload the page to try again.",
+    "offline": "You're offline. Reconnect to load this list.",
+    "retry": "Try again"
+  },
   "Login": {
     "invalidEmail": "Please enter a valid email address",
     "requiredPassword": "Password is required",

@@ -30,6 +30,22 @@ class ContactTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), photo("data:image/jpeg;base64,AQID"))
     }
 
+    @Test fun editPreservesRemotePhotoUntilLocalPhotoReplacesIt() {
+        val url = "https://example.invalid/photo.jpg"
+        val contact = parseInline("PHOTO;VALUE=uri:$url")
+        fun uploadedPhoto() = ezvcard.Ezvcard.parse(
+            toString(contact, GroupMethod.GROUP_VCARDS, VCardVersion.V4_0)
+        ).first().photos.single()
+
+        assertNull(contact.photo)
+        contact.note = "Edited"
+        assertEquals(url, uploadedPhoto().url)
+
+        val local = byteArrayOf(1, 2, 3)
+        contact.photo = local
+        assertArrayEquals(local, uploadedPhoto().data)
+    }
+
     private fun parseContact(fname: String, charset: Charset = Charsets.UTF_8) =
             javaClass.classLoader!!.getResourceAsStream(fname).use { stream ->
                 Contact.fromReader(InputStreamReader(stream, charset), null).first()

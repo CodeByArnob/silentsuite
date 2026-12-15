@@ -23,8 +23,8 @@ class UnsyncedNotesSignOutPolicyTest {
         File("src/main/java/io/silentsuite/sync/ui/$name").readText().replace("\r\n", "\n")
 
     /** The text of the string resource [name] in the default resources. */
-    private fun stringText(name: String): String =
-        Regex("<string name=\"$name\">(.*?)</string>").find(File("src/main/res/values/strings.xml").readText())
+    private fun stringText(name: String, directory: String = "values"): String =
+        Regex("<string name=\"$name\">(.*?)</string>").find(File("src/main/res/$directory/strings.xml").readText())
             ?.groupValues?.get(1) ?: throw AssertionError("no string $name")
 
     /** What follows [start] in [text], up to the first closing brace at [indent]: one function or block. */
@@ -253,6 +253,8 @@ class UnsyncedNotesSignOutPolicyTest {
         val titled = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
             .filter { signOutTitle.containsMatchIn(it.readText()) }.map { it.name }.toList()
         assertEquals(listOf("UnsyncedNotesDialogFragment.kt"), titled)
+        assertTrue(stringText("notes_discard_title", "values-de").contains("auf diesem Gerät abmelden"))
+        assertFalse(stringText("notes_discard_changes_title", "values-de").contains("abmelden"))
         val other = stringText("notes_discard_changes_title")
         assertFalse(other, other.contains("sign", ignoreCase = true))
     }

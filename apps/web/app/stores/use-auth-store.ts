@@ -1847,6 +1847,18 @@ interface DepartingSyncSession {
   token: string
 }
 
+function captureSyncSession(): DepartingSyncSession | null {
+  try {
+    const account = useEtebaseStore.getState().account
+    if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
+      return { serverUrl: account.serverUrl, token: account.authToken }
+    }
+  } catch {
+    // An unavailable store cannot prevent local sign-out.
+  }
+  return null
+}
+
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
   try {
     const endpoint = new URL(session.serverUrl)
@@ -3166,15 +3178,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     if (isDesktopBundle) return desktopLogout(set)
     const logoutEpoch = getAccountEpoch()
-    let departingSession: DepartingSyncSession | null = null
-    try {
-      const account = useEtebaseStore.getState().account
-      if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
-        departingSession = { serverUrl: account.serverUrl, token: account.authToken }
-      }
-    } catch {
-      // An unavailable store cannot prevent local sign-out.
-    }
+    const departingSession = captureSyncSession()
     if (!isCurrentAccountEpoch(logoutEpoch)) return
     const fingerprint = isAndroidBundle ? useEtebaseStore.getState().accountFingerprint : null
     const operation = beginPendingSignOut()
@@ -3196,12 +3200,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary()
     const { isAuthenticated, user } = get()
     if (!isAndroidBundle || !isAuthenticated || !generation() || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
+    const departingSession = captureSyncSession()
     const epoch = getAccountEpoch()
     const signedOut = (expectedEpoch: number) => generation() && get().user === null && getAccountEpoch() === expectedEpoch
     syncAdminCookie(false)
     set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
-    await deleteHostedServerSession('invalid-hosted-auth')
+    await endExplicitServerSessions(departingSession)
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
     // Another account's session in this account's view: its changes are not kept (#1267).
     await clearLocalAuthMaterial('invalid-hosted-auth', signedOut, { keepLocalChanges: false })

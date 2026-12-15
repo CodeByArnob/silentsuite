@@ -239,8 +239,8 @@ function NotebookChip({ label, color, selected, onClick }: {
           aria-hidden="true"
         />
       )}
-      {/* Cut here, so a long name leaves "All" in view; the button's name and title keep all of it. */}
-      <span className="max-w-[12rem] truncate">{label}</span>
+      {/* Keep All beside one long name. Several chips can still scroll, and touch users need to see the full name. */}
+      <span className="max-w-[12rem] truncate [@media(any-pointer:coarse)]:whitespace-normal [@media(any-pointer:coarse)]:[overflow-wrap:anywhere]">{label}</span>
     </button>
   )
 }

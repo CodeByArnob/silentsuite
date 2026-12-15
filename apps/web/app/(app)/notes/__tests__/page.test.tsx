@@ -935,7 +935,7 @@ describe('NotesPage', () => {
     expect(saveState()).toHaveTextContent('Not saved')
   })
 
-  it('cuts a long notebook name on its filter chip and keeps the whole name on the button', () => {
+  it('wraps long notebook names on touch screens within the same chip width', () => {
     const LONG = 'Reading list and book notes for the long winter evenings by the fire'
     loaded([note('a', { title: 'Alpha' })], [NOTEBOOK, { id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
     renderWithIntl(<NotesPage />)
@@ -944,7 +944,7 @@ describe('NotesPage', () => {
     const chip = within(chips).getByRole('button', { name: LONG })
     expect(chip).toHaveAttribute('title', LONG)
     // jsdom has no layout, so the cut itself is pinned by the label's classes.
-    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate')
+    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate', '[@media(any-pointer:coarse)]:whitespace-normal', '[@media(any-pointer:coarse)]:[overflow-wrap:anywhere]')
     expect(within(chips).getByRole('button', { name: 'All' })).not.toHaveAttribute('title')
   })
 

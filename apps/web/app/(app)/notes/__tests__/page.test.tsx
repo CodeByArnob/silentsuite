@@ -273,6 +273,8 @@ describe('NotesPage', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    for (const key of ['setActiveList', 'toggleVisibility', 'getNextColor']) Reflect.deleteProperty(storeMock.notebookState, key)
+    for (const key of ['createCollection', 'deleteCollection', 'updateCollectionMeta']) Reflect.deleteProperty(storeMock.etebaseState, key)
   })
 
   it('shows a loading skeleton and disables creation until notebooks are loaded', () => {

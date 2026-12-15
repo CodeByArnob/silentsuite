@@ -619,8 +619,13 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // Text carried to a new copy, or held after an error that was not a refusal, saves
   // again once it opens; refused text waits for an edit or Save as a copy.
   useEffect(() => {
-    if (held && !held.copy && !isNoteRefusal(held.failed)) schedule({})
-  }, [held, schedule])
+    if (!held || isNoteRefusal(held.failed)) return
+    // An offline click sent nothing. An earlier unconfirmed copy may still exist.
+    if (held.copy === 'offline' && !getNoteCopyNotebook(note.id)) {
+      setCopy('idle')
+      schedule({})
+    } else if (!held.copy) schedule({})
+  }, [held, note.id, schedule])
 
   // The latest callback, so following a copy does not restart on every render.
   const onCopiedRef = useRef(onCopied)

@@ -59,7 +59,7 @@ from ..local_cache.models import (
 )
 from ..privacy_logging import BoundedDiagnosticError, bounded_exception_class
 from ..web import REAUTH_REQUIRED, log_sync_event, update_status
-from .creds import CREDENTIALS_LOCK, Credentials
+from .creds import CREDENTIALS_LOCK
 from .etesync_cache import etesync_for_user, forget_etesync_user
 
 logger = logging.getLogger("silentsuite-bridge.storage")
@@ -1880,20 +1880,20 @@ class Storage(BaseStorage):
 
         account = config.dav_account(user)
         sync_thread = start_sync_thread(account)
+        # Pull before opening the writer so If-Match sees remote edits. Offline
+        # writes still use the local cache when the bounded wait fails.
+        logger.info("acquire_lock(%s): pre-yield sync", mode)
         initial_generation = sync_thread.force_sync()
-        # This snapshot only decides whether to wait. Never hold credentials or
-        # a DAV session while waiting for the worker that needs them to sync.
-        with CREDENTIALS_LOCK:
-            hosted = hosted_plan.is_hosted(Credentials().get_server_url(account))
-        if not hosted:
-            try:
-                if not sync_thread.wait_for_sync(20):
-                    logger.warning("Sync timed out for configured account; continuing with local cache")
-            except Exception as exc:
+        try:
+            if not sync_thread.wait_for_sync(20):
                 logger.warning(
-                    "Sync failed for configured account; continuing with local cache (%s)",
-                    bounded_exception_class(exc),
+                    "Sync timed out for configured account; continuing with local cache"
                 )
+        except Exception as exc:
+            logger.warning(
+                "Sync failed for configured account; continuing with local cache (%s)",
+                bounded_exception_class(exc),
+            )
 
         session_options = (
             {"exclusive": False, "read_only": False}

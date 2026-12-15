@@ -10,7 +10,7 @@ from silentsuite_bridge.external_replica import ReplicaUnavailable
 from silentsuite_bridge.local_cache import StorageException, models
 from silentsuite_bridge.radicale import etesync_cache, storage
 from silentsuite_bridge.radicale.creds import Credentials
-from tests.dav_fixtures import dav_world  # noqa: F401
+from tests.dav_fixtures import SdkItem, dav_world  # noqa: F401
 from tests.test_carddav_remote_delete_convergence import _vcard
 from tests.test_collection_sync_isolation import BROKEN, HEALTHY, PermissionDenied, _World
 from tests.test_dav_collection_paths import PATCH, PROPS, _calendar, _home_listing, create
@@ -142,8 +142,16 @@ def _hosted_session():
     return etesync_cache._etesync_cache.fresh_for_user(USERNAME, read_only=False)[0]
 
 
-def test_self_host_wait_finishes_before_opening_writer_session(dav_world, monkeypatch):
-    dav_world.add_collection("contacts")
+@pytest.mark.parametrize("hosted", [True, False])
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_wait_pulls_remote_edit_before_opening_writer_session(dav_world, monkeypatch, hosted, method):
+    if hosted:
+        _hosted_session()
+    collection = dav_world.add_collection("contacts")
+    dav_world.add_item(collection)
+    etag = dav_world.collection()._get("contact-1.vcf").etag
+    incoming = SdkItem("remote-contact-1", {"name": "contact-1", "dav_href": "contact-1.vcf"},
+                       _vcard("contact-1", "Remote revision").encode())
     thread = Mock()
     order = []
     original = storage.etesync_for_user
@@ -154,18 +162,26 @@ def test_self_host_wait_finishes_before_opening_writer_session(dav_world, monkey
         return original(account, **options)
 
     def wait(timeout):
+        dav_world.service()._apply_pulled_item(
+            collection, dav_world.remote.store.load(collection.eb_col), dav_world.remote.item_mgr, incoming
+        )
         order.append("wait")
         return True
 
     thread.wait_for_sync.side_effect = wait
     monkeypatch.setattr(storage, "start_sync_thread", lambda _: thread)
     monkeypatch.setattr(storage, "etesync_for_user", open_session)
-    assert dav_world.request("PUT", f"/{USERNAME}/contacts/new.vcf", _vcard("new", "New")).status == 201
+    body = _vcard("contact-1", "Local revision") if method == "PUT" else b""
+    response = dav_world.request(method, f"/{USERNAME}/contacts/contact-1.vcf", body, {"HTTP_IF_MATCH": etag})
+    assert response.status == 412
     thread.wait_for_sync.assert_called_once_with(20)
     assert order == ["wait", "writer"]
+    assert "Remote revision" in dav_world.collection()._get("contact-1.vcf").serialize()
+    assert not models.ItemEntity.select().where(models.ItemEntity.new | models.ItemEntity.dirty).exists()
 
 
-def test_offline_personal_dav_never_waits_for_network_or_sync(dav_world, monkeypatch):
+@pytest.mark.parametrize("offline", [False, True], ids=["timeout", "sync-failed"])
+def test_personal_dav_falls_back_to_cache_without_a_plan_request(dav_world, monkeypatch, offline):
     # Upgrade an existing cache without losing the account's sync position.
     models.User.update(stoken="before-upgrade").where(models.User.id == dav_world.user.id).execute()
     dav_world.database.execute_sql('ALTER TABLE "user" DROP COLUMN free_restrictions')
@@ -173,6 +189,10 @@ def test_offline_personal_dav_never_waits_for_network_or_sync(dav_world, monkeyp
     assert session.user.stoken == "before-upgrade"
     assert session.user.free_restrictions is None
     thread = Mock()
+    if offline:
+        thread.wait_for_sync.side_effect = RuntimeError("offline")
+    else:
+        thread.wait_for_sync.return_value = False
     monkeypatch.setattr(storage, "start_sync_thread", lambda _: thread)
     lookup = Mock(return_value=hosted_plan.UNKNOWN)
     monkeypatch.setattr(hosted_plan, "for_service", lookup)
@@ -180,13 +200,15 @@ def test_offline_personal_dav_never_waits_for_network_or_sync(dav_world, monkeyp
     _calendar(dav_world, "generated", "active")
     base = f"/{USERNAME}/contacts/"
     assert dav_world.request("PROPFIND", base, PROPS).status == 207
+    thread.wait_for_sync.assert_not_called()
     assert dav_world.request("PUT", base + "new.vcf", _vcard("new", "New")).status == 201
+    thread.wait_for_sync.assert_called_once_with(20)
     assert dav_world.request("GET", base + "new.vcf").status == 200
     assert dav_world.request("PROPPATCH", base, PATCH).status == 207
     assert create(dav_world, "first", "MKCALENDAR").status == 201
     assert f"/{USERNAME}/generated/" in _home_listing(dav_world)
     assert models.ItemEntity.select().where(models.ItemEntity.new | models.ItemEntity.dirty).exists()
-    thread.wait_for_sync.assert_not_called()
+    assert thread.wait_for_sync.call_args_list == [call(20)] * 3
     lookup.assert_not_called()
 
 

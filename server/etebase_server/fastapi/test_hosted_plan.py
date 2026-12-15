@@ -344,3 +344,44 @@ def test_staging_fits_full_import_batch_with_room_for_other_accounts(account):
     assert len(hosted_uploads.reserve(owner.pk, payloads, free=True)) == len(payloads)
     assert hosted_uploads.OWNER_CHUNKS <= hosted_uploads.GLOBAL_CHUNKS // 4
     assert 64 * 1024 * 1024 <= hosted_uploads.OWNER_BYTES <= hosted_uploads.GLOBAL_BYTES // 4
+
+
+@pytest.mark.parametrize("resource", ["files", "bytes"])
+def test_free_accounts_leave_staging_for_premium_and_legacy(client, account, user_factory, monkeypatch, resource):
+    from etebase_server.fastapi import hosted_uploads
+
+    _, _, plans = account
+    if resource == "files":
+        monkeypatch.setattr(hosted_uploads, "OWNER_CHUNKS", 2)
+        monkeypatch.setattr(hosted_uploads, "GLOBAL_CHUNKS", 8)
+    else:
+        monkeypatch.setattr(hosted, "LIMIT", 2)
+        monkeypatch.setattr(hosted_uploads, "GLOBAL_BYTES", 8)
+
+    def uploader(name, plan):
+        user = user_factory(name, f"{name}@example.com")
+        models.HostedAccount.objects.create(user=user, legacy=plan == "legacy")
+        plans[user.pk] = plan
+        uid = _add_collection(user).uid
+        headers = {"Authorization": f"Token {_token(user)}"}
+
+        def put():
+            return client.put(f"{COLLECTION_PREFIX}/{uid}/item/{uid}/chunk/{_uid('chunk')}/",
+                              headers=headers, content=b"x")
+
+        return put
+
+    for index in range(3):
+        upload = uploader(f"free-{index}", "free")
+        assert upload().status_code == 201
+        assert upload().status_code == 201
+        limited(upload())
+
+    # A fresh Free principal still has personal capacity. Shared saturation is retryable.
+    fresh = uploader("fresh", "free")
+    assert fresh().status_code == 503
+    premium = uploader("premium", "premium")
+    legacy = uploader("legacy", "legacy")
+    assert premium().status_code == 201
+    assert legacy().status_code == 201
+    assert premium().status_code == 503

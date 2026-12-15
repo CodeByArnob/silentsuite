@@ -51,10 +51,14 @@ def reserve(owner_id, payloads, free):
         staged = models.CollectionItemChunk.objects.filter(staged_until__isnull=False)
         incoming = sum(len(content) for content in payloads.values())
         owner_bytes = hosted.LIMIT if free else OWNER_BYTES
+        # Count all outstanding work, even after a plan change. Free requests
+        # cannot consume the last quarter of either shared resource.
+        shared_bytes = GLOBAL_BYTES * 3 // 4 if free else GLOBAL_BYTES
+        shared_chunks = GLOBAL_CHUNKS * 3 // 4 if free else GLOBAL_CHUNKS
         for size_limit, chunk_limit, reserved, waiting, error in (
             (owner_bytes, OWNER_CHUNKS, existing.filter(owner_id=owner_id),
              staged.filter(collection__owner_id=owner_id), hosted.limited),
-            (GLOBAL_BYTES, GLOBAL_CHUNKS, existing, staged, hosted.unavailable),
+            (shared_bytes, shared_chunks, existing, staged, hosted.unavailable),
         ):
             size = reserved.aggregate(total=Sum("size"))["total"] or 0
             size += waiting.aggregate(total=Sum("byte_size"))["total"] or 0

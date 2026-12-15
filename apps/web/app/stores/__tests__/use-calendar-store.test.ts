@@ -1853,6 +1853,23 @@ describe('useCalendarStore edits while the create is still being saved', () => {
   })
   afterEach(() => _setEncryptedQueuePersistenceAvailableForTests(true))
 
+  it('syncs edits and deletes during import under the corresponding batch item ids', async () => {
+    acknowledgeImports()
+    etebaseMock.state.createItemsBatch.mockImplementation(async () => {
+      etebaseMock.state.itemCache = new Map([['first', {}], ['second', {}]])
+      return ['first', 'second']
+    })
+    const store = useCalendarStore.getState()
+    const importing = store.importEvents([input, { ...input, title: 'Second' }])
+    const [first, second] = useCalendarStore.getState().events
+    const edit = store.updateEvent(first!.id, { title: 'Edited' })
+    const remove = store.deleteEvent(second!.id)
+    await Promise.all([importing, edit, remove])
+    expect(etebaseMock.state.updateItem.mock.calls[0]?.[1]).toBe('first')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second')
+    expect(useCalendarStore.getState().events).toMatchObject([{ id: 'first', title: 'Edited' }])
+  })
+
   it('uploads an edit made before the create was acknowledged', async () => {
     const finish = deferredCreate()
     const creating = useCalendarStore.getState().createEvent(input)

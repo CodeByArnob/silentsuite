@@ -3837,10 +3837,18 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void import('@/app/stores/use-etebase-store').then((etebase) => {
+  void import('@/app/stores/use-note-store').catch(() => null).then((notes) => {
     // Only the account bound under the lost generation, and only while no newer boundary began.
-    const state = etebase.useEtebaseStore.getState()
-    if (boundLogoutGeneration() !== generation || getAccountEpoch() !== epoch) return
+    const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
+    if (!current()) return
+    try {
+      notes?.resetNoteLifecycle()
+      if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+    } catch {
+      logger.warn('[auth-store] Failed to clear notes after a logout elsewhere')
+    }
+    const state = useEtebaseStore.getState()
+    if (!current()) return
     // Without a published account there is nothing to tear down; the binding still ends here.
     if (!state.account) {
       releaseLogoutGeneration()
@@ -3852,7 +3860,7 @@ function signedOutElsewhere(): void {
       logger.warn('[auth-store] Failed to end an account signed out in another tab:', err)
     }
   }).catch((err) => {
-    logger.warn('[auth-store] Failed to load the Etebase store after a logout elsewhere:', err)
+    logger.warn('[auth-store] Failed to finish a logout elsewhere:', err)
   }).finally(() => {
     signedOutElsewhereInFlight = false
   })

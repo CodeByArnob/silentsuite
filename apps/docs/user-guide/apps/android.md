@@ -228,10 +228,10 @@ Otherwise the note opens in its new notebook at once, also offline. Its text, in
 The server cannot move a note between notebooks, so the app creates the note again in the new notebook and deletes the original only after it has checked that the server has the new one, in a notebook that is still there. Its revision history starts over. If a move stops halfway, the note can show in both notebooks; the move alone never leaves it in neither. When something gets in the way, the notebook list says why until you tap **Dismiss**:
 
 - If the new notebook does not take the note, for example because it became read-only for you before the move reached the server, the moved text is kept under **Unsynced text**, and a note that had synced before shows in its old notebook again.
-- If another device changed the note first, its old notebook became read-only for you, or the server refused the original's delete, the note stays in both notebooks. If that notebook became read-only after the original's delete was already sent, the list says the note may already be deleted there.
+- If another device changed the note first, its old notebook became read-only for you, the server refused the original's delete twice in a row, or that delete could not be prepared on this device, the note stays in both notebooks. If a read-only notebook stopped the original's delete after this device had tried to send it, the list says the note may already be deleted there.
 - If, before that check, another device deleted the note in its new notebook, the note stays in its old notebook as it last synced there, and changes it had not synced before the move went with the deleted copy.
 - If the new notebook was deleted or you lost access to it, the note stays in its old notebook as it last synced there, and the text it had in the new notebook, those changes included, is kept under **Unsynced text**. The exception is access lost after this device sent the copy and before it checked it: those changes are then only in the new notebook, which you can no longer open.
-- If any of this happened after this device had already sent the original's delete, the note may already be deleted in its old notebook too, so the list says to check it there. Text kept under **Unsynced text** stays there.
+- In the last two cases, if this device had already tried to send the original's delete, the note may already be deleted in its old notebook too, so the list says to check it there. Text kept under **Unsynced text** stays there.
 
 One case gets no message: if another device deletes the note or its new notebook, or you lose access to that notebook, in the moment between this device's check and the original's delete, the original is deleted too, and the note is in neither notebook.
 
@@ -241,7 +241,9 @@ Open the note, open the menu in the top bar, and choose **Delete note**, then co
 
 If the note is also open in another window on this device, that window stops saving it: it says the note was deleted, and its text stays on screen so you can copy it. The exception is a window that saves nothing until the delete has synced: its next save keeps its text as a new note.
 
-The note leaves the list at once and is deleted on the server at the next Notes sync that is allowed to run, like a saved edit. A note that never synced is only removed from this device; if it is the copy of a synced note you moved there, and the move has not synced yet, the original in its old notebook is deleted on the server at the next sync. If the delete cannot be done, for example because another device changed the note first or the notebook became read-only for you, the note is not deleted: it shows again, with any change made on the other device, and the notebook list says why until you tap **Dismiss**.
+The note leaves the list at once and is deleted on the server at the next Notes sync that is allowed to run, like a saved edit. A note that never synced is only removed from this device; if it is the copy of a synced note you moved there, and the move has not synced yet, the original in its old notebook is deleted on the server at the next sync.
+
+If another device changed the note first, the notebook became read-only for you, the server refused the delete twice in a row, or the delete could not be prepared on this device, the note is not deleted: it shows again, with any change made on the other device, and the notebook list says why until you tap **Dismiss**. If a read-only notebook stopped the delete after this device had tried to send it, the list says instead that the note may already be deleted, so check that notebook, unless the server refused every attempt and a check right after each refusal found the note still there.
 
 ### Conflicts and unsynced text
 
@@ -249,9 +251,6 @@ The note leaves the list at once and is deleted on the server at the next Notes 
 - Text that cannot sync from its notebook, for example after you lose access to a shared notebook or when a conflicted copy conflicts again, is kept under **Unsynced text** in the notebook list. There, depending on why the text is kept, you can copy it, send it again with **Try again**, or discard it. Text that cannot be read can only be discarded together with all of the account's unsynced Notes text, in **Settings**, **Unsynced Notes**.
 - If you discard text, under **Unsynced text** or by deleting or leaving its notebook, while an editor still showing that text has changes not yet saved, that editor does not save them: it says the text was discarded, and what it shows stays on screen so you can copy it. An editor showing other text, such as one opened on the synced version of the note, keeps saving, and so does one open on text that could not be read.
 - If a discard of all unsynced Notes text in **Settings**, **Unsynced Notes** did not finish, no note can be edited until you finish it there.
-- Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
-- Android sign-out stops sync and removes the selected account from this device. The corresponding session on the server remains valid until it expires or is revoked separately.
-- Android's own account settings cannot remove the account while it has Notes changes that have not synced or cannot be read. If notifications are allowed for the app, it shows an **Account not removed** notification. **Settings**, **Unsynced Notes** lists the account until it can be removed.
 
 ### How notes sync
 
@@ -272,6 +271,14 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 - Coming back onto Wi-Fi does not sync notes on its own, and there is no separate background schedule for notes yet. If the other services do not sync on this device, notes refresh when you open the Notes screen, save a note, pull to refresh, tap **Refresh**, or tap **Sync now** on the account screen, as the settings above allow.
 - If **Sync over WiFi only** (under **Settings**, **Sync**) is on for the account, notes sync by themselves only on Wi-Fi, whatever **Automatic Notes sync** says. If a network name is also saved there under **Saved WiFi network**, notes do not sync by themselves until you remove it, because Android does not give the app network names. Neither affects syncs you start.
 - When notes are not syncing by themselves on the connection Android reports, the notebook list says so in one line, including whether pulling down will sync now, and the Notes row on the account screen says **Waiting for Wi-Fi**.
+
+## Sign Out
+
+Android sign-out stops sync and removes the selected account from this device. The corresponding session on the server remains valid until it expires or is revoked separately.
+
+Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
+
+Android's own account settings cannot remove the account while it has Notes changes that have not synced or cannot be read. If notifications are allowed for the app, it shows an **Account not removed** notification. **Settings**, **Unsynced Notes** lists the account until it can be removed.
 
 ## Source Code
 

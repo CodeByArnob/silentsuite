@@ -1184,6 +1184,12 @@ def test_bridge_build_tools_are_installed_from_the_hash_pinned_requirements():
     )
 
 
+def test_shared_caldav_fixtures_trigger_bridge_tests():
+    triggers = load(BRIDGE_TEST_LINUX_WORKFLOW)["on"]
+    for event in ("push", "pull_request"):
+        assert "tests/fixtures/external-caldav/**" in triggers[event]["paths"]
+
+
 def test_bridge_dependencies_come_from_the_hash_locked_requirements():
     names = hashed_pin_names(BRIDGE_LOCK)
     # The runtime core, the tray extra and the build backend are all locked.

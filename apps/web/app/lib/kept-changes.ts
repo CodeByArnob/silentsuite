@@ -997,6 +997,11 @@ export async function deleteKeptChanges(current?: () => boolean, accountFingerpr
 /** Starts the id, in the sign-in page's list, of note text stored after a session end; kept change ids are hex. */
 const TEXT_STORED_AFTER_END = 'text-after-end:'
 
+// Editing a draft replaces it under the same queue ID. Delete only the revision shown.
+function storedTextId(record: QueueEntry): string {
+  return `${TEXT_STORED_AFTER_END}${record.rev}:${record.id}`
+}
+
 /** Note text stored after a session end, while within 30 days of when it was queued. */
 async function readTextStoredAfterEnd(now: number): Promise<QueueEntry[]> {
   return (await getNoteTextQueuedAfterSessionEnd()).filter((record) => record.createdAt + KEPT_CHANGES_MS > now)
@@ -1012,12 +1017,12 @@ async function readTextStoredAfterEnd(now: number): Promise<QueueEntry[]> {
 export async function deleteKeptChangesNow(ids: readonly string[], lockWaitMs = REPLAY_LOCK_WAIT_MS): Promise<number> {
   const clock = stepClock(STORAGE_STEP_MS)
   const keptIds = ids.filter((id) => !id.startsWith(TEXT_STORED_AFTER_END))
-  const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)).map((id) => id.slice(TEXT_STORED_AFTER_END.length)))
+  const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)))
   const deleteAll = async () => {
     const count = (await clock.step(readAll())).filter((change) => keptIds.includes(change.id)).length
     await clock.step(deleteWhere((change) => change !== null && keptIds.includes(change.id)))
     if (textIds.size === 0) return count
-    const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(record.id)))
+    const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(storedTextId(record))))
     if (text > 0) void refreshKeptChanges()
     return count + text
   }
@@ -1112,7 +1117,7 @@ export async function refreshKeptChanges(): Promise<void> {
         count: text.length,
         keptUntil: Math.min(...text.map((record) => record.createdAt)) + KEPT_CHANGES_MS,
       }
-      textIds = text.map((record) => `${TEXT_STORED_AFTER_END}${record.id}`)
+      textIds = text.map(storedTextId)
     } catch (err) {
       logger.warn('[kept-changes] Note text stored after a session end could not be read', getSafeErrorDetails(err))
       const shown = useKeptChangesStore.getState().summary

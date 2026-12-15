@@ -523,6 +523,19 @@ describe('useCalendarStore.importEvents', () => {
     resetStore()
   })
 
+  it('stops importing events when the session ends between calendars', async () => {
+    acknowledgeImports()
+    etebaseMock.state.createItemsBatch.mockImplementationOnce(async () => {
+      bumpAccountEpoch()
+      return ['saved']
+    })
+    const event = { title: 'Meeting', startDate: new Date(), endDate: new Date() }
+    await expect(useCalendarStore.getState().importEvents([
+      { ...event, calendarId: 'first' }, { ...event, calendarId: 'second' },
+    ])).rejects.toMatchObject({ name: 'AccountBoundaryChangedError' })
+    expect(etebaseMock.state.createItemsBatch).toHaveBeenCalledTimes(1)
+  })
+
   it('imports valid siblings when one event cannot be serialized', async () => {
     acknowledgeImports()
     const valid = { title: 'Valid', startDate: new Date('2026-11-17T10:00Z'), endDate: new Date('2026-11-17T11:00Z') }

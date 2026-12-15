@@ -87,7 +87,7 @@ const PREVIEW_CLASS = [
   'h-full overflow-y-auto rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))]',
   '[&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold',
   '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-semibold',
-  '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-base [&_h3]:font-semibold',
+  '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-[calc(1em+0.0625rem)] [&_h3]:font-semibold',
   '[&_p]:mb-2 [&_p]:leading-relaxed',
   '[&_ul]:mb-2 [&_ul]:list-disc [&_ul]:pl-5',
   '[&_ol]:mb-2 [&_ol]:list-decimal [&_ol]:pl-5',
@@ -239,8 +239,8 @@ function NotebookChip({ label, color, selected, onClick }: {
           aria-hidden="true"
         />
       )}
-      {/* Cut here, so a long name leaves "All" in view; the button's name and title keep all of it. */}
-      <span className="max-w-[12rem] truncate">{label}</span>
+      {/* Keep All beside one long name. Several chips can still scroll, and touch users need to see the full name. */}
+      <span className="max-w-[12rem] truncate [@media(any-pointer:coarse)]:whitespace-normal [@media(any-pointer:coarse)]:[overflow-wrap:anywhere]">{label}</span>
     </button>
   )
 }
@@ -560,7 +560,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       }
     }
     setMoveFailed(false)
-    if (inFlightRef.current === 0) setSaveState('pending')
+    if (inFlightRef.current === 0) {
+      setSaveState(isDirty() ? 'pending' : 'clean')
+    }
     noteEditorStateChanged()
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
@@ -751,21 +753,22 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // A note opened again on its queued record (this tab only) says the edit waits once the queue
   // confirms it; until then, and when it no longer waits, the label claims nothing.
   useEffect(() => {
-    if (!openedOnQueued) return
+    if (!openedOnQueued && !cleanGen) return
+    if (!isQueuedNoteRecord(note)) return
     let current = true
-    void hasWaitingNoteCustody(note.id).then((waiting) => {
+    void hasWaitingNoteCustody(note.id, savedRef.current).then((waiting) => {
       const row = useNoteStore.getState().notes.find((n) => n.id === note.id)
       if (!current || !waiting || !row || !isQueuedNoteRecord(row) || isDirty() || inFlightRef.current > 0) return
       setSaveState((state) => (state === 'clean' ? 'queued' : state))
     })
     return () => { current = false }
-  }, [openedOnQueued, note.id])
+  }, [openedOnQueued, note.id, cleanGen])
 
   // A queued edit that replay holds, or that is discarded, no longer waits to sync: the label then
   // claims nothing. One the server accepts turns Saved when its row comes in (the adoption above).
   useEffect(() => {
     if (saveState !== 'queued') return
-    return watchQueuedNoteEdit(note.id, () => setSaveState((state) => (state === 'queued' ? 'clean' : state)))
+    return watchQueuedNoteEdit(note.id, savedRef.current, () => setSaveState((state) => (state === 'queued' ? 'clean' : state)))
   }, [saveState, note.id])
 
   // A new note arrives with a default title; select it so typing replaces it.
@@ -1179,7 +1182,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const newNoteRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   // 'all', or the id of the one notebook the list is narrowed to.
   const [notebookFilter, setNotebookFilter] = useState('all')
@@ -1218,6 +1221,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const showUnavailableNote = useCallback(() => showErrorToast(linksT('openNoteFailed')), [linksT])
   const [selectedId, setSelectedId] = useLinkedItemSelection('notes', fingerprint, navigableNotes, initializing, showUnavailableNote)
   const selectedNote = visibleNotes.find((note) => note.id === selectedId) ?? null
+  useEffect(() => {
+    if (deleteTarget !== selectedNote?.id) setDeleteTarget(null)
+  }, [deleteTarget, selectedNote?.id])
   const canEditSelected = selectedNote !== null && canWriteNote(selectedNote) && !editingPaused
   // A note listed while its notebook is not: deleted elsewhere or no longer shared, kept
   // because it holds text that was not saved (#744).
@@ -1445,7 +1451,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   }, [focusRequest, listedNotes, visibleNotes, canCreateNote, selectedNote, closingNoteIds, heldTextReopen])
 
   const handleDelete = (note: Note) => {
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     const index = listedNotes.findIndex((listed) => listed.id === note.id)
     // The next row, else the previous; a note a search or filter has hidden has neither, so the
     // first row the list shows.
@@ -1682,7 +1688,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               autoFocusTitle={selectedNote.id === newNoteId}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
-              onDelete={canEditSelected ? () => setConfirmDelete(true) : undefined}
+              onDelete={canEditSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
             />
@@ -1695,7 +1701,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       </div>
 
       {/* In the body so it paints above the bottom nav. */}
-      {confirmDelete && selectedNote && typeof document !== 'undefined' && createPortal(
+      {selectedNote && deleteTarget === selectedNote.id && typeof document !== 'undefined' && createPortal(
         <ConfirmDialog
           title={t('deleteConfirmTitle')}
           message={t('deleteConfirmMessage', { title: selectedNote.title.trim() || t('untitled') })}
@@ -1704,7 +1710,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           // The message names the note: keep it out of a browser's page translation.
           messageTranslate="no"
           onConfirm={() => handleDelete(selectedNote)}
-          onCancel={() => setConfirmDelete(false)}
+          onCancel={() => setDeleteTarget(null)}
         />,
         document.body,
       )}

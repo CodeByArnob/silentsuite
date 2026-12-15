@@ -1012,3 +1012,15 @@ def auth_duplicate_header_post(client, body, grant):
             (REGISTRATION_HEADER, grant),
         ],
     )
+
+
+@override_settings(LDAP_FILTER="(uid=%s)", LDAP_SEARCH_BASE="dc=example", LDAP_CACHE_TTL=1)
+def test_ldap_lookup_uses_literal_username():
+    ldap = pytest.importorskip("ldap")
+    from etebase_server.myauth.ldap import LDAPConnection
+
+    with patch.object(ldap, "initialize") as initialize:
+        directory = initialize.return_value
+        directory.search_s.return_value = []
+        assert not LDAPConnection().has_user("sam*)(test")
+        directory.search_s.assert_called_once_with("dc=example", ldap.SCOPE_SUBTREE, filterstr=r"(uid=sam\2a\29\28test)")

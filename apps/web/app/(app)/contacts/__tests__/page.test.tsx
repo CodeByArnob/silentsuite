@@ -257,6 +257,7 @@ describe('ContactsPage mobile reachability', () => {
   })
 
   it('shows an organization once in the header and translates its contact kind', () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
     storeMock.contactState.contacts = [{
       id: 'org', uid: 'org', displayName: 'Example Org', organization: 'Example Org',
       name: { prefix: '', given: '', family: '', suffix: '' }, phones: [], emails: [], addresses: [],

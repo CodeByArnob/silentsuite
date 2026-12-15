@@ -919,14 +919,14 @@ export function EventDialog({
 
       setStartDateError(null)
       setStartDate(parsedDate)
-      // If end date is before start date, push it forward
-      if (parsedDate > endDate) {
-        setEndDate(parsedDate)
-        setEndDateInput(formatEventDateInput(parsedDate, dateFormat))
-        setEndDateError(null)
-      }
+      // Shift both dates by the same number of calendar days, including across DST.
+      const delta = civilOf(parsedDate, '00:00') - civilOf(startDate, '00:00')
+      const [nextEnd] = civilInputs(civilOf(endDate, '00:00') + delta)
+      setEndDate(nextEnd)
+      setEndDateInput(formatEventDateInput(nextEnd, dateFormat))
+      setEndDateError(null)
     },
-    [dateFormat, endDate, te],
+    [dateFormat, startDate, endDate, te],
   )
 
   const handleStartTimeChange = useCallback(

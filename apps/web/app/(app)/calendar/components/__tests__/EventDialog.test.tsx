@@ -283,6 +283,17 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End date')).toHaveValue('02.06.2026')
   })
 
+  it.each([true, false])('keeps the day span when moving a start date either way (allDay=%s)', (allDay) => {
+    mocks.preferences.dateFormat = 'YYYY/MM/DD'
+    const event = makeEvent({ allDay, startDate: new Date('2026-06-05T00:00:00Z'), endDate: new Date('2026-06-07T00:00:00Z') })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    const start = screen.getByLabelText('Start date')
+    fireEvent.change(start, { target: { value: '2026/06/01' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/02' : '2026/06/03')
+    fireEvent.change(start, { target: { value: '2026/06/09' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/10' : '2026/06/11')
+  })
+
   it('normalizes typed preference-formatted dates on blur and saves ISO-backed dates', async () => {
     mocks.preferences.dateFormat = 'YYYY/MM/DD'
 

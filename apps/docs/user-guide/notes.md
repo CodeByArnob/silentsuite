@@ -38,7 +38,7 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 - The web app does not delete a notebook while a note in it has changes that are not on the server yet, such as a note marked **Not saved**. It also refuses while this browser cannot confirm that it shows everything in the notebook, for example after a change on another device or for a note just moved there. Nor does it delete a notebook that holds a note this browser cannot read, because a delete cannot be undone and the web app cannot show you that note. In each case a message says why, and nothing is deleted.
 - The Android app does not delete a notebook that holds a note it cannot show either; see [Notes on Android](./apps/android.md#notebooks).
 - Deleting a notebook needs a connection.
-- A default notebook that is deleted, or that you no longer have access to, leaves no default until you choose **Set as default** on another notebook.
+- In the web app, deleting your default notebook or losing access to it clears the default in this browser. Choose **Set as default** on another notebook to replace it.
 
 ## Create a Note
 
@@ -245,7 +245,7 @@ Images are never loaded, so opening a note cannot tell the servers the images co
 
 Some notes are shown as plain text, with a line saying so, instead of formatted:
 
-- A note that is too complex to format quickly: one nested more than about 100 levels deep, one whose tables hold more than 10,000 cells in all, or one that takes too long to format or would produce too many formatted parts, such as a very large note. For the cell count, the header row counts, and every row counts as wide as the table's header, so 500 columns and 21 rows is over the limit even when most cells are empty.
+- A note that is too complex to format quickly: one nested more than about 100 levels deep (even a single line indented with 202 spaces or 51 tabs can trigger this inside a code block), one whose tables hold more than 10,000 cells in all, or one that takes too long to format or would produce too many formatted parts, such as a very large note. For the cell count, the header row counts, and every row counts as wide as the table's header, so 500 columns and 21 rows is over the limit even when most cells are empty.
 - Every note, in a browser that does not allow web workers.
 
 Open **Preview** again to try again. When a note is plain text only because formatting it took too long or would produce too many parts, or because web workers are not allowed, a **Format anyway** button under the line formats that note on the page; the browser tab may stop responding while it does. A note nested too deeply or with too many table cells stays plain text. If **Format anyway** cannot format a note, Preview remembers it (the last such note only) and shows it as plain text without trying again until the note is edited, the page is reloaded, or you sign out.

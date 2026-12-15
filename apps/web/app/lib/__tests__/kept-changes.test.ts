@@ -2113,6 +2113,31 @@ describe('kept changes to items that changed on the server since (#1267)', () =>
     expect(await restoreKeptChanges({ ...input(), itemRevision: async () => 'rev-1' })).toEqual({ restored: 1, unreadable: 0, unreadableIds: [], changedIds: [] })
   })
 
+  it('starts the next recovery past a stalled revision without changing the deadline', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
+    try {
+      await putKeptEntries([edit('a'), edit('b')], guard())
+      await keepChanges({ account, accountFingerprint: fingerprint, current: () => true, etagOf: () => 'rev-1' })
+      let slow: string | undefined
+      const itemRevision = (entry: QueueEntry) => {
+        slow ??= entry.id
+        return entry.id === slow ? new Promise<string>(() => {}) : Promise.resolve('rev-1')
+      }
+      await startAgain()
+      expect((await within(restoreKeptChanges({ ...input(), itemRevision, itemCheckMs: 50 }))).restored).toBe(0)
+      await startAgain()
+      expect((await within(restoreKeptChanges({ ...input(), itemRevision, itemCheckMs: 50 }))).restored).toBe(1)
+      expect((await getAll())[0]!.id).not.toBe(slow)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reads item revisions within one time limit, and leaves the rest kept without waiting for a read that never answers', async () => {
     await putKeptEntries([edit('a'), edit('b')], guard())
     await keepChanges({ account, accountFingerprint: fingerprint, current: () => true, etagOf: () => 'rev-1' })

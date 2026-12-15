@@ -9,6 +9,45 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "CollectionLoad": {
+    "calendar": "Couldn't load your calendar",
+    "contacts": "Couldn't load your contacts",
+    "notes": "Couldn't load your notes",
+    "failed": "Reload the page to try again.",
+    "offline": "You're offline. Reconnect to load this list.",
+    "retry": "Try again"
+  },
+  "Login": {
+    "invalidEmail": "Please enter a valid email address",
+    "requiredPassword": "Password is required",
+    "account": "Sign in as {account}, the account selected in the app.",
+    "open": "Open this screen from the SilentSuite app.",
+    "unlock": "Unlock this browser",
+    "welcome": "Welcome back",
+    "unlockHint": "Your encrypted data is safe. Sign in again to unlock it on this browser.",
+    "hint": "Log in to your encrypted workspace",
+    "continue": "Continue signup",
+    "retrying": "Retrying...",
+    "retry": "Retry",
+    "email": "Email address",
+    "password": "Password",
+    "remember": "Keep me signed in on this device",
+    "loggingIn": "Logging in...",
+    "login": "Log in",
+    "advanced": "Advanced Settings",
+    "server": "Server URL",
+    "serverHint": "Leave empty to use the default silentsuite.io server. Self-hosters: enter your own server URL.",
+    "signupHint": "Don't have an account?",
+    "signup": "Sign up"
+  },
+  "Experiments": {
+    "map": "Adds a map to Contacts that shows your contacts, with their photo or initials, in the country of their address. Only the country and city of an address are used, and they are matched in your browser against map data that comes with the app, so nothing is sent anywhere. This choice is saved for this account in this browser, not synced to other devices.",
+    "cities": "Shows contacts at their city instead, when it matches a place in the map data exactly. Turning the map off turns this off too.",
+    "planning": "Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time slot in the week view to add it as an event. These choices are saved for this account in this browser, not synced to other devices.",
+    "mapTitle": "Contacts map",
+    "showCities": "Show cities",
+    "planningTitle": "Planning view"
+  },
   "DesktopLogin": {
     "unfinished": "Your account isn't finished",
     "billingUnavailable": "Can't check your subscription right now",

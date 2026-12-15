@@ -232,6 +232,8 @@ describe('ContactsPage mobile reachability', () => {
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)
+    expect(screen.getByText("Couldn't load your contacts")).toBeInTheDocument()
+    expect(screen.queryByText('No contacts yet')).not.toBeInTheDocument()
     expect(document.querySelector('.skeleton-shimmer')).toBeNull()
     expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
   })

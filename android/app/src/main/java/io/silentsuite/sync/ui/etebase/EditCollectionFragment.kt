@@ -833,13 +833,13 @@ class EditCollectionFragment : Fragment() {
                 }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Collection edit failed: ${e.javaClass.name}")
-                showCollectionSaveError(e.localizedMessage ?: "The collection could not be saved.")
+                showCollectionSaveError(e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
             } catch (e: java.io.IOException) {
                 Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
                 showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")
             } catch (e: CollectionMetadataWriteException) {
                 Logger.log.warning("Collection metadata save refused: ${e.message}")
-                showCollectionSaveError(e.message ?: "Collection metadata could not be saved safely.")
+                showCollectionSaveError(e.message ?: applicationContext.getString(R.string.collection_metadata_save_error))
             } finally {
                 loadingModel.setLoading(false)
             }

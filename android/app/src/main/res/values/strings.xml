@@ -1075,7 +1075,8 @@
     <!-- The notebook list's network line while Notes do not sync by themselves on this network: one sentence. -->
     <string name="notes_network_waiting_wifi_try_now">Waiting for Wi-Fi to sync Notes, or pull down to sync now.</string>
     <string name="notes_network_waiting_wifi">Waiting for Wi-Fi to sync Notes.</string>
-    <string name="notes_network_name_saved">Notes don’t sync by themselves while a Wi-Fi name is saved in Settings, Sync.</string>
+    <string name="notes_network_name_saved_try_now">A saved Wi-Fi name pauses automatic sync. Pull down to try syncing now.</string>
+    <string name="notes_network_name_saved">A saved Wi-Fi name pauses automatic sync. Pull down to sync when you’re on Wi-Fi.</string>
     <string name="report_problem_title">Report a problem</string>
     <string name="report_problem_pref_summary">Send a problem or feature request to the SilentSuite team</string>
     <string name="report_problem_kind_problem">Problem</string>

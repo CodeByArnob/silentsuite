@@ -936,7 +936,8 @@
     <string name="notes_notebook_not_deleted_changed">Es wurde auf dem Server geändert, während dieses Gerät es geprüft hat.</string>
     <string name="notes_network_waiting_wifi_try_now">Notizen warten auf WLAN. Zum sofortigen Synchronisieren nach unten ziehen.</string>
     <string name="notes_network_waiting_wifi">Warten auf WLAN, um Notizen zu synchronisieren.</string>
-    <string name="notes_network_name_saved">Notizen synchronisieren sich nicht von selbst, solange in den Einstellungen unter Synchronisierung ein WLAN-Name gespeichert ist.</string>
+    <string name="notes_network_name_saved_try_now">Ein gespeicherter WLAN-Name pausiert die automatische Synchronisierung. Zieh nach unten, um jetzt zu synchronisieren.</string>
+    <string name="notes_network_name_saved">Ein gespeicherter WLAN-Name pausiert die automatische Synchronisierung. Zieh im WLAN nach unten, um zu synchronisieren.</string>
     <string name="report_problem_title">Problem melden</string>
     <string name="report_problem_pref_summary">Ein Problem oder einen Funktionswunsch an das SilentSuite-Team senden</string>
     <string name="report_problem_kind_problem">Problem</string>

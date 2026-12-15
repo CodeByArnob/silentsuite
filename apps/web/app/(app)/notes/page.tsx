@@ -87,7 +87,7 @@ const PREVIEW_CLASS = [
   'h-full overflow-y-auto rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))]',
   '[&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold',
   '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-semibold',
-  '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-base [&_h3]:font-semibold',
+  '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-[calc(1em+0.0625rem)] [&_h3]:font-semibold',
   '[&_p]:mb-2 [&_p]:leading-relaxed',
   '[&_ul]:mb-2 [&_ul]:list-disc [&_ul]:pl-5',
   '[&_ol]:mb-2 [&_ol]:list-decimal [&_ol]:pl-5',

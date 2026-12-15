@@ -412,6 +412,8 @@ describe('NotesPage', () => {
       const preview = await screen.findByTestId('note-preview')
       expect(bodyClasses(preview)).toEqual(expect.arrayContaining(['text-[0.9375rem]', 'max-md:text-[1rem]', '[@media(pointer:coarse)]:text-[1rem]']))
 
+      expect(preview).toHaveClass('[&_h3]:text-[calc(1em+0.0625rem)]')
+
       // The closing view takes the editor's place while a closing save runs.
       storeMock.noteState.closingNoteIds = ['note-1']
       cleanup()

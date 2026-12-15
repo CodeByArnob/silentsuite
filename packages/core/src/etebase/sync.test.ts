@@ -1087,6 +1087,26 @@ describe('snapshot recovery and overlap', () => {
     engine.stop();
   });
 
+  it('shows live siblings during recovery without accepting an incomplete snapshot', async () => {
+    const { account, mockCollectionManager } = createMockAccount(createMockListResponse([createMockItem('item')]));
+    mockCollectionManager.fetch.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'NotFoundError' }));
+    const published: string[] = [];
+    const accepted = vi.fn();
+    const domainSnapshotApplied = vi.fn();
+    const engine = new SyncEngine(defaultOptions(), undefined, {
+      accepted, domainSnapshotApplied, needsDomainSnapshot: () => true,
+      begin: (_type, uid) => async () => ({ check() {}, publish() { published.push(uid); } }),
+    });
+    for (const uid of ['gone', 'live']) engine.trackCollection(COLLECTION_TYPE_CALENDAR, uid);
+    // @ts-expect-error partial SDK fixture
+    await engine.start(account);
+    expect(published).toEqual(['live']);
+    expect(domainSnapshotApplied).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
+    expect(engine.getStoken('live')).toBeNull();
+    engine.stop();
+  });
+
   it('holds every collection in a failed domain until all sibling snapshots succeed', async () => {
     const { account, mockCollectionManager } = createMockAccount();
     mockCollectionManager.fetch.mockImplementation(async (uid: string) => ({uid}));

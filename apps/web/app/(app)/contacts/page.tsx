@@ -252,7 +252,7 @@ function ContactListItem({
         onClick={onToggleFavorite}
         disabled={!canFavorite}
         aria-label={favoriteLabel(contact)}
-        className="touch-target shrink-0 rounded-md text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+        className="touch-target shrink-0 rounded-md text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
       </button>
@@ -1159,7 +1159,7 @@ function ContactDetail({
               onClick={() => setContactFavorite(contact.id, !contact.favorite)}
               disabled={!canFavorite}
               aria-label={favoriteLabel(contact)}
-              className="touch-target rounded text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="touch-target rounded text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
             </button>
@@ -1575,7 +1575,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
     <div className="flex h-full flex-col gap-3">
       {/* Offline banner */}
       {!isOnline && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           {isAndroidBundle ? android('offline') : ct('offline')}
         </div>

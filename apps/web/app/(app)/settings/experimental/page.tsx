@@ -73,7 +73,7 @@ function ContactsMapSetting() {
           disabled={disabled}
           onChange={() => save(mode === 'off' ? 'countries' : 'off')}
           aria-describedby="contacts-map-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
       <p id="contacts-map-experiment-description" className="text-sm text-[rgb(var(--muted))]">
@@ -91,7 +91,7 @@ function ContactsMapSetting() {
               disabled={disabled}
               onChange={() => save(mode === 'cities' ? 'countries' : 'cities')}
               aria-describedby="contacts-map-cities-description"
-              className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+              className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
             />
           </div>
           <p id="contacts-map-cities-description" className="text-sm text-[rgb(var(--muted))]">
@@ -141,7 +141,7 @@ function PlanningSetting() {
           disabled={disabled}
           onChange={() => save(() => useExperimentalStore.getState().setPlanningEnabled(fingerprint!, !enabled))}
           aria-describedby="planning-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
       <p id="planning-experiment-description" className="text-sm text-[rgb(var(--muted))]">

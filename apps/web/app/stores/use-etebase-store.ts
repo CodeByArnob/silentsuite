@@ -5569,7 +5569,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (prepared) {
         const recovered = await reconcile(prepared)
         if (recovered.kind === 'saved') saved = recovered
-        else if (recovered.kind !== 'retry' || !sameIntent) return { kind: 'unconfirmed' }
+        else if (recovered.kind === 'conflict' || (recovered.kind === 'retry' && !sameIntent)) {
+          // No copy exists. Refresh and require a fresh draft instead of replaying the old one.
+          progress.pending = undefined
+          return { kind: 'conflict' }
+        } else if (recovered.kind !== 'retry') return { kind: 'unconfirmed' }
       }
       if (!saved) {
         if (!canWriteCollection(source) || !canWriteCollection(target())) return { kind: 'failed' }

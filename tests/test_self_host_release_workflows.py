@@ -1184,6 +1184,14 @@ def test_bridge_build_tools_are_installed_from_the_hash_pinned_requirements():
     )
 
 
+def test_intel_cryptography_build_checks_openssl_before_extraction():
+    script = (ROOT / "bridge/scripts/build_intel_cryptography.sh").read_text()
+    assert re.search(r"^digest=[a-f0-9]{64}$", script, re.MULTILINE)
+    assert script.index("shasum -a 256 -c -") < script.index("tar -xzf")
+    assert 'OPENSSL_DIR="$openssl_dir" OPENSSL_STATIC=1' in script
+    assert '[[ "$linked" == "OpenSSL $version "* ]]' in script
+
+
 def test_shared_caldav_fixtures_trigger_bridge_tests():
     triggers = load(BRIDGE_TEST_LINUX_WORKFLOW)["on"]
     for event in ("push", "pull_request"):

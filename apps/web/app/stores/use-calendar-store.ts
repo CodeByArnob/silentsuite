@@ -772,6 +772,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         // Update the master event directly
         const masterIndex = events.findIndex((e) => e.id === id)
         const updated = { ...mergeEventPatch(master, patch), updated: now, revision: undefined }
+        if (!('exceptions' in patch) && master.exceptions.length) {
+          updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions)
+        }
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })

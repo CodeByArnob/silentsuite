@@ -976,6 +976,16 @@ describe('useCalendarStore.updateEvent calendar moves', () => {
     expect(useCalendarStore.getState().events[0]!.calendarId).toBe('cal-a')
   })
 
+  it('moves cancelled slots along with an all-events time change', async () => {
+    const master = makeRecurringEvent({ exceptions: [new Date('2026-06-03T09:00:00Z')] })
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-01T10:00:00Z'),
+      endDate: new Date('2026-06-01T10:30:00Z'),
+    }, 'all', master.startDate)
+    expect(useCalendarStore.getState().events[0]!.exceptions).toEqual([new Date('2026-06-03T10:00:00Z')])
+  })
+
   it('moves a recurring master when all occurrences are changed to another calendar', async () => {
     const master = makeRecurringEvent({ id: 'master-old', uid: 'stable-master-uid', calendarId: 'cal-a' })
     etebaseMock.state.account = {}

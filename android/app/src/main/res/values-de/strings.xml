@@ -841,7 +841,7 @@
     <string name="notes_sign_out_unsynced_title">Nicht synchronisierte Notizänderungen</string>
     <string name="notes_sign_out_unsynced_unreadable">Auf diesem Gerät liegen möglicherweise Notizänderungen, die nicht synchronisiert wurden, und sie konnten nicht gezählt werden. „Jetzt synchronisieren“ versucht zuerst, sie zu senden. Das läuft in diesem Netzwerk eventuell nicht und kann fehlschlagen. Wenn du dich ohne Synchronisierung abmeldest, werden sie von diesem Gerät entfernt und können nicht wiederhergestellt werden.</string>
     <string name="notes_sign_out_without_syncing">Ohne Synchronisierung abmelden</string>
-    <string name="notes_discard_title">Nicht synchronisierte Änderungen verwerfen?</string>
+    <string name="notes_discard_title">Nicht synchronisierte Änderungen verwerfen und auf diesem Gerät abmelden?</string>
     <string name="notes_discard_unreadable">Die nicht synchronisierten Notizänderungen auf diesem Gerät konnten nicht gezählt werden. Sie werden alle von diesem Gerät gelöscht, wenn du dich abmeldest. Das kann nicht rückgängig gemacht werden.</string>
     <string name="notes_discard_and_sign_out">Verwerfen und abmelden</string>
     <string name="notes_sync_now_notes_off">Notizen sind für dieses Konto ausgeschaltet. Schalte sie in den Einstellungen ein, um diese Änderungen zu synchronisieren.</string>

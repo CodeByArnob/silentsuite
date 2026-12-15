@@ -1519,7 +1519,7 @@ describe('saving a scoped recurring edit', () => {
 
   it.each([
     ['retry-online', 'Connect and let your calendar sync before saving this change.'],
-    ['failed', 'Event not saved. Please try again.'],
+    ['failed', 'Event not saved. Copy your changes, then close and reopen the event before editing again.'],
   ])('keeps the opened revision and the draft on %s', async (outcome, message) => {
     mocks.updateRecurringEvent.mockResolvedValue(outcome)
     const view = renderWithIntl(<EventDialog mode="edit" event={opened} onClose={mocks.onClose} />)

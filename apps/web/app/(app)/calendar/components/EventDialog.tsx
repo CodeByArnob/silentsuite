@@ -873,7 +873,7 @@ export function EventDialog({
           } else if (result === 'retry-online') {
             setSaveError(te('connectBeforeSaving'))
           } else {
-            setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'notSaved'))
+            setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
           }
         } catch {
           if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))

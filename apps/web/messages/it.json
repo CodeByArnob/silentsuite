@@ -574,6 +574,7 @@
     "deleteEventHeading": "Elimina evento",
     "deleteEventDescription": "Rimuovi questo evento dal calendario selezionato.",
     "deleteEvent": "Elimina evento",
+    "reopenToEdit": "Evento non salvato. Copia le modifiche, poi chiudi e riapri l’evento prima di modificarlo di nuovo.",
     "unconfirmedSave": "Non è stato possibile confermare il salvataggio di questo evento. Se compare nel calendario dopo la prossima sincronizzazione, non aggiungerlo di nuovo.",
     "notSaved": "Evento non salvato. Riprova.",
     "couldNotSave": "Impossibile salvare l'evento.",

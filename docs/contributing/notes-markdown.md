@@ -66,7 +66,7 @@ The web bounds the parser's cost with a worker, a time budget and two structural
 - **When the 250 ms counts.** It counts from the moment the worker is asked, after the worker has loaded. Loading has its own 5 second limit.
 - **What the budget allows.** In a Chromium run of the built app, the worker parsed 50 KB of dense mixed Markdown in 126 to 195 ms and 100 KB in 258 to 391 ms, so the budget allows something between 50 and 100 KB of such text on that machine.
 - **Plain text fallback.** A slower or larger body, a parse that throws, and a browser or policy that does not allow the worker all show the body as plain text, with a one-line notice above it.
-- **Format anyway.** When the body was too slow or too large, or no working worker was available (the browser or a policy does not allow one, or it failed to load), the notice has a Format anyway button. 
+- **Format anyway.** When the body was too slow or too large, or no working worker was available (the browser or a policy does not allow one, or it failed to load), the notice has a Format anyway button.
   - It parses that body on the page, with a line saying the tab may stop responding while it does.
   - A body whose worker parse threw gets no button.
 - **Guards on a forced parse.** The forced parse keeps every structural guard: the nesting guard runs first, the cell budget runs in the plugin, and a parse that throws shows plain text. After that the button is not offered again for that body.
@@ -91,7 +91,7 @@ The web bounds the parser's cost with a worker, a time budget and two structural
   - The worker answers `ok: false` and the page shows the body as plain text, with the one-line notice and no Format anyway button.
   - If the worker ran out of time first and the reader chooses Format anyway, the page's own parse stops at the same count and shows plain text.
 
-### Parser cost without these limits
+### Parser cost measurements
 
 The parser's time grows faster than linearly with the number of list items and with the nesting depth, so a smaller body can be worse than a large mixed one. That is the parser's cost, not the profile's. The times are from Node unless the row says otherwise.
 
@@ -204,4 +204,4 @@ The marker will be a number in the item metadata. A note without it is in the fo
    - So the code that reads the marker and opens such a note read-only is in a release of every SilentSuite client before any client writes a marker, and the proposal (rule 3) says what an older client's edit and conflict copy do to a note in the new format.
 3. **Format changes go to etebase-docs first.** Each one starts as a pull request to the [Etebase notes type spec](https://github.com/etesync/etebase-docs/blob/master/docs/type-specs/notes.md), so EteSync Notes and other Etebase clients can learn it. No SilentSuite client writes a new format before that proposal is open, and the SilentSuite pull request links it.
 
-The first format change brings that reader to both clients, with a shared test vector: a note with a newer marker, which each client must open read-only.
+The first format change brings that marker check to both clients, with a shared test vector: a note with a newer marker, which each client must open read-only.

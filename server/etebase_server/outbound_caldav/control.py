@@ -10,6 +10,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from etebase_server.django import models as native
+from etebase_server.fastapi import hosted
 from etebase_server.fastapi.routers.collection import CollectionItemOut, item_create, report_items_changed
 from etebase_server.myauth.models import get_typed_user_model
 
@@ -67,7 +68,7 @@ def create(owner_id, request, *, kinds=False):
     origin = config.enabled_origin()
     if origin is None:
         raise missing()
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner_id):
         grant, tokens = create_locked(owner_id, request, kinds=kinds, password=password)
         return {
             "grant": grant_json(grant, tokens, timezone.now(), kinds=kinds),
@@ -424,7 +425,7 @@ def publish(owner_id, grant_id, request, *, kinds=False):
         prepared = prepare_busy(request)
     else:
         raise invalid()
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner_id):
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         sources = grant_sources(grant)
         tokens = [(source_uid, current_token(source)) for source_uid, source in sources]
@@ -573,13 +574,13 @@ def commit(owner_id, grant_id, intent_id, request, *, kinds=False):
     # Keep commit receipts made by older publishers replayable.
     fingerprint = digest(request.model_dump(exclude={"sourceUid"} if request.sourceUid is None else None))
     notification = None
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner_id, item=item) as files:
         source, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds)
         if grant.mode == "scheduler":
             if request.sourceUid is not None:
                 raise invalid()
-            return commit_copy(source, grant, intent_id, request, item, fingerprint)
+            return commit_copy(source, grant, intent_id, request, item, fingerprint, files)
         if grant.access_level == "read_only":
             raise ShareError(403, "forbidden")
         query = Intent.objects.select_for_update().filter(pk=intent_id, grant=grant)
@@ -612,7 +613,7 @@ def commit(owner_id, grant_id, intent_id, request, *, kinds=False):
         if intent.kind != "delete":
             check_replacement(resources, resource, intent)
 
-        item_create(item, source, validate_etag=True)
+        item_create(item, source, validate_etag=True, files=files)
         changed = native_revision(source, item.uid)
         if changed is None or changed.uid != item.content.uid:
             raise stale()
@@ -680,7 +681,7 @@ def covering_grants(grant, destination_uid):
     ]
 
 
-def commit_copy(source, grant, work_id, request, item, fingerprint):
+def commit_copy(source, grant, work_id, request, item, fingerprint, files):
     """Copy a server-held booking into the encrypted destination. Caller holds the stoken lock."""
     if source is None:
         raise missing()
@@ -702,7 +703,7 @@ def commit_copy(source, grant, work_id, request, item, fingerprint):
     check_commit_target(source, target, None if kind == "create" else resource, item)
     covering = [(other, fresh(other, grant_tokens(other)[1], now)) for other in covering_grants(grant, source.uid)]
 
-    item_create(item, source, validate_etag=True)
+    item_create(item, source, validate_etag=True, files=files)
     changed = native_revision(source, item.uid)
     if changed is None or changed.uid != item.content.uid:
         raise stale()
@@ -755,7 +756,7 @@ def busy_add(owner_id, grant_id, request, *, kinds=False):
     if any(start >= end for start, end in added):
         raise invalid()
     claimed = {(change.sourceUid, change.nativeUid) for change in request.changed}
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner_id):
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds)
         if grant.mode != "scheduler":

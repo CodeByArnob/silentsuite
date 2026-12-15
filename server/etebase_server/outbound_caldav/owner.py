@@ -70,6 +70,7 @@ def owner_user(authorization: list[str] | None = Header(default=None)):
 READ = [Depends(owner_user), *PERMISSIONS_READ]
 
 
+@clean_database
 def publishing_owner(owner=Depends(owner_user)):
     if hosted.plan(owner.pk) == "free":
         raise ShareError(403, "hosted_limit")

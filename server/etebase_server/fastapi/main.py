@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from etebase_server.outbound_caldav.boundary import ShareBoundary
 from etebase_server.outbound_caldav.config import enabled_origin
 
+from . import hosted
 from .exceptions import CustomHttpException
 from .msgpack import MsgpackResponse
 from .routers.authentication import authentication_router
@@ -91,6 +92,7 @@ def create_application(prefix="", middlewares=[]):
         expose_headers=["Retry-After"],
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.ALLOWED_HOSTS)
+    app.add_middleware(hosted.PlanScope)
     app.add_middleware(ShareBoundary, owner_prefix=owner_share_prefix)
 
     for middleware in middlewares:

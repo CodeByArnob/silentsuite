@@ -170,7 +170,7 @@ def check_scope(row, share):
 
 def prepare(owner, body):
     check_scope(pending(body), body.share)
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner.pk):
         grant, tokens = control.create_locked(owner.pk, body.share, kinds=True)
         # Lock the request last. A concurrent denial rolls back the new grant.
         row = pending(body, lock=True)
@@ -180,7 +180,7 @@ def prepare(owner, body):
 
 
 def finish(owner, body):
-    with transaction.atomic():
+    with hosted.sharing_write(owner.pk):
         row = Pairing.objects.select_for_update(of=("self",)).filter(
             pk=body.requestId, grant_id=body.grantId, grant__owner=owner
         ).first()
@@ -228,9 +228,9 @@ def poll(body, origin):
 
 def redeem(hint, secret, origin):
     owner_id = Grant.objects.filter(pk=hint.grant_id).values_list("owner_id", flat=True).first()
-    if owner_id is None or hosted.plan(owner_id) == "free":
+    if owner_id is None:
         raise gone()
-    with native.stoken_write_transaction():
+    with hosted.sharing_write(owner_id):
         active = control.User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists()
         try:
             _, grant = lock_source_and_grant(hint.grant_id, owner_id=owner_id)

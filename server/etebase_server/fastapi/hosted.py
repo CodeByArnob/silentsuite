@@ -3,15 +3,16 @@
 import json
 import os
 import re
-from contextlib import contextmanager
-from datetime import timedelta
+from concurrent.futures import Future
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from threading import Lock
+from time import monotonic
 from urllib.parse import urlsplit
 
-from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Length
-from django.utils import timezone
 
 from etebase_server.django import models
 
@@ -28,9 +29,78 @@ def unavailable():
     return HttpError("hosted_unavailable", "Could not verify hosted access.", status_code=503)
 
 
+_pending = {}
+_guard = Lock()
+_request = ContextVar("hosted_request", default=None)
+
+
+class PlanScope:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not enabled():
+            return await self.app(scope, receive, send)
+        token = _request.set({})
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            _request.reset(token)
+
+
 def plan(principal):
     if not enabled():
         return "legacy"
+    cache = _request.get()
+    if cache is not None and principal in cache:
+        result, checked = cache[principal]
+        if monotonic() - checked < 5:
+            return result
+    marker = models.HostedAccount.objects.filter(pk=principal).values_list("legacy", flat=True).first()
+    if marker is None:
+        raise unavailable()
+    result = "legacy" if marker else _coalesced(principal)
+    if cache is not None:
+        cache[principal] = (result, monotonic())
+    return result
+
+
+def _coalesced(principal):
+    # Share only an in-flight call. Never carry a grant into the next request.
+    with _guard:
+        future = _pending.get(principal)
+        if future is None:
+            if len(_pending) >= 4:
+                raise unavailable()
+            _pending[principal] = current = Future()
+    if future is not None:
+        try:
+            return future.result(timeout=5)
+        except TimeoutError:
+            raise unavailable() from None
+    try:
+        current.set_result(_lookup(principal))
+    except Exception as error:
+        current.set_exception(error)
+    finally:
+        with _guard:
+            del _pending[principal]
+    return current.result()
+
+
+def locked(principal, expected):
+    if not enabled():
+        return None
+    marker = models.HostedAccount.objects.select_for_update().filter(pk=principal).first()
+    cache = _request.get()
+    if marker is None or marker.legacy != (expected == "legacy"):
+        raise unavailable()
+    if cache is not None and principal in cache and monotonic() - cache[principal][1] >= 5:
+        raise unavailable()
+    return marker
+
+
+def _lookup(principal):
     token = os.environ.get("ETEBASE_HOSTED_PLAN_TOKEN", "")
     try:
         url = urlsplit(os.environ.get("ETEBASE_HOSTED_PLAN_URL", ""))
@@ -49,7 +119,7 @@ def plan(principal):
             )
             response = connection.getresponse()
             if response.status == 200:
-                match = re.fullmatch(rb'\s*\{\s*"plan"\s*:\s*"(legacy|free|premium)"\s*}\s*', response.read(129))
+                match = re.fullmatch(rb'\s*\{\s*"plan"\s*:\s*"(free|premium)"\s*}\s*', response.read(129))
                 if match and len(match[0]) <= 128:
                     return match[1].decode()
         finally:
@@ -64,8 +134,27 @@ def limited():
 
 
 def require_sharing(*principals):
-    if enabled() and any(plan(pk) == "free" for pk in dict.fromkeys(principals)):
+    plans = {pk: plan(pk) for pk in dict.fromkeys(principals)}
+    if "free" in plans.values():
         raise limited()
+    return plans
+
+
+@contextmanager
+def sharing_write(*principals, item=None):
+    from .hosted_uploads import GLOBAL_BYTES, claim, prepare
+
+    plans = require_sharing(*principals)
+    uploads = nullcontext()
+    if enabled() and item is not None:
+        payloads = chunk_payloads([item])
+        uploads = prepare(principals[0], payloads, GLOBAL_BYTES)
+    with uploads as names, models.stoken_write_transaction():
+        for pk in sorted(plans):
+            locked(pk, plans[pk])
+        if names:
+            claim(principals[0], names)
+        yield names
 
 
 def live(owner_id):
@@ -78,15 +167,31 @@ def selections(user_id):
     # The server can compare opaque identifiers only. Never infer which type is a notebook or calendar.
     rows = models.CollectionMember.objects.filter(
         user_id=user_id, collection__main_item__revisions__current=True, collection__main_item__revisions__deleted=False
-    ).order_by("-preferred", "pk").values_list("collection__uid", "collection__owner_id", "collectionType_id")
-    owned, incoming, chosen = [], [], {}
-    for uid, owner_id, kind in rows:
+    ).order_by("collection__uid").values_list(
+        "collection__uid", "collection__owner_id", "collectionType_id", "preferred", "paused"
+    )
+    owned, incoming, groups = [], [], {}
+    for uid, owner_id, kind, preferred, paused in rows:
         if owner_id == user_id:
             owned.append(uid)
-            chosen.setdefault(kind, uid)
+            if kind is None:
+                continue
         else:
             incoming.append(uid)
-    return owned, incoming, list(chosen.values()) + incoming[:1]
+            kind = None
+        if not paused:
+            groups.setdefault(kind, []).append((uid, preferred))
+    editable = []
+    for group in groups.values():
+        choices = [uid for uid, preferred in group if preferred or len(group) == 1]
+        if len(choices) == 1:
+            editable.extend(choices)
+    return owned, incoming, editable
+
+
+def incoming_choice(user_id):
+    _, incoming, chosen = selections(user_id)
+    return set(incoming).intersection(chosen)
 
 
 def accessible(queryset, user_id):
@@ -99,7 +204,7 @@ def accessible(queryset, user_id):
         return queryset.filter(owner_id=user_id)
     allowed = Q(owner_id__in=[pk for pk in owners if plan(pk) != "free"])
     if plan(user_id) == "free":
-        allowed &= Q(uid__in=selections(user_id)[1][:1])
+        allowed &= Q(uid__in=incoming_choice(user_id))
     return queryset.filter(Q(owner_id=user_id) | allowed)
 
 
@@ -117,52 +222,93 @@ def usage(owner_id):
     return meta + (sizes["total"] or 0)
 
 
-def stage(chunk, size):
-    now = timezone.now()
-    staged = models.CollectionItemChunk.objects.filter(
-        collection__owner_id=chunk.collection.owner_id, staged_until__isnull=False, revisions_relation__isnull=True
-    )
-    for expired in staged.filter(staged_until__lte=now):
-        expired.delete()
-        transaction.on_commit(lambda file=expired.chunkFile: file.delete(save=False), robust=True)
-    if size == 0 or (staged.aggregate(total=Sum("byte_size"))["total"] or 0) + size > LIMIT:
+def claim_slot(user_id, uid):
+    active = models.CollectionMember.objects.filter(user_id=user_id, collection__in=live(user_id))
+    current = active.filter(collection__uid=uid).first()
+    if current is None or current.collectionType_id is None:
         raise limited()
-    chunk.staged_until = now + timedelta(hours=24)
+    others = active.filter(collectionType_id=current.collectionType_id).exclude(pk=current.pk)
+    if others.filter(paused=False).exists() or others.count() > 1:
+        raise limited()
+    current.paused = False
+    current.preferred = True
+    current.save(update_fields=["paused", "preferred"])
+
+
+def chunk_payloads(items):
+    payloads = {}
+    for item in items:
+        for key, content in item.content.chunks:
+            if content is not None and payloads.setdefault(key, content) != content:
+                raise HttpError("invalid_chunk", "Conflicting contents for one chunk.")
+    return payloads
 
 
 @contextmanager
-def write(user_id, uid, *, deleting=False, creating=False, staging=False):
-    # Never wait on Billing under the global sync lock. All clients share the same commit-order lock,
-    # including standalone chunk uploads, so allowance checks see the previous writer's commit.
-    free = plan(user_id) == "free"
-    files = []
-    with models.stoken_write_transaction():
-        if not free:
+def write(user_id, uid, *, items=(), creating=False, upload=None):
+    if not enabled():
+        with models.stoken_write_transaction():
             yield None
-            return
-        owned, incoming, editable = selections(user_id)
-        if uid in incoming and uid not in editable:
-            raise limited()
-        if uid in owned and uid not in editable and not deleting:
-            raise limited()
-        if staging and uid not in editable:
-            raise limited()
-        before = 0 if staging or uid in incoming else usage(user_id)
-        try:
-            yield files
-            if staging or uid in incoming:
-                return
-            if creating or uid not in owned:
-                # Includes restoring a previously deleted main item. An older id must not
-                # implicitly displace a newer live collection of the same type.
-                active = models.CollectionMember.objects.filter(user_id=user_id, collection__in=live(user_id))
-                current = active.filter(collection__uid=uid).first()
-                if not current or active.filter(collectionType_id=current.collectionType_id).exclude(pk=current.pk).exists():
+        return
+
+    from .hosted_uploads import GLOBAL_BYTES, claim, prepare
+
+    collection = None if creating else models.Collection.objects.filter(uid=uid, members__user_id=user_id).first()
+    if not creating and collection is None:
+        raise PermissionDenied()
+    owner_id = user_id if creating else collection.owner_id
+    # Deletion of an existing owned item needs no grant. No newly supplied file
+    # bytes or implicit creation of new tombstones are admitted by this path.
+    deleting = (
+        collection is not None and owner_id == user_id and items and all(
+            item.content.deleted and not any(content is not None for _, content in item.content.chunks)
+            for item in items
+        )
+    )
+    plans = {} if deleting else {pk: plan(pk) for pk in {owner_id, user_id}}
+    if user_id != owner_id and plans[owner_id] == "free":
+        raise limited()
+    free = plans.get(user_id) == "free"
+    payloads = {}
+    if upload is not None:
+        payloads[upload[0]] = upload[1]
+    else:
+        payloads = chunk_payloads(items)
+        if collection and payloads:
+            for key in collection.chunks.filter(uid__in=payloads).values_list("uid", flat=True):
+                del payloads[key]
+
+    with prepare(owner_id, payloads, LIMIT if free else GLOBAL_BYTES) as names:
+        with models.stoken_write_transaction():
+            for pk in sorted(plans):
+                locked(pk, plans[pk])
+            claim(owner_id, names)
+            if collection:
+                member = collection.members.filter(user_id=user_id, collection__owner_id=owner_id).first()
+                if member is None or member.accessLevel == models.AccessLevels.READ_ONLY:
+                    raise PermissionDenied("no_write_access", "Write access required.")
+                if deleting:
+                    keys = {item.uid for item in items}
+                    if collection.items.filter(uid__in=keys).count() != len(keys):
+                        raise limited()
+            was_live = collection and live(owner_id).filter(pk=collection.pk).exists()
+            if free and not creating:
+                if was_live or upload or owner_id != user_id:
+                    if uid not in selections(user_id)[2]:
+                        raise limited()
+                elif not any(item.uid == uid and not item.content.deleted for item in items):
                     raise limited()
-            if usage(user_id) > max(before, LIMIT):
+            count = free and user_id == owner_id and not upload
+            before = usage(user_id) if count else 0
+            yield names
+            if not upload and (creating or any(item.uid == uid for item in items)):
+                is_live = live(owner_id).filter(uid=uid).exists()
+                if count and not was_live:
+                    claim_slot(user_id, uid)
+                if bool(was_live) != is_live:
+                    members = models.CollectionMember.objects.filter(collection__uid=uid)
+                    if not is_live:
+                        members.update(preferred=False, paused=True)
+                    models.HostedAccount.objects.filter(pk__in=members.values("user_id")).update(revision=F("revision") + 1)
+            if count and usage(user_id) > max(before, LIMIT):
                 raise limited()
-        except Exception:
-            # File storage is not transactional. Only remove files newly written by this request.
-            for file in files:
-                file.delete(save=False)
-            raise

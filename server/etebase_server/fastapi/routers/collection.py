@@ -1,5 +1,6 @@
 import os
 import typing as t
+from datetime import timedelta
 
 from asgiref.sync import sync_to_async
 from django.core import exceptions as django_exceptions
@@ -7,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch as OrmPrefetch
 from django.db.models import Q, QuerySet, prefetch_related_objects
+from django.utils import timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
 
 from etebase_server.django import models
@@ -370,9 +372,12 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
             if content is not None:
                 chunk_obj = models.CollectionItemChunk(uid=uid, collection=item.collection)
                 chunk_obj.byte_size = len(content)
-                chunk_obj.chunkFile.save("IGNORED", ContentFile(content), save=False)
-                if files is not None:
-                    files.append(chunk_obj.chunkFile)
+                if files is None:
+                    chunk_obj.chunkFile.save("IGNORED", ContentFile(content), save=False)
+                elif uid in files:
+                    chunk_obj.chunkFile = files[uid]
+                else:
+                    raise hosted.unavailable()
                 chunk_obj.save()
             else:
                 raise ValidationError(
@@ -394,7 +399,7 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
 
 
 def _create(data: CollectionIn, user: UserType):
-    with hosted.write(user.pk, data.item.uid, creating=True) as files:
+    with hosted.write(user.pk, data.item.uid, creating=True, items=[data.item]) as files:
         if data.item.etag is not None:
             raise ValidationError("bad_etag", "etag is not null")
         instance = models.Collection(uid=data.item.uid, owner=user)
@@ -559,7 +564,7 @@ def item_bulk_common(
         raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
 
     queryset = models.Collection.objects.filter(members__user=user)
-    with hosted.write(user.pk, uid, deleting=all(item.content.deleted for item in data.items)) as files:
+    with hosted.write(user.pk, uid, items=data.items) as files:
         collection_object = queryset.select_for_update().get(uid=uid)
 
         if stoken and stoken != collection_object.stoken:
@@ -721,14 +726,11 @@ def chunk_save(chunk_uid: str, collection: models.Collection, content_file: Cont
     if not hosted.enabled():
         chunk_obj.chunkFile.save("IGNORED", content_file)
         return chunk_obj
-    with hosted.write(user.pk, collection.uid, staging=True) as files:
+    with hosted.write(user.pk, collection.uid, upload=(chunk_uid, content_file.read())) as files:
         if collection.chunks.filter(uid=chunk_uid).exists():
             raise IntegrityError
-        if files is not None:
-            hosted.stage(chunk_obj, content_file.size)
-        chunk_obj.chunkFile.save("IGNORED", content_file, save=False)
-        if files is not None:
-            files.append(chunk_obj.chunkFile)
+        chunk_obj.staged_until = timezone.now() + timedelta(hours=24)
+        chunk_obj.chunkFile = files[chunk_uid]
         chunk_obj.save()
         return chunk_obj
 

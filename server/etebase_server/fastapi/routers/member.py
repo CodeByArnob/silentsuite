@@ -1,7 +1,7 @@
 import typing as t
 
 from django.db.models import QuerySet
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Path, status
 
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType, get_typed_user_model
@@ -103,11 +103,10 @@ def member_patch(
     instance: models.CollectionMember = Depends(get_member),
     user: UserType = Depends(get_authenticated_user),
 ):
-    if hosted.enabled():
-        hosted.require_sharing(user.pk, instance.collection.owner_id)
+    principals = (user.pk, instance.collection.owner_id) if hosted.enabled() else ()
     member_id = instance.pk
     collection_id = instance.collection_id
-    with models.stoken_write_transaction():
+    with hosted.sharing_write(*principals):
         # Recheck the original membership under the same collection lock as removal and acceptance.
         get_object_or_404(models.Collection.objects.select_for_update(), pk=collection_id)
         members = default_queryset.filter(pk=member_id, collection_id=collection_id)
@@ -124,9 +123,15 @@ def member_patch(
             )
 
 
+@django_db_cleanup_decorator
+def leave_target(collection_uid: str = Path(...), user: UserType = Depends(get_authenticated_user)):
+    # Leaving a paused grant needs no access to the collection's encrypted contents.
+    return get_object_or_404(models.Collection.objects.filter(members__user=user), uid=collection_uid)
+
+
 @member_router.post("/member/leave/", status_code=status.HTTP_204_NO_CONTENT, dependencies=PERMISSIONS_READ)
 def member_leave(
-    user: UserType = Depends(get_authenticated_user), collection: models.Collection = Depends(get_collection)
+    user: UserType = Depends(get_authenticated_user), collection: models.Collection = Depends(leave_target)
 ):
     obj = get_object_or_404(collection.members, user=user)
     obj.revoke()

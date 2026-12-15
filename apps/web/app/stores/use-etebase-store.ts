@@ -1495,14 +1495,21 @@ export async function hasOutstandingNoteCustody(itemUid: string): Promise<boolea
  * replay never sends. Unlike the check above, an unreadable queue answers false: this only lets a
  * label say the edit waits, so unknown claims nothing.
  */
-export async function hasWaitingNoteCustody(itemUid: string): Promise<boolean> {
+export async function hasWaitingNoteCustody(itemUid: string, draft: { title: string; content: string }): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
   if (!guard) return false
   try {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-    return outstanding.some((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
+    // Another tab can replace a pending edit without changing the note ID.
+    const entry = outstanding.find((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
+    if (!entry?.sealed) return false
+    const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+    assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+    if (opened.kind === 'not-ready' || opened.kind === 'unreadable') return false
+    const payload = parseSealedNotePayload(opened.plaintext)
+    return payload?.body.meta.name === draft.title && payload.body.content === draft.content
   } catch {
     return false
   }

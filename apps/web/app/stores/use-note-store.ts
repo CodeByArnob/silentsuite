@@ -261,12 +261,12 @@ export function noteReplayAccepted(id: string, committed: string | null, older: 
  * the server row that follows says so. Checks on each queue change in this tab and whenever the
  * tab is shown again. Returns the function that stops watching.
  */
-export function watchQueuedNoteEdit(id: string, onNotWaiting: () => void): () => void {
+export function watchQueuedNoteEdit(id: string, draft: { title: string; content: string }, onNotWaiting: () => void): () => void {
   const accountEpoch = getAccountEpoch()
   const replayed = replayedNoteWrites.get(id) ?? 0
   let watching = true
   const check = async () => {
-    const waiting = await hasWaitingNoteCustody(id)
+    const waiting = await hasWaitingNoteCustody(id, draft)
     if (!watching || waiting || !isCurrentAccountEpoch(accountEpoch)) return
     if ((replayedNoteWrites.get(id) ?? 0) !== replayed) return
     watching = false
@@ -972,6 +972,7 @@ export function resetNoteLifecycle(): void {
   reopenedHeldRows.clear()
   ownNoteWrites.clear()
   replayProofs.clear()
+  replayedNoteWrites.clear()
   heldTextReopen = null
   // The preview keeps the last body it parsed in time, the last body the reader chose
   // to format anyway and the last one whose forced parse failed: all decrypted text.

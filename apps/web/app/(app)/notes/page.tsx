@@ -560,7 +560,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       }
     }
     setMoveFailed(false)
-    if (inFlightRef.current === 0) setSaveState('pending')
+    if (inFlightRef.current === 0) {
+      setSaveState(isDirty() ? 'pending' : 'clean')
+    }
     noteEditorStateChanged()
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
@@ -746,21 +748,22 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // A note opened again on its queued record (this tab only) says the edit waits once the queue
   // confirms it; until then, and when it no longer waits, the label claims nothing.
   useEffect(() => {
-    if (!openedOnQueued) return
+    if (!openedOnQueued && !cleanGen) return
+    if (!isQueuedNoteRecord(note)) return
     let current = true
-    void hasWaitingNoteCustody(note.id).then((waiting) => {
+    void hasWaitingNoteCustody(note.id, savedRef.current).then((waiting) => {
       const row = useNoteStore.getState().notes.find((n) => n.id === note.id)
       if (!current || !waiting || !row || !isQueuedNoteRecord(row) || isDirty() || inFlightRef.current > 0) return
       setSaveState((state) => (state === 'clean' ? 'queued' : state))
     })
     return () => { current = false }
-  }, [openedOnQueued, note.id])
+  }, [openedOnQueued, note.id, cleanGen])
 
   // A queued edit that replay holds, or that is discarded, no longer waits to sync: the label then
   // claims nothing. One the server accepts turns Saved when its row comes in (the adoption above).
   useEffect(() => {
     if (saveState !== 'queued') return
-    return watchQueuedNoteEdit(note.id, () => setSaveState((state) => (state === 'queued' ? 'clean' : state)))
+    return watchQueuedNoteEdit(note.id, savedRef.current, () => setSaveState((state) => (state === 'queued' ? 'clean' : state)))
   }, [saveState, note.id])
 
   // A new note arrives with a default title; select it so typing replaces it.

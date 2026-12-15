@@ -125,6 +125,13 @@ class CollectionLifecycleContractTest {
         assertEquals(listOf("col"), deletedBeforeUpload.toList())
         assertFalse(delete.contains("cachedCollection.col.delete()"))
         // Only once the server has the delete is the screen's collection marked deleted too.
-        assertTrue(delete.substring(upload).contains("onScreen.delete()"))
+        val helper = edit.substringAfter("private fun uploadCollection(")
+        val steps = listOf("val onScreen = if (col.isDeleted) cachedCollection.col else null",
+            "colMgr.upload(col, FetchOptions().stoken(stoken))", "onScreen?.delete()", "etebaseLocalCache.collectionSet(")
+            .map { helper.indexOf(it) }
+        assertTrue(steps.first() >= 0 && steps.zipWithNext().all { (a, b) -> a < b })
+        val save = edit.substringAfter("private fun saveCollection()").substringBefore("if (!uploadCollection(")
+        assertTrue(save.contains("if (onScreen.isDeleted) return@withContext null"))
+        assertTrue(save.contains("if (col.isDeleted) return@withContext null"))
     }
 }

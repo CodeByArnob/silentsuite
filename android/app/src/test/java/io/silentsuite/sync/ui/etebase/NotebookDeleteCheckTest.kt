@@ -480,7 +480,7 @@ class NotebookDeleteCheckTest {
                 "                                } catch (e: Exception) {\n",
             "if (mayBeDeleted) CollectionListRefresh.forgetRecentListing(identity.account.name, identity.creationId)\n" +
                 "                                    throw e\n                                }\n",
-            "if (call != ServerCall.ACCOUNT_CHANGED) cachedCollection.col.delete()",
+            "if (call == ServerCall.FOUND_DELETED) cachedCollection.col.delete()",
             "discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })")
         val at = steps.map { run.indexOf(it) }
         assertTrue("$at", at.first() >= 0 && at.zipWithNext().all { (a, b) -> a < b })

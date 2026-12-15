@@ -738,7 +738,7 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
         except OperationalError:
             raise
         except Exception:
-            logger.exception("Unexpected signup error while creating user")
+            logger.error("Unexpected signup error while creating user")
             raise HttpError("generic", "An error occurred during signup. Please try again.")
 
         models.UserInfo.objects.create(**data.dict(exclude={"user"}), owner=instance)

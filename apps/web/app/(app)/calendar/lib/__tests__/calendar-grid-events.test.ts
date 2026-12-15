@@ -482,6 +482,19 @@ describe('hourly projection contracts', () => {
     expect(Temporal.ZonedDateTime.compare(segment.end as Temporal.ZonedDateTime, rangeEnd)).toBeLessThanOrEqual(0)
   })
 
+  it('shows a final-minute overnight segment and selects its exact source', () => {
+    const startDate = new Date('2026-06-27T23:59:30Z')
+    const source = displayEvent({ startDate, endDate: new Date('2026-06-28T01:00Z'), instanceDate: startDate })
+    const projection = toScheduleXProjection([source], new Map(), 'UTC', 'week', {
+      start: Temporal.PlainDate.from('2026-06-21'), end: Temporal.PlainDate.from('2026-06-27'),
+    }, zdt)
+    const segment = projection.events[0]!
+    expect(String(segment.start)).toContain('23:58:00')
+    expect(String(segment.end)).toContain('23:59:00')
+    expect(projection.sourceByRenderId.get(String(segment.id))).toBe(source)
+    expect(source.startDate.toISOString()).toBe('2026-06-27T23:59:30.000Z')
+  })
+
   it('bounds segments to visible dates and keeps stable opaque ids across input order', () => {
     const first = displayEvent()
     const second = displayEvent({

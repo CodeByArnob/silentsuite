@@ -538,9 +538,12 @@ export function toScheduleXProjection(
             // Schedule-X ends its week and day ranges at 23:59:00 on the last visible day and drops
             // timed events that end later, so a segment reaching midnight ends at 23:59. A later
             // end would hide the segment whenever its day is the last visible column.
-            const scheduleEnd = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
-              ? laterZonedDateTime(segmentStart, nextDayStart.subtract({ minutes: 1 }))
-              : segmentEndExclusive
+            const reachesMidnight = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
+            const scheduleEnd = reachesMidnight ? nextDayStart.subtract({ minutes: 1 }) : segmentEndExclusive
+            // A start in the last minute needs a visible minute before that cutoff.
+            const scheduleStart = Temporal.ZonedDateTime.compare(segmentStart, scheduleEnd) >= 0
+              ? scheduleEnd.subtract({ minutes: 1 })
+              : segmentStart
             const base = toScheduleXEvents(
               [source],
               calendarColors,
@@ -550,7 +553,7 @@ export function toScheduleXProjection(
             )[0]!
             const event: CalendarEventExternal = {
               ...base,
-              start: segmentStart,
+              start: scheduleStart,
               end: scheduleEnd,
               _options: {
                 ...base._options,

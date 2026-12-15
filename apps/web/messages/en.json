@@ -571,6 +571,8 @@
     "notes": "Notes",
     "addDescription": "Add description",
     "eventDescription": "Event description",
+    "confirmDeleteTitle": "Delete event?",
+    "confirmDeleteMessage": "Delete “{title}”? This cannot be undone.",
     "deleteEventHeading": "Delete event",
     "deleteEventDescription": "Remove this event from the selected calendar.",
     "deleteEvent": "Delete event",

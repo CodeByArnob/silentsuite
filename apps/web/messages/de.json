@@ -571,6 +571,8 @@
     "notes": "Notizen",
     "addDescription": "Beschreibung hinzufügen",
     "eventDescription": "Beschreibung des Termins",
+    "confirmDeleteTitle": "Termin löschen?",
+    "confirmDeleteMessage": "„{title}“ löschen? Das kann nicht rückgängig gemacht werden.",
     "deleteEventHeading": "Termin löschen",
     "deleteEventDescription": "Diesen Termin aus dem ausgewählten Kalender entfernen.",
     "deleteEvent": "Termin löschen",

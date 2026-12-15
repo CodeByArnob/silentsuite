@@ -571,6 +571,8 @@
     "notes": "Note",
     "addDescription": "Aggiungi descrizione",
     "eventDescription": "Descrizione dell'evento",
+    "confirmDeleteTitle": "Eliminare l’evento?",
+    "confirmDeleteMessage": "Eliminare “{title}”? Questa azione è irreversibile.",
     "deleteEventHeading": "Elimina evento",
     "deleteEventDescription": "Rimuovi questo evento dal calendario selezionato.",
     "deleteEvent": "Elimina evento",

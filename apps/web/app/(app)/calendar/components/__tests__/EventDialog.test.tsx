@@ -499,6 +499,16 @@ describe('EventDialog edit calendar selection', () => {
     })
   })
 
+  it('lets the user cancel a single event deletion without closing the editor', () => {
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    expect(screen.getByRole('dialog', { name: 'Delete event?' })).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Delete event?' })).toBeNull()
+    expect(mocks.deleteEvent).not.toHaveBeenCalled()
+    expect(mocks.onClose).not.toHaveBeenCalled()
+  })
+
   it('deletes only the selected recurring occurrence when This event is chosen', async () => {
     const instanceDate = new Date('2026-06-03T09:00:00Z')
     const recurringEvent = makeEvent({ recurrenceRule: 'FREQ=DAILY;COUNT=5' })
@@ -1108,6 +1118,7 @@ describe('EventDialog saved after a sync refreshed the event', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit recurring event' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete event?' })).getByRole('button', { name: 'Delete event' }))
     expect(mocks.deleteEvent).toHaveBeenCalledWith(opened.id)
     expect(mocks.deleteRecurringEvent).not.toHaveBeenCalled()
     expect(mocks.updateRecurringEvent).not.toHaveBeenCalled()

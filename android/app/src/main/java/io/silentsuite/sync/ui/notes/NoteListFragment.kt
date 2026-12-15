@@ -184,13 +184,16 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
         unreadable = contents.unreadable
         loaded = true
         host()?.title = contents.notebook.name.ifBlank { getString(R.string.notes_untitled) }
-        val plan = HostedPlan.forId(creationId).free.value
-        val capped = plan != null && notebookUid in plan.owned && contents.notes.size + unreadable >= FreeNotes.MAX
-        val choose = capped && contents.writable && contents.notes.size > FreeNotes.MAX &&
+        val hosted = HostedPlan.forId(creationId)
+        val plan = hosted.free.value
+        val capped = contents.atNoteLimit
+        val over = capped && contents.writable && contents.notes.size > FreeNotes.MAX &&
             !contents.discardUnfinished && contents.pending == null
+        val choose = over && hosted.notes.canChoose()
         val noEditing = noEditingText(requireContext(), NoteEditing.noEditing(contents.writable, contents.discardUnfinished))
             ?: when {
                 choose -> getString(R.string.hosted_pick_notes)
+                over -> getString(R.string.hosted_choices_read_only)
                 capped -> getString(R.string.hosted_notes)
                 else -> null
             }
@@ -200,7 +203,8 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
             text = noEditing
             visibility = if (noEditing == null) View.GONE else View.VISIBLE
         }
-        offersNewNote = !capped && NoteEditing.offersNewNote(NewNoteOffer(contents.writable, contents.discardUnfinished, contents.pending))
+        offersNewNote = !capped && (plan == null || notebookUid in plan.editable) &&
+            NoteEditing.offersNewNote(NewNoteOffer(contents.writable, contents.discardUnfinished, contents.pending))
         view.findViewById<View>(R.id.notes_new_note).visibility = if (offersNewNote) View.VISIBLE else View.GONE
         noteAdapter?.apply {
             setNotifyOnChange(false)
@@ -232,6 +236,7 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
             if (host()?.exactAccountStillCurrent() != true || !isResumed) return@launch
             if (snapshot == null || renderedNotes != notes) {
                 Toast.makeText(app, R.string.hosted_choice_failed, Toast.LENGTH_LONG).show()
+                reload()
             } else showChoices(notes, snapshot)
         }
     }

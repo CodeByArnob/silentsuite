@@ -201,7 +201,12 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     internal fun noteIds(itemMgr: ItemManager, colUid: String): Set<String> =
         fsCache._unstable_itemList(itemMgr, colUid).filter {
-            !it.isDeleted && it.meta.itemType.isNullOrEmpty()
+            !it.isDeleted && try {
+                it.meta.itemType.isNullOrEmpty()
+            } catch (_: EtebaseException) {
+                // A damaged record still occupies a slot. Keep other notes and drafts readable.
+                true
+            }
         }.mapTo(HashSet()) { it.uid }
 
     fun itemList(itemMgr: ItemManager, colUid: String, withDeleted: Boolean = false): List<CachedItem> {

@@ -11,7 +11,10 @@ import com.etebase.client.Item
 import com.etebase.client.ItemManager
 import com.etebase.client.ItemMetadata
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.notes.edit.PendingEntry
+import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.FreePlan
 import io.silentsuite.sync.HostedPlan
 import io.silentsuite.sync.HttpClient
@@ -32,6 +35,8 @@ internal class FreeNotes(private val hosted: HostedPlan) {
 
     @Volatile private var confirmed: Snapshot? = null
 
+    fun canChoose(): Boolean = confirmed?.planRevision?.let { it == hosted.free.value?.revision } == true
+
     fun editable(ids: Set<String>): Set<String> {
         val snapshot = confirmed?.takeIf { it.planRevision == hosted.free.value?.revision }
         return editable(ids, snapshot?.choice)
@@ -45,6 +50,7 @@ internal class FreeNotes(private val hosted: HostedPlan) {
             confirmed = read(manager, cache, settings.username(), guard, plan).snapshot
             true
         } catch (_: Exception) {
+            confirmed = null
             guard.check()
             false
         }
@@ -93,6 +99,7 @@ internal class FreeNotes(private val hosted: HostedPlan) {
                 return result.takeIf { it.choice == Choice(selected, revision) && it.item == item.uid }
             }
         } catch (_: Exception) {
+            confirmed = null
             return null
         } finally {
             admission.close()
@@ -154,6 +161,31 @@ internal class FreeNotes(private val hosted: HostedPlan) {
         const val MAX = 10
         private const val TYPE = "silentsuite.preferences"
         private const val PREFIX = "silentsuite-note-choice-v1\n"
+
+        // The account allowance includes paused owned notebooks. A note UID is local to its
+        // notebook. Pending edits already in the cache count once, and only a landed delete frees space.
+        fun atLimit(plan: FreePlan, live: Map<String, Set<String>>,
+                    pending: List<PendingNotesStore.EntryHeader> = emptyList()): Boolean {
+            var count = live.entries.sumOf { (book, ids) -> if (book in plan.owned) ids.size else 0 }
+            if (count >= MAX) return true
+            for (entry in pending) {
+                if (entry.state == PendingEntry.State.UPSERT && entry.notebookUid in plan.owned &&
+                    entry.noteUid !in live[entry.notebookUid].orEmpty()) {
+                    count++
+                    if (count >= MAX) return true
+                }
+            }
+            return false
+        }
+
+        /** Call under the cache monitor, with the pending snapshot taken before acquiring it. */
+        fun atLimit(plan: FreePlan, cache: EtebaseLocalCache, manager: CollectionManager,
+                    pending: List<PendingNotesStore.EntryHeader> = emptyList()): Boolean {
+            val live = cache.collections(manager, type = Constants.ETEBASE_TYPE_NOTES)
+                .filter { it.uid in plan.owned }
+                .associate { it.uid to cache.noteIds(manager.getItemManager(it), it.uid) }
+            return atLimit(plan, live, pending)
+        }
 
         fun editable(ids: Set<String>, choice: Choice?): Set<String> =
             if (ids.size <= MAX) ids else choice?.notes.orEmpty().intersect(ids)

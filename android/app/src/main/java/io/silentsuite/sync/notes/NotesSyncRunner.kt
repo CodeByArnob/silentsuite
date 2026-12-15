@@ -269,7 +269,7 @@ internal object NotesSyncRunner {
             val plan = hosted.free.value
             val uid = entry.notebookUid
             if (plan != null && entry.state != PendingEntry.State.DELETE) {
-                if (plan.paused(uid)) throw NoteLimitReached()
+                if (uid !in plan.editable) throw NoteLimitReached()
                 if (uid in plan.owned) {
                     val book = synchronized(cache) { cache.collectionGet(colMgr, uid).col }
                     if (uid !in checked) {
@@ -277,8 +277,32 @@ internal object NotesSyncRunner {
                         checked += uid
                     }
                     val ids = synchronized(cache) { cache.noteIds(colMgr.getItemManager(book), uid) }
-                    if (ids.size >= FreeNotes.MAX && ((!choicesReady && ids.size > FreeNotes.MAX) ||
-                            entry.noteUid !in hosted.notes.editable(ids))) {
+                    val allowed = if (entry.noteUid in ids) {
+                        // Updating an existing note consumes no new space in the ten-note allowance.
+                        ids.size <= FreeNotes.MAX || (choicesReady && entry.noteUid in hosted.notes.editable(ids))
+                    } else {
+                        // Refresh other owned books once per pass, including paused books. Recount
+                        // after each accepted upload, which the push step writes through to the cache.
+                        val others = synchronized(cache) {
+                            cache.collections(colMgr, type = Constants.ETEBASE_TYPE_NOTES)
+                                .filter { it.uid in plan.owned && it.uid !in checked }
+                        }
+                        try {
+                            for (other in others) {
+                                fetchNotebookItems(cache, colMgr, other, guard)
+                                checked += other.uid
+                            }
+                            hosted.free.value?.revision == plan.revision &&
+                                !synchronized(cache) { FreeNotes.atLimit(plan, cache, colMgr) }
+                        } catch (e: Exception) {
+                            // A sibling's 403/404 says nothing about the destination. Never move or
+                            // discard its pending edit on the strength of a failed allowance read.
+                            if (e is InterruptedException || e is InterruptedIOException ||
+                                e is UnauthorizedException || e is StaleSyncRunException) throw e
+                            throw TemporaryServerErrorException("Cannot verify the account note count")
+                        }
+                    }
+                    if (!allowed) {
                         hosted.limited.value = true
                         throw NoteLimitReached()
                     }

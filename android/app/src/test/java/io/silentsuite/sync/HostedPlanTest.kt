@@ -2,6 +2,8 @@ package io.silentsuite.sync
 
 import com.etebase.client.exceptions.EtebaseException
 import io.silentsuite.sync.notes.FreeNotes
+import io.silentsuite.sync.notes.edit.PendingEntry.State
+import io.silentsuite.sync.notes.edit.PendingNotesStore.EntryHeader
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
@@ -62,5 +64,44 @@ class HostedPlanTest {
         assertFalse(shown.accepts(shown.copy(choice = choice.copy(revision = "other")), selected))
         assertFalse(shown.accepts(shown.copy(choice = choice.copy(notes = setOf("8"))), selected))
         assertFalse(shown.accepts(shown, (1..11).map { it.toString() }.toSet()))
+    }
+
+    @Test fun pausedBooksConsumeSlotsButSharesDoNotAndIdsAreScopedByNotebook() {
+        val five = (1..5).map { it.toString() }.toSet()
+        val full = mapOf("owned" to five, "ordinary" to five, "incoming" to five)
+        assertTrue(plan.paused("owned"))
+        assertTrue(FreeNotes.atLimit(plan, full))
+        assertFalse(FreeNotes.atLimit(plan, full - "owned"))
+        assertFalse(FreeNotes.atLimit(plan, full + ("owned" to (five - "5"))))
+    }
+
+    @Test fun pendingCreateReservesOneSlotEditsDoNotAndDeletesWaitForConfirmation() {
+        val nine = mapOf("owned" to (1..8).map { it.toString() }.toSet(), "ordinary" to setOf("a"))
+        val edit = EntryHeader("a", "ordinary", State.UPSERT, 1)
+        val create = EntryHeader("b", "ordinary", State.UPSERT, 2)
+        val incoming = EntryHeader("c", "incoming", State.UPSERT, 3)
+        val deletion = EntryHeader("1", "owned", State.DELETE, 4)
+        assertFalse(FreeNotes.atLimit(plan, nine, listOf(edit, incoming)))
+        assertTrue(FreeNotes.atLimit(plan, nine, listOf(edit, create, incoming, deletion)))
+        val landed = nine + ("ordinary" to setOf("a", "b"))
+        assertTrue(FreeNotes.atLimit(plan, landed, listOf(deletion)))
+        assertFalse(FreeNotes.atLimit(plan, landed + ("owned" to (nine.getValue("owned") - "1")), listOf(create)))
+    }
+
+    @Test fun setupOnlyReplacesASoleOwnedBirthdayAndWaitsForUnknownCalendarOwnership() {
+        val birthday = setOf("ordinary")
+        assertEquals("ordinary", plan.soleBirthday(birthday + "incoming", birthday))
+        assertEquals("ordinary", plan.copy(editable = emptySet()).soleBirthday(birthday, birthday))
+        assertNull(plan.soleBirthday(birthday + "newly-created", birthday))
+        assertNull(plan.soleBirthday(birthday + "owned", birthday))
+        assertNull(plan.soleBirthday(birthday, emptySet()))
+        assertNull(plan.soleBirthday(setOf("incoming"), setOf("incoming")))
+    }
+
+    @Test fun unsafeOrUnconfirmedPreferencesDoNotOfferSelectionOrGuessEditableNotes() {
+        val hosted = HostedPlan()
+        hosted.free.value = plan
+        assertFalse(hosted.notes.canChoose())
+        assertTrue(hosted.notes.editable((1..11).map { it.toString() }.toSet()).isEmpty())
     }
 }

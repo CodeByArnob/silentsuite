@@ -27,6 +27,11 @@ internal data class FreePlan(
 ) {
     fun paused(uid: String) = (uid in owned || uid in incoming) && uid !in editable
 
+    // A just-created calendar can appear in the inventory before it appears in the plan.
+    // Unknown IDs must prevent a second automatic release or creation.
+    fun soleBirthday(liveCalendars: Set<String>, generated: Set<String>): String? =
+        (liveCalendars - incoming).singleOrNull()?.takeIf { it in owned && it in generated }
+
     fun canVacate(uid: String, type: String, content: () -> ByteArray): Boolean =
         type == Constants.ETEBASE_TYPE_CALENDAR && uid in owned && uid in editable &&
             BirthdayCollections.marker(content) != null
@@ -42,6 +47,8 @@ internal class HostedPlan {
     val limited = MutableStateFlow(false)
     @Volatile private var nextRead = 0L
     @Volatile private var unavailable = false
+
+    fun inventoryChanged() { nextRead = 0 }
 
     @Synchronized
     internal fun refresh(http: OkHttpClient, authorization: String, force: Boolean = false): Boolean {

@@ -1888,7 +1888,7 @@ class Storage(BaseStorage):
                         owner, collection, _ = req.path.split("/")
                         if owner == user:
                             try:
-                                target = etesync.get(resolve_dav_collection_uid(user, collection))
+                                target = etesync.get(resolve_dav_collection_uid(account, collection))
                             except DoesNotExist:
                                 pass
                             else:

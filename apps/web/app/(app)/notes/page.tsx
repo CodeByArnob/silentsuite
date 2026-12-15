@@ -1174,7 +1174,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const newNoteRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   // 'all', or the id of the one notebook the list is narrowed to.
   const [notebookFilter, setNotebookFilter] = useState('all')
@@ -1213,6 +1213,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const showUnavailableNote = useCallback(() => showErrorToast(linksT('openNoteFailed')), [linksT])
   const [selectedId, setSelectedId] = useLinkedItemSelection('notes', fingerprint, navigableNotes, initializing, showUnavailableNote)
   const selectedNote = visibleNotes.find((note) => note.id === selectedId) ?? null
+  useEffect(() => {
+    if (deleteTarget !== selectedNote?.id) setDeleteTarget(null)
+  }, [deleteTarget, selectedNote?.id])
   const canEditSelected = selectedNote !== null && canWriteNote(selectedNote) && !editingPaused
   // A note listed while its notebook is not: deleted elsewhere or no longer shared, kept
   // because it holds text that was not saved (#744).
@@ -1432,7 +1435,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   }, [focusRequest, listedNotes, visibleNotes, canCreateNote])
 
   const handleDelete = (note: Note) => {
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     const index = listedNotes.findIndex((listed) => listed.id === note.id)
     // The next row, else the previous; a note a search or filter has hidden has neither, so the
     // first row the list shows.
@@ -1669,7 +1672,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               autoFocusTitle={selectedNote.id === newNoteId}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
-              onDelete={canEditSelected ? () => setConfirmDelete(true) : undefined}
+              onDelete={canEditSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
             />
@@ -1682,7 +1685,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       </div>
 
       {/* In the body so it paints above the bottom nav. */}
-      {confirmDelete && selectedNote && typeof document !== 'undefined' && createPortal(
+      {selectedNote && deleteTarget === selectedNote.id && typeof document !== 'undefined' && createPortal(
         <ConfirmDialog
           title={t('deleteConfirmTitle')}
           message={t('deleteConfirmMessage', { title: selectedNote.title.trim() || t('untitled') })}
@@ -1691,7 +1694,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           // The message names the note: keep it out of a browser's page translation.
           messageTranslate="no"
           onConfirm={() => handleDelete(selectedNote)}
-          onCancel={() => setConfirmDelete(false)}
+          onCancel={() => setDeleteTarget(null)}
         />,
         document.body,
       )}

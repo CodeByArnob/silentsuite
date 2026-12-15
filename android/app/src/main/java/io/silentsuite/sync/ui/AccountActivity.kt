@@ -1762,9 +1762,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             info.taskdav!!.refreshing = TASK_PROVIDERS.any {
                 ContentResolver.isSyncActive(account, it.authority)
             }
-            info.taskdav!!.pending = TASK_PROVIDERS.any {
-                ContentResolver.isSyncPending(account, it.authority)
-            }
+            info.taskdav!!.pending = taskSyncPending()
             if (!exactGenerationStillCurrent()) return null
             info.taskdav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.TASKS,
                 info.taskdav!!.refreshing, info.taskdav!!.pending)
@@ -1807,6 +1805,12 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             return store.status(statusIdentity, service)
         }
 
+        // An inactive provider can retain Android's pending flag after a switch. Only the
+        // selected provider receives new requests, but an old one may still be running.
+        private fun taskSyncPending() = TaskProviderHandling.getWantedTaskSyncProvider(context)?.let {
+            ContentResolver.isSyncPending(account, it.authority)
+        } == true
+
         private fun maintainLifecycle() {
             if (!exactGenerationStillCurrent()) return
             val store = SyncStatusStore(context)
@@ -1828,7 +1832,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                     ContentResolver.isSyncPending(account, CalendarContract.AUTHORITY)),
                 SyncStatusStore.Service.CONTACTS to (contactsActive to contactsPending),
                 SyncStatusStore.Service.TASKS to (TASK_PROVIDERS.any { ContentResolver.isSyncActive(account, it.authority) } to
-                    TASK_PROVIDERS.any { ContentResolver.isSyncPending(account, it.authority) }),
+                    taskSyncPending()),
                 SyncStatusStore.Service.NOTES to (NotesSyncCoordinator.isActive(notesIdentity) to
                     NotesSyncCoordinator.isPending(notesIdentity)),
             )

@@ -193,7 +193,9 @@ def test_background_does_not_start_a_second_copy(bg, capsys):
 
     assert rc == 0
     assert popen.calls == []
-    assert "already running" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "port is in use" in out
+    assert "http" not in out
 
 
 def test_background_reports_a_copy_that_exits_right_away(bg, capsys):
@@ -230,14 +232,13 @@ def test_background_probes_loopback_for_a_wildcard_bind(bg, monkeypatch):
     assert wb._probe_address() == ("::1", 37358)
 
 
-def test_background_withholds_the_dashboard_address_from_non_interactive_output(bg, monkeypatch, capsys):
-    monkeypatch.setattr(wb, "address_detail_enabled", lambda: False)
+def test_background_withholds_unverified_dashboard_address(bg, capsys):
 
     wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1), sleep=lambda _s: None)
 
     out = capsys.readouterr().out
     assert "37358" not in out
-    assert wb.ADDRESS_WITHHELD_NOTE in out
+    assert "Dashboard:" not in out
 
 
 def test_main_refuses_background_outside_windows(monkeypatch, tmp_path, capsys):

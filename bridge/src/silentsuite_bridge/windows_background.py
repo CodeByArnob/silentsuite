@@ -18,7 +18,6 @@ import sys
 import time
 
 from . import config
-from .operator_output import ADDRESS_WITHHELD_NOTE, address_detail_enabled
 
 BACKGROUND_FLAG = "--background"
 # Internal: marks the windowless copy so it runs the server instead of
@@ -87,14 +86,6 @@ def _spawn(args, env, popen):
         return popen(args, creationflags=base, **kwargs)
 
 
-def _dashboard_text(address: str, port: int) -> str:
-    if not address_detail_enabled():
-        return ADDRESS_WITHHELD_NOTE
-    host = f"[{address}]" if ":" in address else address
-    scheme = "https" if config.SSL_ENABLED else "http"
-    return f"Dashboard: {scheme}://{host}:{port}/"
-
-
 def _status(message, *, file=None):
     stream = sys.stdout if file is None else file
     try:
@@ -119,8 +110,7 @@ def start_background(
     """
     address, port = _probe_address()
     if listener_answers(address, port):
-        _status("A bridge is already running; no second copy was started.")
-        _status(_dashboard_text(address, port))
+        _status("The configured port is in use. No second copy was started.")
         return 0
 
     env = dict(os.environ)
@@ -156,7 +146,6 @@ def start_background(
         sleep(_POLL_SECONDS)
 
     _status(f"Process ID: {process.pid}")
-    _status(_dashboard_text(address, port))
     _status(f"Log: {log_locations}")
     _status(f"To stop it, run: Stop-Process -Id {process.pid}")
     return 0

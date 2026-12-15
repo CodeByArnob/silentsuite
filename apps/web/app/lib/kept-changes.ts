@@ -634,6 +634,7 @@ function itemRevisionReader(read: ((record: QueueEntry) => Promise<string | null
   let limit: Promise<undefined> | null = null
   let expired = false
   return {
+    get expired() { return expired },
     async revision(record: QueueEntry): Promise<string | null | undefined> {
       // Past the limit no further request starts: the rest stay kept for the next start.
       if (!read || expired) return undefined
@@ -843,23 +844,41 @@ async function restoreKeptChangesLocked(input: Parameters<typeof restoreKeptChan
       check()
       continue
     }
-    if (change.etag !== undefined) {
-      const revision = await revisions.revision(change.record)
-      check()
-      // Not read (no connection, or past the time for these reads): it stays kept for the next start.
-      if (revision === undefined) {
-        input.onDeferredRevision?.()
-        heldItems.add(itemKey(change.record))
-        continue
-      }
-      // Changed or gone on the server since it was kept: sent, it would replace or recreate that.
-      if (revision !== change.etag) {
-        changedIds.push(stored.id)
-        heldItems.add(itemKey(change.record))
-        continue
-      }
-    }
     returning.push({ stored, change, itemQueued: ofItem.length > 0 })
+  }
+  // Rotate only the remote checks. Queue insertion and sealing keep their original order.
+  // The cursor is a position, never an account or item identifier.
+  const checks = returning.filter(({ change }) => change.etag !== undefined)
+  const cursorKey = 'ss-kept-revision-start'
+  let start = 0
+  if (checks.length > 1 && input.itemRevision) {
+    try {
+      const cursor = Number(localStorage.getItem(cursorKey))
+      if (Number.isSafeInteger(cursor) && cursor >= 0) start = cursor % checks.length
+    } catch { /* Storage may be disabled. */ }
+  }
+  for (let offset = 0; offset < checks.length; offset++) {
+    const { stored, change } = checks[(start + offset) % checks.length]!
+    const revision = await revisions.revision(change.record)
+    check()
+    // Not read (no connection, or past the time for these reads): it stays kept for the next start.
+    if (revision === undefined) {
+      input.onDeferredRevision?.()
+      heldItems.add(itemKey(change.record))
+      continue
+    }
+    // Changed or gone on the server since it was kept: sent, it would replace or recreate that.
+    if (revision !== change.etag) {
+      changedIds.push(stored.id)
+      heldItems.add(itemKey(change.record))
+      continue
+    }
+  }
+  if (checks.length > 1 && input.itemRevision) {
+    try {
+      if (revisions.expired) localStorage.setItem(cursorKey, String((start + 1) % checks.length))
+      else localStorage.removeItem(cursorKey)
+    } catch { /* A missing hint must not prevent recovery. */ }
   }
   // Every payload is sealed for the queue before any change returns: one that cannot be sealed yet (no
   // envelope key) stays kept for the next start, with its item's other changes and every later payload.

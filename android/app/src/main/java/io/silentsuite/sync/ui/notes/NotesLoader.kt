@@ -329,7 +329,7 @@ internal object NotesLoader {
             val plan = HostedPlan.forId(creationId).free.value
             val writable = isWritable(collection.col) && plan?.paused(notebookUid) != true &&
                 (plan == null || notebookUid !in plan.owned || cached == null ||
-                    noteUid in FreeNotes(context, creationId, notebookUid).editable(cache.noteIds(itemMgr, notebookUid)))
+                    noteUid in HostedPlan.forId(creationId).notes.editable(cache.noteIds(itemMgr, notebookUid)))
             val read = (pending as? Pending.Read)?.value ?: return@load cached?.copy(pending = pending.unavailable(), writable = writable)
             NotesOverlay.note(noteUid, notebookUid, cached, read.observed.read, read.observed.sequence, writable,
                 confirmed = read.observed.discardConfirmed) { entry ->

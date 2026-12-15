@@ -153,9 +153,12 @@ internal object NotesSyncRunner {
                 val cache = EtebaseLocalCache.getInstance(appContext, account.name)
                 val etebase = EtebaseLocalCache.getEtebase(appContext, httpClient.okHttpClient, settings)
                 val colMgr = etebase.collectionManager
+                val hosted = HostedPlan.forId(creationId)
+                val choicesReady = hosted.free.value != null &&
+                    hosted.notes.refresh(colMgr, cache, settings, guard)
                 // Pushed before the fetch, as the adapters push before they fetch (design 3.3).
                 push = try {
-                    pushPending(appContext, account, creationId, request, cache, colMgr, guard)
+                    pushPending(appContext, account, creationId, request, cache, colMgr, guard, choicesReady)
                 } catch (e: IOException) {
                     // The store could not be read at the start of the step: a storage failure, and the
                     // fetch still runs (design 3.3). A cancelled call is no failure.
@@ -244,6 +247,7 @@ internal object NotesSyncRunner {
         cache: EtebaseLocalCache,
         colMgr: CollectionManager,
         guard: SyncRunGuard,
+        choicesReady: Boolean,
     ): NotePushStep.Result? {
         if (!guard.mayWrite()) return null
         val store = PendingNotesStore.forIdentity(context, account.type, account.name, creationId)
@@ -273,7 +277,8 @@ internal object NotesSyncRunner {
                         checked += uid
                     }
                     val ids = synchronized(cache) { cache.noteIds(colMgr.getItemManager(book), uid) }
-                    if (ids.size >= FreeNotes.MAX && entry.noteUid !in FreeNotes(context, creationId, uid).editable(ids)) {
+                    if (ids.size >= FreeNotes.MAX && ((!choicesReady && ids.size > FreeNotes.MAX) ||
+                            entry.noteUid !in hosted.notes.editable(ids))) {
                         hosted.limited.value = true
                         throw NoteLimitReached()
                     }

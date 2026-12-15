@@ -225,8 +225,19 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
     }
 
     private fun chooseNotes(notes: List<NoteRow>) {
-        val choices = FreeNotes(requireContext(), creationId, notebookUid)
-        val selected = choices.editable(notes.mapTo(HashSet()) { it.uid }).toMutableSet()
+        val app = requireContext().applicationContext
+        val choices = HostedPlan.forId(creationId).notes
+        viewLifecycleOwner.lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) { choices.picker(app, account, creationId, notebookUid) }
+            if (host()?.exactAccountStillCurrent() != true || !isResumed) return@launch
+            if (snapshot == null || renderedNotes != notes) {
+                Toast.makeText(app, R.string.hosted_choice_failed, Toast.LENGTH_LONG).show()
+            } else showChoices(notes, snapshot)
+        }
+    }
+
+    private fun showChoices(notes: List<NoteRow>, snapshot: FreeNotes.Snapshot) {
+        val selected = FreeNotes.editable(notes.mapTo(HashSet()) { it.uid }, snapshot.choice).toMutableSet()
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.hosted_pick_title)
             .setMultiChoiceItems(notes.map { it.title.ifBlank { getString(R.string.notes_untitled) } }.toTypedArray(),
@@ -236,12 +247,25 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok, null).show()
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            if (selected.size != FreeNotes.MAX) {
+            if (selected.size > FreeNotes.MAX) {
                 Toast.makeText(requireContext(), R.string.hosted_pick_title, Toast.LENGTH_LONG).show()
             } else {
-                if (host()?.exactAccountStillCurrent() == true) {
-                    choices.choose(selected)
-                    reload()
+                if (host()?.exactAccountStillCurrent() == true && renderedNotes == notes) {
+                    val app = requireContext().applicationContext
+                    val choices = HostedPlan.forId(creationId).notes
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            choices.picker(app, account, creationId, notebookUid, snapshot, selected.toSet())
+                        }
+                        if (host()?.exactAccountStillCurrent() != true) return@launch
+                        Toast.makeText(app, if (saved == null) R.string.hosted_choice_failed else R.string.hosted_selected,
+                            Toast.LENGTH_LONG).show()
+                        if (saved != null)
+                            NotesSyncCoordinator.request(app, account, creationId, NotesSyncPolicy.Trigger.SCREEN)
+                        reload()
+                    }
+                } else if (isAdded) {
+                    Toast.makeText(requireContext(), R.string.hosted_choice_failed, Toast.LENGTH_LONG).show()
                 }
                 dialog.dismiss()
             }

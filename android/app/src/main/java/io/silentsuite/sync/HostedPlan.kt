@@ -3,6 +3,8 @@ package io.silentsuite.sync
 import android.content.Context
 import android.os.SystemClock
 import com.etebase.client.FetchOptions
+import io.silentsuite.sync.birthdays.BirthdayCollections
+import io.silentsuite.sync.notes.FreeNotes
 import io.silentsuite.sync.syncadapter.SessionTokenCapture
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.setup.MfaMsgpack
@@ -17,16 +19,25 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal data class FreePlan(
-    val percent: Int,
+    val percent: Int?,
+    val revision: Long,
     val owned: Set<String>,
     val incoming: Set<String>,
     val editable: Set<String>,
 ) {
     fun paused(uid: String) = (uid in owned || uid in incoming) && uid !in editable
+
+    fun canVacate(uid: String, type: String, content: () -> ByteArray): Boolean =
+        type == Constants.ETEBASE_TYPE_CALENDAR && uid in owned && uid in editable &&
+            BirthdayCollections.marker(content) != null
+
+    fun canSelect(uid: String, type: String, content: () -> ByteArray): Boolean =
+        paused(uid) && (type != Constants.ETEBASE_TYPE_CALENDAR || BirthdayCollections.allowsCollectionActions(content))
 }
 
 /** Process-only hints per account generation. The server remains authoritative for writes. */
 internal class HostedPlan {
+    val notes = FreeNotes(this)
     val free = MutableStateFlow<FreePlan?>(null)
     val limited = MutableStateFlow(false)
     @Volatile private var nextRead = 0L
@@ -37,21 +48,32 @@ internal class HostedPlan {
         if (!force && SystemClock.elapsedRealtime() < nextRead) return false
         nextRead = SystemClock.elapsedRealtime() + 30_000
         return try {
-            http.newCall(request(authorization).build()).execute().use { response ->
-                if (response.code == 503) unavailable = true
-                if (response.code != 200) return false
-                val source = response.body?.source() ?: return false
-                if (source.request(262145L)) return false
-                free.value = parse(JSONObject(source.buffer.readUtf8()))
-                unavailable = false
-                limited.value = false
-                true
+            val status = read(http, request(authorization).build()) ?: return false
+            // Publish one complete decision. A failed selection read must not clear the last good one.
+            free.value = when (status.get("plan")) {
+                "premium", "legacy" -> null
+                "free" -> {
+                    val selection = read(http, request(authorization, "selection/").build()) ?: return false
+                    parseFree(status, selection)
+                }
+                else -> return false
             }
+            unavailable = false
+            limited.value = false
+            true
         } catch (_: Exception) {
-            // An outage, older server or malformed reply cannot change entitlement.
             false
         }
     }
+
+    private fun read(http: OkHttpClient, request: Request): JSONObject? =
+        http.newCall(request).execute().use { response ->
+            if (response.code == 503) unavailable = true
+            if (response.code != 200) return null
+            val source = response.body?.source() ?: return null
+            if (source.request(262145L)) return null
+            JSONObject(source.buffer.readUtf8())
+        }
 
     fun observe(http: OkHttpClient): OkHttpClient {
         val planClient = bounded(http)
@@ -75,24 +97,70 @@ internal class HostedPlan {
         }.build()
     }
 
-    /** Obtain a short-lived token only from this exact session, never from another active account. */
-    fun select(context: Context, identity: CollectionLifecycleIdentity): Boolean {
-        val uid = identity.collectionUid ?: return false
-        if (!identity.validate(context) || free.value?.paused(uid) != true) return false
+    enum class Selection { CONFIRMED, STALE, FAILED }
+
+    /** Keep the revision the user confirmed, even if a background sync refreshes the plan. */
+    fun select(context: Context, identity: CollectionLifecycleIdentity, revision: Long, vacate: Boolean = false): Selection {
+        val uid = identity.collectionUid ?: return Selection.FAILED
+        val plan = free.value ?: return Selection.FAILED
+        if (plan.revision != revision) return Selection.STALE
+        if (!identity.validate(context)) return Selection.FAILED
+        if (vacate) {
+            if (identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR || uid !in plan.owned ||
+                uid !in plan.editable) return Selection.FAILED
+        } else if (!plan.paused(uid)) return Selection.FAILED
         val settings = AccountSettings(context, identity.account)
-        if (!hosted(settings.uri?.toString())) return false
+        if (!hosted(settings.uri?.toString())) return Selection.FAILED
         HttpClient.Builder(context, settings).build().use { client ->
             val capture = SessionTokenCapture()
             val http = bounded(client.okHttpClient)
             val sdk = EtebaseLocalCache.getEtebase(context, http.newBuilder().addInterceptor(capture).build(), settings)
-            sdk.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
-            val auth = "Token " + (capture.tokenFor(origin) ?: return false)
-            if (!identity.validate(context) || free.value?.paused(uid) != true) return false
-            val body = JSONObject().put("editableCollection", uid).toString().toByteArray()
-            val post = request(auth).post(body.toRequestBody("application/json".toMediaType())).build()
-            http.newCall(post).execute().use { if (it.code != 204) return false }
-            return refresh(http, auth, force = true) && free.value?.editable?.contains(uid) == true
+            val manager = sdk.collectionManager
+            // The server denies reads of paused incoming shares. Check their pinned local copy;
+            // for owned calendars, check the latest encrypted marker even if the menu is stale.
+            val fetchCalendar = identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR && uid in plan.owned
+            if (!fetchCalendar) manager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
+            if (!identity.validate(context)) return Selection.FAILED
+            if (identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR) {
+                val cache = EtebaseLocalCache.getInstance(context, identity.account.name)
+                val calendar = if (fetchCalendar) manager.fetch(uid)
+                    else synchronized(cache) { cache.collectionGet(manager, uid).col }
+                if (!identity.validate(context) || calendar.uid != uid || !calendar.verify() || calendar.isDeleted ||
+                    calendar.collectionType != identity.collectionType) return Selection.FAILED
+                synchronized(cache) { cache.admitCollections(manager, listOf(calendar)) }
+                val allowed = if (vacate) plan.canVacate(uid, calendar.collectionType) { calendar.content }
+                    else plan.canSelect(uid, calendar.collectionType) { calendar.content }
+                if (!allowed) return Selection.FAILED
+            }
+            val auth = "Token " + (capture.tokenFor(origin) ?: return Selection.FAILED)
+            if (!identity.validate(context)) return Selection.FAILED
+            return submit(http, auth, uid, revision, vacate)
         }
+    }
+
+    @Synchronized
+    internal fun submit(http: OkHttpClient, auth: String, uid: String, revision: Long, vacate: Boolean = false): Selection {
+        val current = free.value ?: return Selection.FAILED
+        if (current.revision != revision) return Selection.STALE
+        if (unavailable) return Selection.FAILED
+        if (vacate) {
+            if (uid !in current.owned || uid !in current.editable) return Selection.FAILED
+        } else if (!current.paused(uid)) return Selection.FAILED
+        val field = if (vacate) "vacateCollection" else "editableCollection"
+        val body = JSONObject().put(field, uid).put("revision", revision).toString().toByteArray()
+        val post = request(auth).post(body.toRequestBody("application/json".toMediaType())).build()
+        val code = http.newCall(post).execute().use { it.code }
+        if (code == 503) unavailable = true
+        if (code != 204 && code != 409) return Selection.FAILED
+        val refreshed = refresh(http, auth, force = true)
+        if (!refreshed) {
+            nextRead = 0
+            return Selection.FAILED
+        }
+        if (code == 409) return Selection.STALE
+        val updated = free.value ?: return Selection.FAILED
+        val applied = if (vacate) uid in updated.owned && uid !in updated.editable else uid in updated.editable
+        return if (updated.revision > revision && applied) Selection.CONFIRMED else Selection.FAILED
     }
 
     companion object {
@@ -105,32 +173,34 @@ internal class HostedPlan {
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .callTimeout(8, TimeUnit.SECONDS).build()
 
-        private fun request(auth: String) = Request.Builder()
-            .url(origin.newBuilder().encodedPath("/api/v1/hosted-plan/").build())
+        private fun request(auth: String, suffix: String = "") = Request.Builder()
+            .url(origin.newBuilder().encodedPath("/api/v1/hosted-plan/$suffix").build())
             .header("Authorization", auth).header("Accept", "application/json").header("Cache-Control", "no-store")
 
         fun isLimit(bytes: ByteArray): Boolean = bytes.size <= 8192 &&
             (MfaMsgpack.decodeMap(bytes)?.get("code") == "hosted_limit" ||
                 runCatching { JSONObject(bytes.toString(Charsets.UTF_8)).opt("code") == "hosted_limit" }.getOrDefault(false))
 
-        fun parse(json: JSONObject): FreePlan? {
-            when (json.get("plan")) {
-                "premium", "legacy" -> return null
-                "free" -> Unit
+        fun parseFree(status: JSONObject, selection: JSONObject): FreePlan {
+            val percent = if (status.has("storagePercent")) status.get("storagePercent") as Int else null
+            require(percent == null || percent in 0..100)
+            val revision = when (val value = selection.get("revision")) {
+                is Int -> value.toLong()
+                is Long -> value
                 else -> throw IllegalArgumentException()
             }
+            require(revision >= 0)
             fun ids(key: String): Set<String> {
-                val list = json.getJSONArray(key)
+                val list = selection.getJSONArray(key)
                 return (0 until list.length()).mapTo(HashSet()) {
                     (list.get(it) as String).also { uid -> require(uid.length in 1..43) }
                 }
             }
-            val percent = json.get("storagePercent") as Int
             val owned = ids("ownedCollections")
             val incoming = ids("incomingCollections")
             val editable = ids("editableCollections")
-            require(percent in 0..100 && owned.none { it in incoming } && editable.all { it in owned || it in incoming })
-            return FreePlan(percent, owned, incoming, editable)
+            require(owned.none { it in incoming } && editable.all { it in owned || it in incoming })
+            return FreePlan(percent, revision, owned, incoming, editable)
         }
     }
 }

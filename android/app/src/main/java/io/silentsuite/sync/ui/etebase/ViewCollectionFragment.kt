@@ -241,6 +241,10 @@ class ViewCollectionFragment : Fragment() {
             R.id.on_make_editable -> {
                 val identity = requireIdentity()
                 if (identity.collectionUid != cachedCollection.col.uid || !identity.validate(requireContext())) return true
+                if (identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR && loadedCalendar() != LoadedCalendar.ORDINARY)
+                    return true
+                val hosted = HostedPlan.forId(identity.creationId)
+                val revision = hosted.free.value?.takeIf { it.paused(cachedCollection.col.uid) }?.revision ?: return true
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.hosted_choose)
                     .setMessage(R.string.hosted_confirm)
@@ -250,14 +254,21 @@ class ViewCollectionFragment : Fragment() {
                         viewLifecycleOwner.lifecycleScope.launch {
                             val selected = withContext(Dispatchers.IO) {
                                 try {
-                                    HostedPlan.forId(identity.creationId).select(app, identity)
+                                    hosted.select(app, identity, revision)
                                 } catch (e: CancellationException) {
                                     throw e
-                                } catch (_: Exception) { false }
+                                } catch (_: Exception) { HostedPlan.Selection.FAILED }
                             }
                             if (!identity.validate(app)) return@launch
-                            if (selected) requestSync(app, identity.account, forceCollectionRefresh = true, userInitiated = true)
-                            Toast.makeText(app, if (selected) R.string.hosted_selected else R.string.hosted_failed, Toast.LENGTH_LONG).show()
+                            val message = when (selected) {
+                                HostedPlan.Selection.CONFIRMED -> {
+                                    requestSync(app, identity.account, forceCollectionRefresh = true, userInitiated = true)
+                                    R.string.hosted_selected
+                                }
+                                HostedPlan.Selection.STALE -> R.string.hosted_stale
+                                HostedPlan.Selection.FAILED -> R.string.hosted_failed
+                            }
+                            Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                         }
                     }.show()
                 return true

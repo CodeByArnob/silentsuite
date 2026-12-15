@@ -757,17 +757,26 @@ class EditCollectionFragment : Fragment() {
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
                     val creating = draft.needsCreate(isCreating, onScreen.uid)
-                    val plan = HostedPlan.forId(identity.creationId).free.value
+                    val hosted = HostedPlan.forId(identity.creationId)
+                    val plan = hosted.free.value
+                    var birthday: String? = null
                     if (plan != null) {
                         if (!creating && plan.paused(onScreen.uid))
                             throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_paused))
-                        val local = model.value!!.etebaseLocalCache
-                        if (creating && synchronized(local) {
-                            local.collections(colMgr, type = identity.collectionType).any {
-                                it.uid in plan.owned && it.uid != onScreen.uid &&
-                                    (identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR || BirthdayCollections.marker(it) == null)
+                        if (creating) {
+                            val local = model.value!!.etebaseLocalCache
+                            val owned = synchronized(local) {
+                                local.collections(colMgr, type = identity.collectionType)
+                                    .filter { it.uid in plan.owned && it.uid != onScreen.uid }
                             }
-                        }) throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_collection))
+                            if (owned.isNotEmpty()) {
+                                val only = owned.singleOrNull()
+                                if (only == null || identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR ||
+                                    BirthdayCollections.marker(only) == null)
+                                    throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_collection))
+                                birthday = only.uid.takeIf { it in plan.editable }
+                            }
+                        }
                     }
                     val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
@@ -806,6 +815,17 @@ class EditCollectionFragment : Fragment() {
                         is NoteMetaCodec.Merge.NotAMap -> throw CollectionMetadataWriteException(
                             "Collection metadata is not a valid single MessagePack map (${merged.reason}). Nothing was uploaded."
                         )
+                    }
+                    // Release only a verified sole generated calendar, after validating the new draft.
+                    // A retry after a confirmed release skips this step and never deletes the calendar.
+                    if (birthday != null && plan != null) {
+                        val generated = CollectionLifecycleIdentity.existing(identity.account, identity.creationId,
+                            birthday, Constants.ETEBASE_TYPE_CALENDAR)
+                        when (hosted.select(applicationContext, generated, plan.revision, vacate = true)) {
+                            HostedPlan.Selection.STALE -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_stale))
+                            HostedPlan.Selection.FAILED -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_failed))
+                            HostedPlan.Selection.CONFIRMED -> Unit
+                        }
                     }
                     if (!uploadCollection(identity, applicationContext, col)) return@withContext null
                     if (!identity.validate(applicationContext)) return@withContext null

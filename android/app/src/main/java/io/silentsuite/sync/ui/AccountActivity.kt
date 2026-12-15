@@ -277,7 +277,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             kotlinx.coroutines.flow.combine(hosted.free, hosted.limited) { plan, limited ->
                 when {
                     limited -> getString(R.string.hosted_limit)
-                    plan != null -> getString(R.string.hosted_storage, plan.percent)
+                    plan?.percent != null -> getString(R.string.hosted_storage, plan.percent)
+                    plan != null -> getString(R.string.hosted_free)
                     else -> null
                 }
             }.collect { supportActionBar?.subtitle = it }

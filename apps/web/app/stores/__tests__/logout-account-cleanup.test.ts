@@ -184,6 +184,8 @@ describe('sync server sign-out', () => {
       await useAuthStore.getState().logout()
 
       expect(syncLogoutMock).toHaveBeenCalledTimes(1)
+      expect(syncLogoutMock.mock.calls[0][1].keepalive).toBe(true)
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/session'), expect.objectContaining({ method: 'DELETE', keepalive: true }))
       expect(String(syncLogoutMock.mock.calls[0][0])).toBe('https://sync.synthetic.invalid/base/api/v1/authentication/logout/')
       expect(await persisted()).toEqual(CLEARED)
     },

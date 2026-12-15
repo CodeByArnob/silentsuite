@@ -1836,7 +1836,7 @@ function syncAdminCookie(isAdmin: boolean, rememberDevice = false) {
 
 async function deleteHostedServerSession(context: string, signal?: AbortSignal) {
   try {
-    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
+    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', keepalive: true, headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
   } catch (err) {
     logger.warn(`[auth-store] Failed to delete server session during ${context}:`, err)
   }
@@ -1856,7 +1856,7 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     // Account.logout in the pinned SDK drops the network promise. Use the same
     // endpoint with an immutable token snapshot, without mutating an SDK account.
     await fetch(endpoint.toString(), {
-      method: 'POST', credentials: 'omit', signal,
+      method: 'POST', credentials: 'omit', signal, keepalive: true,
       ...(isDesktopBundle ? { redirect: 'error' } : {}),
       headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${session.token}` },
     })

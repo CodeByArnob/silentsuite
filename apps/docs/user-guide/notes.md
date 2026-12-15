@@ -245,7 +245,7 @@ Images are never loaded, so opening a note cannot tell the servers the images co
 
 Some notes are shown as plain text, with a line saying so, instead of formatted:
 
-- A note that is too complex to format quickly: one nested more than about 100 levels deep, one whose tables hold more than 10,000 cells in all, or one that takes too long to format or would produce too many formatted parts, such as a very large note. For the cell count, the header row counts, and every row counts as wide as the table's header, so 500 columns and 21 rows is over the limit even when most cells are empty.
+- A note that is too complex to format quickly: one nested more than about 100 levels deep (even a single line indented with 202 spaces or 51 tabs can trigger this inside a code block), one whose tables hold more than 10,000 cells in all, or one that takes too long to format or would produce too many formatted parts, such as a very large note. For the cell count, the header row counts, and every row counts as wide as the table's header, so 500 columns and 21 rows is over the limit even when most cells are empty.
 - Every note, in a browser that does not allow web workers.
 
 Open **Preview** again to try again. When a note is plain text only because formatting it took too long or would produce too many parts, or because web workers are not allowed, a **Format anyway** button under the line formats that note on the page; the browser tab may stop responding while it does. A note nested too deeply or with too many table cells stays plain text. If **Format anyway** cannot format a note, Preview remembers it (the last such note only) and shows it as plain text without trying again until the note is edited, the page is reloaded, or you sign out.

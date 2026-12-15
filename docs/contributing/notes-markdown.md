@@ -32,7 +32,7 @@ Links between notes come after 1.0 and will need their own rule.
 
 ## Images
 
-Never loaded and never an image element. Where an image stands, a placeholder shows its alt text. The URL is not shown and is never requested, so a note cannot tell a remote host that it was opened.
+Formatted Markdown shows a placeholder with the alt text and hides the image URL. The plain text fallback shows the source, including the URL. Neither view loads the image.
 
 ## Raw HTML
 
@@ -56,7 +56,7 @@ Not interpreted in 1.0. A leading `---` block is ordinary Markdown: a thematic b
   - A table has its delimiter row's number of columns in every row, and every line after the delimiter row up to a blank line or another block is a row, so its cells are columns times rows while the note grows only with their sum.
   - The count uses the padded width, not the cells written, and includes the header row.
   - 10,000 cells is 100 rows of 100 columns or 500 rows of 20.
-- **Characters:** U+0000 never reaches the output (CommonMark replaces it with U+FFFD). Lone surrogates must not crash a client.
+- **Characters:** CommonMark replaces U+0000 with U+FFFD in formatted Markdown. The web plain text fallback makes the same replacement and otherwise shows the source as typed. Lone surrogates must not crash a client.
 
 ### How the web client keeps to these limits
 
@@ -170,7 +170,7 @@ Each case has:
 |---|---|
 | `blocks` | The top-level blocks in order: `heading:1` to `heading:6`, `paragraph`, `list:bullet`, `list:ordered`, `list:task`, `table:RxC` (the header row counts in R), `code`, `quote`, `rule`, and `html` for a raw HTML block shown as literal text. Omitted when a client may degrade. |
 | `links` | Every live link, in order, as `{text, href}`. The text is the visible text without image placeholders. A case with `[]` proves that nothing became live. |
-| `images` | The alt text of each image placeholder, in order (`""` for none). Its length is the number of images. No image URL may appear anywhere in the output. |
+| `images` | The alt text of each image placeholder, in order (`""` for none). Its length is the number of images. No image URL may appear in the formatted output. |
 | `text` | Substrings that must appear in the visible text. |
 | `textAbsent` | Substrings that must not appear in the visible text. |
 | `absent` | Substrings that must not appear in any link target, image URL or attribute the renderer produces. They may still appear as visible text. |
@@ -178,7 +178,7 @@ Each case has:
 | `hardBreaks` | The number of hard line breaks. |
 | `tasks` | `checked` or `unchecked` for each task item, in document order. |
 
-A client also holds every case to these rules without listing them: no element that can load a resource or run script, no event or style attribute, and every live link opens in a new tab with `rel="noopener noreferrer"`.
+A client also holds every case to these rules without listing them: no element that can load a resource or run script, no event or style attribute. Live links open outside the app. Android shows the full address for confirmation before handing it to the system. The web opens links in a new tab with `rel="noopener noreferrer"`.
 
 ## Changing the profile
 

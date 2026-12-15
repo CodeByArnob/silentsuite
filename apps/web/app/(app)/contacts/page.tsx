@@ -1138,6 +1138,7 @@ function ContactDetail({
 
   // ── Read-only view ──
   if (!editing || !canWrite) {
+    const subtitleOrg = contact.organization.trim() === contact.displayName.trim() ? '' : contact.organization
     const retained = contact.unknownProperties ?? []
     const displayed = new Set(extendedRows(retained).flatMap(row => [row.index, row.labelIndex]))
     const otherFields = retained.filter((_, index) => !displayed.has(index))
@@ -1210,11 +1211,11 @@ function ContactDetail({
           )}
           <div className="text-center">
             <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
-            {(contact.organization || contact.title) && (
+            {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
-                {contact.title && contact.organization
-                  ? ct('titleAtOrganization', { title: contact.title, organization: contact.organization })
-                  : contact.title || contact.organization}
+                {contact.title && subtitleOrg
+                  ? ct('titleAtOrganization', { title: contact.title, organization: subtitleOrg })
+                  : contact.title || subtitleOrg}
               </p>
             )}
           </div>

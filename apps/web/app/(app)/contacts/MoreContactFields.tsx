@@ -28,6 +28,7 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
   immediate?: boolean
 }) {
   const t = useTranslations('ContactFields')
+  const contacts = useTranslations('ContactsPage')
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState<Field | null>(null)
   const [addressIndex, setAddressIndex] = useState(0)
@@ -86,7 +87,7 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
           const href = ['website', 'social', 'im', 'calendar', 'calendarAddress', 'availability', 'directory'].includes(field) && safeFieldHref(value)
           return <div key={key} className="text-sm [overflow-wrap:anywhere]">
             <span className="text-[rgb(var(--muted))]">{title}{label ? ' (' + (Object.values(typeOptions).some(options => options.includes(label)) ? t('types.' + label) : label) + ')' : ''}</span>{' '}
-            {href ? <a href={href} rel="noreferrer" className="underline">{value}</a> : <span>{value}</span>}
+            {href ? <a href={href} rel="noreferrer" className="underline">{value}</a> : <span>{field === 'kind' && value.toLowerCase() === 'org' ? contacts('organization') : value}</span>}
           </div>
         }
         return <div key={key} className="space-y-1">

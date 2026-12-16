@@ -115,6 +115,7 @@ export const androidSettingsReadResults = {
   readPresentation: z.object({
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
+    offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   }).strict(),
   readSystemSync: z.object({
     type: z.enum(integrationTypes),

@@ -335,6 +335,10 @@
       "iphoneDescription": "Save an encrypted copy on this iPhone. You can read it offline for up to seven days after verification. Anyone who can open the app can read it. Signing out removes the copy.",
       "title": "Keep an offline copy on this device",
       "description": "Save an encrypted copy in this browser. Anyone using this browser profile can open your data without signing in again. Offline data may be out of date. Signing out removes the copy.",
+      "androidDescription": "Save an encrypted copy of the sections you use in this app. Anyone who can open the app on this device can read it. Offline data may be out of date. Signing out removes the copy.",
+      "noSections": "No sections are enabled in the app.",
+      "androidSaveError": "Could not save an offline copy. Check your connection and device storage, then try again.",
+      "androidRemoveError": "Could not confirm removal. Close and reopen SilentSuite.",
       "saving": "Saving your offline copy…",
       "removing": "Removing offline copy…",
       "ready": "Offline copy ready.",
@@ -1085,6 +1089,7 @@
     "logOut": "Log out"
   },
   "SharedAccess": {
+    "checkingAccount": "Checking your account…",
     "accountUnconfirmed": "Your account could not be confirmed yet. Check your connection and try again.",
     "retrying": "Retrying…",
     "retry": "Retry",

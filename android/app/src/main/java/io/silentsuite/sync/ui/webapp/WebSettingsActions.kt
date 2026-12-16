@@ -262,12 +262,30 @@ internal class WebSettingsActions(
                     }
                 }
                 WebSettingsProtocol.Operation.readPresentation -> {
-                    val types = sync().types
-                    complete(JSONObject().apply {
-                        types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
-                        put("notesEditor", notesEditor(row))
-                        put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
-                    }, null)
+                    fun respond(binding: String?) {
+                        if (!allowed()) return
+                        // Read the current modes after any disk work, never before it.
+                        val result = runCatching {
+                            val types = sync().types
+                            JSONObject().apply {
+                                types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
+                                put("notesEditor", notesEditor(row))
+                                put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
+                                if (binding != null) put("offlineBinding", binding)
+                            }
+                        }.getOrNull() ?: return unavailable()
+                        complete(result, null)
+                    }
+                    val home = if (activity.isHome) WebCalendar.get().enabledProfile(row)?.takeIf {
+                        it.name == profile && it.state == WebCalendarProfileState.ACTIVE
+                    } else null
+                    if (home == null) respond(null)
+                    else activity.lifecycleScope.launch {
+                        val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
+                        respond(binding?.takeIf {
+                            WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
+                        })
+                    }
                 }
                 WebSettingsProtocol.Operation.readSystemSync -> {
                     val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }

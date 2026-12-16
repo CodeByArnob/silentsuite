@@ -109,6 +109,37 @@ beforeEach(() => {
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+it('keeps only explicit listing and revocation available after a downgrade with sharing enabled', async () => {
+  localStorage.setItem(preference, 'on')
+  const send = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => init?.method === 'DELETE'
+    ? new Response(null, { status: 204 }) : Response.json({ grants: [grant] }))
+  vi.stubGlobal('fetch', send)
+  const settings = render(<ExternalSharingSetting />)
+  try {
+    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
+    const link = screen.getByRole('link', { name: 'Manage existing shares' })
+    expect(link).toHaveAttribute('href', '/settings/external-sharing')
+    expect(screen.queryByRole('switch', { name: toggleName })).toBeNull()
+    settings.rerender(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+    await screen.findByText('Synthetic recipient')
+    expect(screen.queryByText('Create a share')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Synthetic recipient' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
+    await screen.findByText('No shares.')
+    expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
+      ['/grants?kinds=1&availability=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
+    ])
+    expect(approval.write).not.toHaveBeenCalled()
+    expect(localStorage.getItem(preference)).toBe('on')
+  } finally {
+    settings.unmount()
+    useAuthStore.setState({ hostedPlan: null })
+  }
+})
+
 it('makes no automatic request while disabled in a read-only session, then lists and revokes an existing grant explicitly', async () => {
   // A session that can write keeps scheduling shares current without the opt-in; a read-only one stays quiet.
   fixture.canWrite.mockReturnValue(false)

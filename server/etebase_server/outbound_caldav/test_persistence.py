@@ -1329,6 +1329,27 @@ def test_free_pauses_grants_without_destroying_credentials(sharing, owner, monke
 AVAILABILITY = "?kinds=1&availability=1"
 
 
+def test_free_can_revoke_a_paused_share_permanently(sharing, owner, monkeypatch):
+    from etebase_server.fastapi import hosted
+
+    issued = add_grant(sharing, owner)
+    grant_id = issued["grant"]["id"]
+    headers = owner[2]
+    monkeypatch.setattr(hosted, "plan", lambda pk: "free")
+    url = f"{BASE}/grants"
+    listed = sharing.get(url + AVAILABILITY, headers=headers)
+    assert [grant["id"] for grant in listed.json()["grants"]] == [grant_id]
+    blocked = sharing.post(url + AVAILABILITY, headers=headers, json={
+        "sourceUid": owner[1].uid, "mode": "full", "label": "Another recipient", "zone": "UTC",
+    })
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == "hosted_limit"
+    assert sharing.delete(f"{url}/{grant_id}{AVAILABILITY}", headers=headers).status_code == 204
+    monkeypatch.setattr(hosted, "plan", lambda pk: "premium")
+    assert sharing.get(url + AVAILABILITY, headers=headers).json()["grants"] == []
+    assert dav_store.authenticate(issued["username"], issued["password"]) is None
+
+
 def availability_request(source, *extras):
     return {
         "mode": "scheduler", "accessLevel": "read_only", "label": "Private recipient", "zone": "UTC",

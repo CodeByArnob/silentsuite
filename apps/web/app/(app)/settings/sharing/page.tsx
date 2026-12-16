@@ -662,7 +662,10 @@ export default function SharingSettingsPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {free ? <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
+        {free ? <>
+          <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
+          {!isAndroidBundle && !isIOSStore && <DesktopBrowserLink href="/settings/external-sharing" className={secondaryButton}>Manage existing shares</DesktopBrowserLink>}
+        </>
           : isAndroidBundle || isIOSStore ? shareButton() : <ExternalSharingLink>{shareButton}</ExternalSharingLink>}
       </div>
 

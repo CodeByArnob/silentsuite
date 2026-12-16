@@ -54,13 +54,15 @@ export function useCanShare(enabled: boolean) {
 
 // 'passive' keeps existing scheduling shares current in every signed-in session that can write,
 // without the per-browser opt-in that the sharing controls and full-access publishing need.
-type Permission = 'manual' | 'enabled' | 'write' | 'passive'
+type Permission = 'revoke' | 'manual' | 'enabled' | 'write' | 'passive'
 
 export function openOwnerScope(session: Session, permission: Permission) {
   const { account, fingerprint, epoch } = session
   const scope = openCalendarScope(session, {
     write: permission === 'write' || permission === 'passive',
-    enabled: () => useAuthStore.getState().hostedPlan !== 'free' && (permission === 'manual' || permission === 'passive' || optedIn(fingerprint)),
+    enabled: () => useAuthStore.getState().hostedPlan === 'free'
+      ? permission === 'revoke'
+      : permission !== 'revoke' && (permission === 'manual' || permission === 'passive' || optedIn(fingerprint)),
     subscribe: subscribePreference,
   })
   const { signal, assertCurrent } = scope

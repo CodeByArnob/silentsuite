@@ -84,11 +84,18 @@ function accessName(grant: Grant) {
 
 export function ExternalSharingPage() {
   const free = useAuthStore(s => s.hostedPlan === 'free')
-  return free ? <PremiumPrompt>Share calendars through DAV with Premium.</PremiumPrompt> : <SharingControls />
+  const session = useOutboundSession()
+  if (!free) return <SharingControls session={session} />
+  return <section className="mx-auto max-w-2xl space-y-4">
+    <h2 className="text-base font-semibold">External sharing</h2>
+    <PremiumPrompt>External shares are paused on Free. They resume on Premium unless you revoke them.</PremiumPrompt>
+    {session ? <ManageShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session}
+      revokeOnly enabled={false} live={false} created={{}} pairing={false} />
+      : <p role="status">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
+  </section>
 }
 
-function SharingControls() {
-  const session = useOutboundSession()
+function SharingControls({ session }: { session: Session | null }) {
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
   const canShare = useCanShare(enabled)
@@ -618,7 +625,8 @@ function useWaitingPairings(session: Session, supported: boolean, refresh: Pairi
   return { waiting, failed }
 }
 
-function ManageShares({ session, enabled, automatic, refused, live, created, pairing, refresh }: {
+function ManageShares({ session, enabled, automatic, refused, live, created, pairing, refresh, revokeOnly = false }: {
+  revokeOnly?: boolean
   pairing: boolean; refresh?: PairingRefresh
   session: Session; enabled: boolean; automatic?: Grant[]; refused?: Record<string, number>; live: boolean; created: Record<string, number>
 }) {
@@ -648,7 +656,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
 
   const run = async (action: (scope: Scope) => Promise<void>) => {
     if (active.current) return
-    const scope = openOwnerScope(session, 'manual')
+    const scope = openOwnerScope(session, revokeOnly ? 'revoke' : 'manual')
     active.current = scope
     setWorking(true)
     setError('')
@@ -687,7 +695,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
   }
   const grants = listed?.filter((grant) => !revoked.includes(grant.id))
   // Read approvals again only when the listed shares or their sources change, not on every status poll.
-  const approvalKey = grants?.length ? JSON.stringify([approvalRound, created, ...grants.map((grant) => [
+  const approvalKey = !revokeOnly && grants?.length ? JSON.stringify([approvalRound, created, ...grants.map((grant) => [
     grant.id, grant.mode, grant.accessLevel, ...grant.sources.map(({ uid, kind }) => `${kind}:${uid}`),
   ])]) : ''
   useEffect(() => {
@@ -730,7 +738,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
         scope.assertCurrent()
         setListed(listed)
         // Opted-out and read-only sessions have no publisher capability to consult.
-        if (!pairing) {
+        if (!revokeOnly && !pairing) {
           const capability = await scope.control.capability().catch(() => null)
           scope.assertCurrent()
           setManualPairing(!!capability?.agentPairing && !!capability.kinds)
@@ -762,7 +770,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
           const names = grant.sources.map(collectionName).filter((name) => name !== null)
           const shown = names.length > 2 ? [...names.slice(0, 2), `+${names.length - 2} more`] : names
           const parts = [accessName(grant), ...(shown.length ? [shown.join(', ')] : []),
-            approval === 'approved' || approval === null ? PHASE_NAMES[grant.phase] : APPROVAL_NAMES[approval][stillShared(grant) ? 1 : 0]]
+            revokeOnly ? 'Paused' : approval === 'approved' || approval === null ? PHASE_NAMES[grant.phase] : APPROVAL_NAMES[approval][stillShared(grant) ? 1 : 0]]
           return <li key={grant.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
             <div className="min-w-0 space-y-1">
               <p className="break-words"><span className="font-medium">{grant.label}</span>{parts.map((part) => ` · ${part}`).join('')}</p>
@@ -828,7 +836,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
           <button type="button" className={OUTLINE} disabled={working} onClick={() => { void run(async (scope) => {
             // Copy bookings into the calendar first; the server deletes uncopied bookings with the share.
             if (confirm.mode === 'scheduler' && confirm.accessLevel === 'read_write' && uncopied === null) {
-              const remaining = await reconcile(session, scope, confirm.id)
+              const remaining = revokeOnly ? 'unknown' : await reconcile(session, scope, confirm.id)
               scope.assertCurrent()
               if (remaining !== 0) { setUncopied(remaining); return }
             }

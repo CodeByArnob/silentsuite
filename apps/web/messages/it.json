@@ -41,6 +41,19 @@
     "signup": "Registrati"
   },
   "Experiments": {
+    "iosFiles": "Importazione di file e condivisione di contatti",
+    "iosFilesDescription": "Importa eventi (.ics) o contatti (.vcf) da File. In Contatti puoi condividere nome, numeri di telefono e indirizzi email come vCard.",
+    "iosFilesFailed": "Impossibile salvare questa impostazione.",
+    "iosCalendarFile": "Importa eventi",
+    "iosContactFile": "Importa contatti",
+    "iosShareContact": "Condividi contatto",
+    "iosShareFailed": "Impossibile aprire il menu di condivisione.",
+    "iosRemindersTitle": "Promemoria su questo iPhone",
+    "iosRemindersDescription": "Gli avvisi mostrano i titoli degli eventi e delle attività. iOS li salva in chiaro anche se le anteprime sono nascoste. Apri SilentSuite per aggiornare fino a 64 promemoria per i prossimi 14 giorni.",
+    "iosRemindersPermission": "Consenti le notifiche per SilentSuite nelle impostazioni di iPhone, poi riprova.",
+    "iosRemindersError": "Impossibile modificare i promemoria. Riprova.",
+    "appLockTitle": "Blocco app",
+    "appLockDescription": "Usa Face ID, Touch ID o il codice ogni volta che torni a SilentSuite su questo iPhone.",
     "map": "Mostra i contatti per paese. Basta la città se nella mappa offline si trova in un solo paese. La ricerca avviene nel browser. Questa impostazione vale solo per questo account in questo browser.",
     "cities": "Mostra i contatti nella loro città se il nome corrisponde esattamente ai dati della mappa. Disattivando la mappa disattivi anche questa opzione.",
     "planning": "Sugli schermi più grandi puoi aprire una barra delle attività accanto al calendario. Trascina un’attività in una fascia oraria della vista settimanale per creare un evento. Queste scelte valgono solo per questo account in questo browser.",
@@ -53,6 +66,7 @@
     "billingUnavailable": "Non è possibile verificare l'abbonamento in questo momento",
     "serverUnreachable": "Non è possibile raggiungere questo server",
     "accountMismatch": "Su questo dispositivo è attivo un altro account. Esci per cambiare account.",
+    "notesKept": "Il testo delle note non sincronizzato è stato salvato su questo dispositivo. Accedi di nuovo con lo stesso account per riaprirlo.",
     "unlockRequired": "Accedi di nuovo per sbloccare il tuo account su questo dispositivo.",
     "connectionHelp": "Controlla la connessione e l'indirizzo del server. Se gestisci il server, potrebbe essere necessario consentire l'accesso all'app desktop.",
     "checkAgain": "Controlla di nuovo",
@@ -318,6 +332,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Salva una copia cifrata su questo iPhone. Puoi leggerla offline fino a sette giorni dopo la verifica. Chiunque possa aprire l’app può leggerla. Quando esci, la copia viene eliminata.",
       "title": "Conserva una copia offline su questo dispositivo",
       "description": "Salva una copia crittografata in questo browser. Chiunque usi questo profilo del browser può aprire i tuoi dati senza accedere di nuovo. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
       "saving": "Salvataggio della copia offline in corso…",

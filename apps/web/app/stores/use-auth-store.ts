@@ -12,7 +12,7 @@ import { logger } from '@/app/lib/logger'
 import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
-import { secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
+import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
 import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
@@ -20,9 +20,12 @@ import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChang
 import type { PageNoteText } from '@/app/stores/use-note-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
+import { clearIOSReminders } from '@/app/lib/ios-reminders'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { iosOfflinePrefix, offlineGeneration } from '@/app/lib/offline-generation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import {
-  clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
+  checkDesktopIdentity, clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
   readDesktopAdmission, readDesktopSubscription, verifyDesktopPrincipal,
   type DesktopAdmission, type DesktopPrincipal, type DesktopSubscription,
 } from '@/app/lib/desktop-auth'
@@ -2164,10 +2167,11 @@ async function readSubscription(
   return 'not-published'
 }
 
-type DesktopAuthIssue = 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
+type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
 type AuthGet = () => AuthState
 type AuthSet = (partial: Partial<AuthState>) => void
-type DesktopAttempt = { principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
+const OFFLINE_RECHECK_MS = 60_000
+type DesktopAttempt = { offline?: boolean; principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
 type DesktopOperation = { signal: AbortSignal; owner: AccountBoundaryOwner; current: () => boolean }
 
 let desktopPending: DesktopAttempt | null = null
@@ -2195,6 +2199,33 @@ function runDesktopOperation(run: (op: DesktopOperation) => Promise<boolean>): P
 
 function desktopOwnerId(server: string, accountId: string): string {
   return JSON.stringify([server, accountId])
+}
+
+export function iosOfflineDeadline(owner: string | null, server: string) {
+  const marker = readDesktopAdmission()
+  if (!marker?.rememberDevice || marker.server !== server || owner !== desktopOwnerId(server, marker.accountId)
+    || !Number.isSafeInteger(marker.validatedAt) || marker.validatedAt > Date.now()) return null
+  return marker.validatedAt + HOSTED_REMEMBERED_MARKER_TTL_MS
+}
+
+async function iosCopyIdentity(marker: DesktopAdmission, savedSession: string, profile: string) {
+  const prefix = iosOfflinePrefix()
+  const generation = offlineGeneration()
+  const owner = desktopOwnerId(marker.server, marker.accountId)
+  if (!prefix || !generation?.startsWith(prefix)) return null
+  const identity = await storedSessionIdentity(owner, savedSession, { server: marker.server, profile, generation })
+  if (!identity || String(identity.id) !== marker.accountId
+    || (iosOfflineDeadline(owner, marker.server) ?? 0) <= Date.now()) return null
+  return identity
+}
+
+async function clearIOSOfflineAccess(current: () => boolean) {
+  if (!isIOSStore || !current()) return
+  const removeCopy = async () => {
+    const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+    if (generation) await removeReplica(generation, current)
+  }
+  await Promise.allSettled([clearIOSReminders(current), removeCopy()])
 }
 
 function matchesDesktopAdmission(principal: DesktopPrincipal, marker: Pick<DesktopAdmission, 'server' | 'accountId'>): boolean {
@@ -2239,15 +2270,28 @@ async function admitDesktopAttempt(
   const { server, savedSession, identity, fingerprint } = principal
   const accountId = String(identity.id)
   const owner = desktopOwnerId(server, accountId)
-  const status = await checkDesktopSubscription(principal, op)
+  let status: DesktopSubscription = attempt.offline ? { kind: 'unavailable' } : await checkDesktopSubscription(principal, op)
   if (!op.current()) return false
-  const degraded = previous && (status.kind === 'unavailable' || status.kind === 'rateLimited')
+  if (status.kind === 'transportFailure') {
+    if (restoreStoredSession && previous?.rememberDevice && await iosCopyIdentity(previous, savedSession, fingerprint)) {
+      attempt.offline = true
+      status = { kind: 'unavailable' }
+    } else {
+      status = { kind: 'serverUnreachable' }
+    }
+  }
+  if (!op.current()) return false
+  // On iOS only the transport fallback verified against the installed copy
+  // may reopen a remembered session without a completed access check.
+  const degraded = previous && (isIOSStore ? attempt.offline : status.kind === 'unavailable' || status.kind === 'rateLimited')
   if (status.kind !== 'complete' && !degraded) {
     desktopPending = attempt
     if (status.kind === 'unfinished' || status.kind === 'refused') {
       clearDesktopAdmission()
       // A definitive refusal voids prior admission, including on the next Check again.
-      desktopPending = { ...attempt, previous: null }
+      desktopPending = isIOSStore ? null : { ...attempt, previous: null }
+      await clearIOSOfflineAccess(op.current)
+      if (!op.current()) return false
     }
     set({
       isLoading: false,
@@ -2296,9 +2340,10 @@ async function admitDesktopAttempt(
     isAuthenticated: true, isLoading: false, error: null, desktopAuthIssue: null,
     ...clearedAccountNotice,
     ...(status.kind === 'complete' ? desktopSubscriptionState(status) : {
-      subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: false,
+      subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: !!attempt.offline,
     }),
-    desktopCheckAt: selfHosted ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
+    desktopCheckAt: attempt.offline ? Date.now() + OFFLINE_RECHECK_MS
+      : selfHosted && !isIOSStore ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
   })
   return true
 }
@@ -2325,8 +2370,8 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
       if (!op.current()) return false
       const principal = await verifyDesktopPrincipal(server, savedSession, op.signal)
       if (!op.current()) return false
-      if (!principal || (previous && !matchesDesktopAdmission(principal, previous))) {
-        set({ isLoading: false, desktopAuthIssue: principal ? 'accountMismatch' : 'serverUnreachable' })
+      if (!principal || principal === 'refused' || (previous && !matchesDesktopAdmission(principal, previous))) {
+        set({ isLoading: false, desktopAuthIssue: principal && principal !== 'refused' ? 'accountMismatch' : 'serverUnreachable' })
         return false
       }
       const admitted = await admitDesktopAttempt({
@@ -2357,6 +2402,14 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
 function restoreDesktopSession(set: AuthSet) {
   return runDesktopOperation(async op => {
     if (getAdmittedDesktopSession()) return true
+    if (isIOSStore) {
+      const prefix = iosOfflinePrefix()
+      const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+      if (generation && (!prefix || !generation.startsWith(prefix))) {
+        await clearIOSOfflineAccess(op.current)
+        if (!op.current()) return false
+      }
+    }
     const pending = desktopPending
     const marker = pending?.previous ?? (pending ? null : readDesktopAdmission())
     const expected = pending ? {
@@ -2376,20 +2429,87 @@ function restoreDesktopSession(set: AuthSet) {
         set({ isLoading: false, desktopAuthIssue: 'unlockRequired' })
         return false
       }
-      const principal = await verifyDesktopPrincipal(expected.server, savedSession, op.signal)
+      let offline = false
+      const fallback = isIOSStore && restoreStored && marker?.rememberDevice
+        ? async (profile: string, username: string) => {
+          if (!op.current()) return null
+          const identity = await iosCopyIdentity(marker, savedSession, profile)
+          if (!identity || identity.username !== username) return null
+          offline = true
+          return identity
+        } : undefined
+      const principal = await verifyDesktopPrincipal(expected.server, savedSession, op.signal, fallback)
       if (!op.current()) return false
-      if (!principal || !matchesDesktopAdmission(principal, expected)) {
-        set({ isLoading: false, desktopAuthIssue: principal ? 'accountMismatch' : 'serverUnreachable' })
+      let mismatch = principal && principal !== 'refused' && !matchesDesktopAdmission(principal, expected)
+      if (fallback && principal && principal !== 'refused' && !offline && !mismatch) {
+        const owner = desktopOwnerId(expected.server, expected.accountId)
+        const stored = await storedSessionIdentity(owner, savedSession)
+        if (!op.current()) return false
+        mismatch = !stored || stored.id !== principal.identity.id || stored.loginVersion !== principal.identity.loginVersion
+          || stored.username !== principal.identity.username
+      }
+      if (!principal || principal === 'refused' || mismatch) {
+        if (isIOSStore && principal) {
+          clearDesktopAdmission()
+          await clearIOSOfflineAccess(op.current)
+          if (!op.current()) return false
+        }
+        set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : 'serverUnreachable' })
         return false
       }
       return await admitDesktopAttempt({
-        principal, rememberDevice: expected.rememberDevice, previous: marker,
+        principal, rememberDevice: expected.rememberDevice, previous: marker, offline,
       }, op, set, restoreStored)
     } catch {
       if (op.current()) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
       return false
     }
   })
+}
+
+// An involuntary refusal retires the regenerable copy and reminders. Unlike
+// explicit logout, it leaves the encrypted queue for the same account.
+async function retireDesktopSession(active: DesktopAttempt, op: DesktopOperation, set: AuthSet, issue: DesktopAuthIssue) {
+  clearDesktopAdmission()
+  desktopActive = null
+  desktopPending = isIOSStore ? null : { ...active, previous: null }
+  if (isIOSStore) {
+    // Revocation cannot wait for storage. Keep the editor mounted while its
+    // latest typing goes into the same sealed queue that survives sign-in.
+    set({ desktopReadOnly: true, desktopCheckAt: null })
+    const clearing = clearIOSOfflineAccess(op.current)
+    const notes = await import('@/app/stores/use-note-store').catch(() => null)
+    if (!op.current()) return false
+    let stored = false
+    try {
+      notes?.pauseNoteEditing(true)
+      const pageText = notes?.readNoteTextOnlyInPage() ?? []
+      const held = await holdPageTextBeforeSignOut(pageText)
+      await clearing
+      if (!op.current()) return false
+      // An in-flight save or another editor may have produced a newer draft.
+      stored = held && notes?.countNoteTextOnlyInPage() === 0
+      if (stored && pageText.some(({ id }) => notes?.getHeldNoteDraft(id))) issue = 'notesKept'
+    } catch {
+      // A failed read is not proof that the page holds no text.
+    } finally {
+      notes?.pauseNoteEditing(false)
+    }
+    if (!op.current()) return false
+    if (!stored) {
+      showErrorToast(NOTE_TEXT_NOT_STORED_MESSAGE)
+      return false
+    }
+  }
+  setSessionScope(null)
+  set({
+    user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
+    ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
+    desktopAuthIssue: issue,
+  })
+  if (!op.current()) return false
+  await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
+  return false
 }
 
 function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) {
@@ -2399,29 +2519,36 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
     if (!active || getAdmittedDesktopSession() !== active.principal) return false
     const { desktopCheckAt } = get()
     if (desktopCheckAt === null) return true
-    if (!manual && Date.now() < desktopCheckAt) return false
-    const status = await checkDesktopSubscription(active.principal, op)
+    if (!manual && Date.now() < desktopCheckAt && !(active.offline && navigator.onLine)) return false
+    const { server, accountId } = active.marker
+    let refused = !!active.offline && (iosOfflineDeadline(desktopOwnerId(server, accountId), server) ?? 0) <= Date.now()
+    // Self-hosted iPhones have no billing proof. Refresh the remembered
+    // validation only after whoami confirms the same login.
+    if ((active.offline || (isIOSStore && isCustomServer(server))) && !refused) {
+      const { token, identity } = active.principal
+      const current = await checkDesktopIdentity(server, token, op.signal)
+      if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
+      if (current === 'unavailable' || current === 'invalid') {
+        set({ desktopCheckAt: Date.now() + OFFLINE_RECHECK_MS })
+        return false
+      }
+      refused = current === 'refused' || current.id !== identity.id || current.username !== identity.username
+        || current.loginVersion !== identity.loginVersion
+    }
+    const status: DesktopSubscription = refused ? { kind: 'refused' } : await checkDesktopSubscription(active.principal, op)
     if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
     if (status.kind === 'complete') {
+      active.offline = false
       active.marker = { ...active.marker, validatedAt: Date.now() }
       markDesktopAdmission(active.marker)
       set({ ...desktopSubscriptionState(status), desktopCheckAt: Date.now() + DESKTOP_CHECK_INTERVAL_MS })
       return true
     }
     if (status.kind === 'unfinished' || status.kind === 'refused') {
-      clearDesktopAdmission()
-      desktopActive = null
-      desktopPending = { ...active, previous: null }
-      setSessionScope(null)
-      set({
-        user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
-        ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
-        desktopAuthIssue: status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable',
-      })
-      await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
-      return false
+      return retireDesktopSession(active, op, set, status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable')
     }
-    set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS })
+    set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt
+      : Date.now() + (active.offline ? OFFLINE_RECHECK_MS : DESKTOP_CHECK_INTERVAL_MS) })
     return false
   })
 }
@@ -3915,12 +4042,22 @@ let refusedSessionKeptSignedInEpoch: number | null = null
  * session stays, as before. Returns true when that session end, or another session
  * end without Log out, runs or already ran for this account, false when it
  * does not apply (a request made for an earlier account, no account, a Log
- * out under way, the desktop app).
+ * out under way, or the desktop app outside iOS). On iOS the editor stays
+ * read-only if this device cannot store its text, even after access is revoked.
  */
 export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
-  if (isDesktopBundle || typeof window === 'undefined') return false
+  if (typeof window === 'undefined') return false
   const epoch = getAccountEpoch()
   if (epoch !== accountEpoch || hasLostLogoutGeneration() || readPendingSignOut() !== null) return false
+  if (isDesktopBundle) {
+    const active = desktopActive
+    if (!isIOSStore || !active || getAdmittedDesktopSession() !== active.principal) return false
+    // A pending access refresh must not republish a marker after a sync 401.
+    cancelDesktopOperations()
+    clearDesktopAdmission()
+    void runDesktopOperation(op => retireDesktopSession(active, op, useAuthStore.setState, 'unlockRequired'))
+    return true
+  }
   // Its note text or changes could not be kept, so this refused session stays, as before #1267:
   // each refused write shows its own error, and the text stays in its editor.
   if (refusedSessionStaysEpoch === epoch) return false

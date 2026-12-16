@@ -41,6 +41,19 @@
     "signup": "Registrieren"
   },
   "Experiments": {
+    "iosFiles": "Dateiimport und Kontakte teilen",
+    "iosFilesDescription": "Importiere Termine (.ics) oder Kontakte (.vcf) aus der Dateien-App. In Kontakte kannst du Namen, Telefonnummern und E-Mail-Adressen als vCard teilen.",
+    "iosFilesFailed": "Einstellung konnte nicht gespeichert werden.",
+    "iosCalendarFile": "Termine importieren",
+    "iosContactFile": "Kontakte importieren",
+    "iosShareContact": "Kontakt teilen",
+    "iosShareFailed": "Das Teilen-Menü konnte nicht geöffnet werden.",
+    "iosRemindersTitle": "Erinnerungen auf diesem iPhone",
+    "iosRemindersDescription": "Mitteilungen zeigen die Titel von Terminen und Aufgaben. iOS speichert sie im Klartext, auch bei ausgeblendeter Vorschau. Öffne SilentSuite, um bis zu 64 Erinnerungen für die nächsten 14 Tage zu aktualisieren.",
+    "iosRemindersPermission": "Erlaube Mitteilungen für SilentSuite in den iPhone-Einstellungen und versuche es erneut.",
+    "iosRemindersError": "Erinnerungen konnten nicht geändert werden. Versuche es erneut.",
+    "appLockTitle": "App-Sperre",
+    "appLockDescription": "Entsperre SilentSuite auf diesem iPhone bei jeder Rückkehr mit Face ID, Touch ID oder deinem Code.",
     "map": "Zeige Kontakte nach Land an. Die Stadt allein reicht, wenn sie auf der Offline-Karte nur in einem Land vorkommt. Der Abgleich erfolgt im Browser. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
     "cities": "Zeigt Kontakte in ihrer Stadt an, wenn der Name genau mit den Kartendaten übereinstimmt. Wenn du die Karte ausschaltest, wird auch diese Option deaktiviert.",
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
@@ -53,6 +66,7 @@
     "billingUnavailable": "Dein Abonnement lässt sich gerade nicht prüfen",
     "serverUnreachable": "Dieser Server ist nicht erreichbar",
     "accountMismatch": "Du bist auf diesem Gerät mit einem anderen Konto angemeldet. Melde dich ab, um das Konto zu wechseln.",
+    "notesKept": "Nicht synchronisierter Notiztext wurde auf diesem Gerät gespeichert. Melde dich mit demselben Konto wieder an, um ihn zu öffnen.",
     "unlockRequired": "Melde dich erneut an, um dein Konto auf diesem Gerät zu entsperren.",
     "connectionHelp": "Prüfe deine Verbindung und die Serveradresse. Wenn du einen eigenen Server betreibst, musst du dort möglicherweise den Zugriff für die Desktop-App erlauben.",
     "checkAgain": "Erneut prüfen",
@@ -318,6 +332,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Speichere eine verschlüsselte Kopie auf diesem iPhone. Nach der Prüfung kannst du sie bis zu sieben Tage offline lesen. Wer die App öffnen kann, kann die Kopie lesen. Beim Abmelden wird sie gelöscht.",
       "title": "Offline-Kopie auf diesem Gerät speichern",
       "description": "Speichere eine verschlüsselte Kopie in diesem Browser. Alle, die dieses Browserprofil verwenden, können deine Daten ohne erneute Anmeldung öffnen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
       "saving": "Deine Offline-Kopie wird gespeichert…",

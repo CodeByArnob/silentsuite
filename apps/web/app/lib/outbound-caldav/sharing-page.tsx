@@ -2,6 +2,8 @@
 
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import Link from 'next/link'
+import { CalendarShareForm, CalendarShareList } from './calendar-shares'
+import type { ListedGrant } from './grants-v2'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
@@ -90,7 +92,7 @@ export function ExternalSharingPage() {
     <h2 className="text-base font-semibold">External sharing</h2>
     <PremiumPrompt>External shares are paused on Free. They resume on Premium unless you revoke them.</PremiumPrompt>
     {session ? <ManageShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session}
-      revokeOnly enabled={false} live={false} created={{}} pairing={false} />
+      revokeOnly manageCalendars={false} calendars={false} enabled={false} live={false} created={{}} pairing={false} />
       : <p role="status">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
   </section>
 }
@@ -106,7 +108,9 @@ function SharingControls({ session }: { session: Session | null }) {
         {session && <a className={OUTLINE} href="#existing-shares">Manage shares</a>}
       </div>
       <p className="text-sm text-[rgb(var(--muted))]">
-        To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.
+        {status?.grantsV2
+          ? "The server syncs connected calendars. Open SilentSuite on the web to sync changes to encrypted calendars."
+          : "To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge."}
       </p>
       {!session && <p role="status" className="text-sm">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
       {session && !enabled && <p className="text-sm">
@@ -132,21 +136,21 @@ function SessionShares({ session, enabled, canShare, status }: {
   return <div className="space-y-4">
     {enabled && canShare && status?.availability === 'ready' && <Suspense>
       <ShareForms key={String(pairing)}
-        session={session} kinds={status.kinds} agentPairing={pairing}
+        session={session} kinds={status.kinds} agentPairing={pairing} calendars={!!status.grantsV2}
         availabilityOnly={!!status.availabilityOnly && !!status.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
           if (result) onCreated(result.grantId)
           setRefresh({ approved: result ?? undefined })
         }} />
     </Suspense>}
-    <ManageShares session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
+    <ManageShares manageCalendars={!!status?.manageGrantsV2} calendarGrants={status?.calendarGrants} calendars={!!status?.grantsV2} session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
       live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
   </div>
 }
 
 type PairingOutcome = { grantId: string; finished: boolean; expiresAt: string } | null
 
-function ShareForms({ session, kinds, agentPairing, availabilityOnly, onCreated, onPairing }: {
-  session: Session; kinds?: readonly SourceKind[]; agentPairing: boolean; availabilityOnly: boolean
+function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly, onCreated, onPairing }: {
+  session: Session; kinds?: readonly SourceKind[]; agentPairing: boolean; calendars: boolean; availabilityOnly: boolean
   onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
 }) {
   const account = useAuthStore((s) => s.user?.email || session.userId)
@@ -157,6 +161,7 @@ function ShareForms({ session, kinds, agentPairing, availabilityOnly, onCreated,
   const [busy, setBusy] = useState(false)
   // Verification links have no mode and must still open the code field.
   const mode = useSearchParams().get('mode')
+  const [durable, setDurable] = useState(false)
   const [manual, setManual] = useState(!agentPairing || mode === 'dav')
   const [creating, setCreating] = useState(false)
   const active = useRef<Scope | null>(null)
@@ -221,6 +226,7 @@ function ShareForms({ session, kinds, agentPairing, availabilityOnly, onCreated,
             if (selected) return
             reset()
             setMessage('')
+            setDurable(false)
             setManual(choice === 'dav')
           }}>{choice === 'dav' ? 'CalDAV app' : 'AI agent'}</button>
       })}
@@ -253,7 +259,10 @@ function ShareForms({ session, kinds, agentPairing, availabilityOnly, onCreated,
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
     </div>}
-    {(manual || review) && <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
+    {manual && calendars && <button type="button" disabled={creating || busy} className={OUTLINE}
+      onClick={() => setDurable(!durable)}>{durable ? 'Back to standard shares' : 'Share connected or always-on calendars'}</button>}
+    {manual && calendars && durable ? <CalendarShareForm session={session} onBusy={setCreating} />
+      : (manual || review) && <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} availabilityOnly={availabilityOnly} onCreated={onCreated}
       review={review} disabled={busy} onBusy={setCreating} onPairing={(result) => {
         reset()
@@ -625,14 +634,16 @@ function useWaitingPairings(session: Session, supported: boolean, refresh: Pairi
   return { waiting, failed }
 }
 
-function ManageShares({ session, enabled, automatic, refused, live, created, pairing, refresh, revokeOnly = false }: {
+function ManageShares({ session, enabled, manageCalendars, calendars, calendarGrants, automatic, refused, live, created, pairing, refresh, revokeOnly = false }: {
+  pairing: boolean; refresh?: PairingRefresh; manageCalendars: boolean; calendars: boolean; calendarGrants?: ListedGrant[]
   revokeOnly?: boolean
-  pairing: boolean; refresh?: PairingRefresh
   session: Session; enabled: boolean; automatic?: Grant[]; refused?: Record<string, number>; live: boolean; created: Record<string, number>
 }) {
   const collections = useEtebaseStore((s) => s.collections)
   const [listed, setListed] = useState<Grant[] | undefined>(enabled ? automatic : undefined)
   useEffect(() => { if (automatic && enabled) setListed(automatic) }, [automatic, enabled])
+  const [calendarList, setCalendarList] = useState<ListedGrant[]>()
+  useEffect(() => { if (calendarGrants && enabled) setCalendarList(calendarGrants) }, [calendarGrants, enabled])
   const [manualPairing, setManualPairing] = useState(false)
   const [pairingRound, setPairingRound] = useState(0)
   const { waiting, failed } = useWaitingPairings(session, pairing || manualPairing, refresh, pairingRound, setListed)
@@ -738,11 +749,14 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
         scope.assertCurrent()
         setListed(listed)
         // Opted-out and read-only sessions have no publisher capability to consult.
-        if (!revokeOnly && !pairing) {
+        let supportsCalendars = calendars || manageCalendars
+        if (!pairing) {
           const capability = await scope.control.capability().catch(() => null)
           scope.assertCurrent()
-          setManualPairing(!!capability?.agentPairing && !!capability.kinds)
+          setManualPairing(!revokeOnly && !!capability?.agentPairing && !!capability.kinds)
+          supportsCalendars = !!capability?.grantsV2 || !!capability?.manageGrantsV2
         }
+        if (supportsCalendars) setCalendarList(await scope.control.calendars.list())
         setPairingRound((round) => round + 1)
       }) }}>List shares</button>
       {failed && <p role="alert" className="text-sm">Could not check agent requests. List shares again before trying to pair.</p>}
@@ -763,7 +777,8 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
         </div>
       ))}
       {grants && (!enabled || !live || !automatic) && <p className="text-sm text-[rgb(var(--muted))]">Status at the last successful check.</p>}
-      {grants?.length === 0 && !waiting.length && <p className="text-sm">No shares.</p>}
+      {!!calendarList?.length && <CalendarShareList revokeOnly={revokeOnly} session={session} grants={calendarList} canConfirm={enabled && live && calendars && canWrite} />}
+      {grants?.length === 0 && !calendarList?.length && !waiting.length && <p className="text-sm">No shares.</p>}
       {grants && grants.length > 0 && <ul className="divide-y divide-[rgb(var(--border))]">
         {grants.map((grant) => {
           const approval = approvalState(grant)

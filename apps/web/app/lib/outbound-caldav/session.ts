@@ -67,6 +67,7 @@ export function openOwnerScope(session: Session, permission: Permission) {
   })
   const { signal, assertCurrent } = scope
   return {
+    owner: session,
     ...scope,
     account,
     control: approvingControl({ account, signal, assertCurrent }),

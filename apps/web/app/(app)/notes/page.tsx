@@ -1255,10 +1255,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const canDeleteSelected = canEditSelected || (free && canWrite && !editingPaused && !!selectedNote?.notebookId
     && !!selection.usage?.ownedCollections.includes(selectedNote.notebookId)
     && canWriteNotebook(notebookById.get(selectedNote.notebookId)))
-  const atNoteLimit = free && !selection.usage?.incomingCollections.includes(newNoteTarget?.id ?? '')
-    && ownNotes(notes, selection.usage).length >= FREE_NOTES
-  const canStartNote = canWrite && isOnline && !isLoading && !creating && !atNoteLimit
-  const canCreateNote = canStartNote && newNoteTarget !== undefined
+  // The toolbar and each notebook row can target different notebooks.
+  const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
+  const full = free && ownNotes(notes, usage).length >= FREE_NOTES
+  const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
+  const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
+  const canStartNote = canWrite && isOnline && !isLoading && !creating
+  const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
   // Visible words for where New note puts a note, read out as the button's description.
   // A note cannot be created without a subscription, so no target is promised then.
@@ -1291,7 +1294,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
 
   const handleCreate = useCallback(async (rowNotebookId?: string) => {
     const notebookId = rowNotebookId ?? newNoteTarget?.id
-    if (!notebookId || !canStartNote || createInFlight.current) return
+    if (!notebookId || !canStartNote || atLimitFor(notebookId) || createInFlight.current) return
     createInFlight.current = true
     setCreating(true)
     // A note in a hidden notebook is not listed, and would be deselected at once.
@@ -1335,13 +1338,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       createInFlight.current = false
       setCreating(false)
     }
-  }, [canStartNote, createNote, newNoteTarget, setSelectedId, t])
+  }, [atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
 
   useEffect(() => {
     if (!canStartNote) return
-    useNotebookNewNoteStore.setState({ createInNotebook: (notebookId) => void handleCreate(notebookId) })
-    return () => useNotebookNewNoteStore.setState({ createInNotebook: null })
-  }, [canStartNote, handleCreate])
+    useNotebookNewNoteStore.setState({ createInNotebook: (notebookId) => void handleCreate(notebookId), atLimitFor })
+    return () => useNotebookNewNoteStore.setState({ createInNotebook: null, atLimitFor: null })
+  }, [atLimitFor, canStartNote, handleCreate])
 
   // The moved note is a new Etebase item, so the selection follows its new id,
   // unless another note, or none, was opened while the move ran.

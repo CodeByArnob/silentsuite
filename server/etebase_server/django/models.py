@@ -275,17 +275,21 @@ class CollectionMember(models.Model):
     def revoke(self):
         with stoken_write_transaction():
             Collection.objects.select_for_update().get(pk=self.collection_id)
-            CollectionInvitation.objects.filter(user=self.user, fromMember__collection_id=self.collection_id).delete()
-            CollectionMemberRemoved.objects.update_or_create(
-                collection=self.collection,
-                user=self.user,
-                defaults={
-                    "stoken": Stoken.objects.create(),
-                },
-            )
+            self.revoke_locked()
 
-            HostedAccount.objects.filter(pk=self.user_id).update(revision=models.F("revision") + 1)
-            self.delete()
+    def revoke_locked(self):
+        """Caller holds the collection lock in a stoken write transaction."""
+        CollectionInvitation.objects.filter(user=self.user, fromMember__collection_id=self.collection_id).delete()
+        CollectionMemberRemoved.objects.update_or_create(
+            collection=self.collection,
+            user=self.user,
+            defaults={
+                "stoken": Stoken.objects.create(),
+            },
+        )
+
+        HostedAccount.objects.filter(pk=self.user_id).update(revision=models.F("revision") + 1)
+        self.delete()
 
 
 class CollectionMemberRemoved(models.Model):

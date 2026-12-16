@@ -315,7 +315,7 @@ def verify_collection_admin(
 def has_write_access(
     collection: models.Collection = Depends(get_collection), user: UserType = Depends(get_authenticated_user)
 ):
-    member = collection.members.get(user=user)
+    member = get_object_or_404(collection.members, user=user)
     if member.accessLevel == models.AccessLevels.READ_ONLY:
         raise PermissionDenied("no_write_access", "You need write access to write to this collection")
 
@@ -565,7 +565,8 @@ def item_bulk_common(
 
     queryset = models.Collection.objects.filter(members__user=user)
     with hosted.write(user.pk, uid, items=data.items) as files:
-        collection_object = queryset.select_for_update().get(uid=uid)
+        collection_object = get_object_or_404(queryset.select_for_update(), uid=uid)
+        has_write_access(collection_object, user)
 
         if stoken and stoken != collection_object.stoken:
             raise HttpError("stale_stoken", "Stoken is too old", status_code=status.HTTP_409_CONFLICT)
@@ -723,16 +724,29 @@ def item_batch(
 @django_db_cleanup_decorator
 def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile, user: UserType):
     chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection, byte_size=content_file.size)
-    if not hosted.enabled():
-        chunk_obj.chunkFile.save("IGNORED", content_file)
-        return chunk_obj
-    with hosted.write(user.pk, collection.uid, upload=(chunk_uid, content_file.read())) as files:
-        if collection.chunks.filter(uid=chunk_uid).exists():
-            raise IntegrityError
-        chunk_obj.staged_until = timezone.now() + timedelta(hours=24)
-        chunk_obj.chunkFile = files[chunk_uid]
-        chunk_obj.save()
-        return chunk_obj
+    if hosted.enabled():
+        with hosted.write(user.pk, collection.uid, upload=(chunk_uid, content_file.read())) as files:
+            locked = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+            has_write_access(locked, user)
+            if locked.chunks.filter(uid=chunk_uid).exists():
+                raise IntegrityError
+            chunk_obj.staged_until = timezone.now() + timedelta(hours=24)
+            chunk_obj.chunkFile = files[chunk_uid]
+            chunk_obj.save()
+            return chunk_obj
+
+    # Stage outside the lock. A duplicate upload may have a different storage name.
+    chunk_obj.chunkFile.save("IGNORED", content_file, save=False)
+    staged_name = chunk_obj.chunkFile.name
+    try:
+        with transaction.atomic():
+            locked = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+            has_write_access(locked, user)
+            chunk_obj.save()
+    except Exception:
+        chunk_obj.chunkFile.storage.delete(staged_name)
+        raise
+    return chunk_obj
 
 
 @item_router.put(

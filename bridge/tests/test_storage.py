@@ -910,6 +910,32 @@ class TestYearlessBirthdayDowngrade:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("version", ["3.0", "4.0"])
+def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
+    # A previous Apple Contacts write can leave a bare tel: URI in a 3.0 card.
+    stored = "\r\n".join([
+        "BEGIN:VCARD", f"VERSION:{version}", "UID:phone", "FN:Synthetic",
+        "item1.TEL;TYPE=CELL;VALUE=uri:tel:+1-202-555-0122",
+        "TEL:TEL:5550102", "TEL:5550103",
+        "TEL;VALUE=uri:tel:+12025550124;ext=32",
+        "TEL;VALUE=uri:sip:demo@example.test", "END:VCARD",
+    ])
+    collection, _, item = TestFavoriteCardDavRoundTrip._collection(
+        mem_db, user, stored, uid="phone", href="phone.vcf",
+    )
+    card = vobject.readOne(collection._get("phone.vcf").serialize())
+    phones = card.contents["tel"]
+    assert card.version.value == "3.0"
+    assert phones[0].group == "item1"
+    assert phones[0].params == {"TYPE": ["CELL"]}
+    assert [line.value for line in phones] == [
+        "+1-202-555-0122", "5550102", "5550103",
+        "tel:+12025550124;ext=32", "sip:demo@example.test",
+    ]
+    assert phones[3].params["VALUE"] == ["uri"]
+    assert item.content == stored
+
+
 class TestVCard4PhotoDowngrade:
     """A vCard 4 photo in any form is served to CardDAV clients, never dropped.
 

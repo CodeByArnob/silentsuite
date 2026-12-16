@@ -16,6 +16,9 @@ import { ToastContainer } from '@/app/components/Toast'
 import { FeedbackPrompt } from '@/app/components/feedback-prompt'
 import { EmailVerificationBanner } from '@/app/components/EmailVerificationBanner'
 import { SyncProvider } from '@/app/providers/sync-provider'
+import { AndroidReminderProvider } from '@/app/providers/android-reminder-provider'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { IOSReminders } from '@/app/providers/ios-reminders'
 import { NotificationProvider } from '@/app/providers/notification-provider'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
@@ -24,6 +27,7 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 
 export default function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  const Delivery = isAndroidBundle ? AndroidReminderProvider : NotificationProvider
   const t = useTranslations('Navigation')
   const readOnly = useAuthStore((s) => s.isReadOnly())
   const degraded = useAuthStore((s) => s.isDegraded())
@@ -34,8 +38,9 @@ export default function AuthenticatedShell({ children }: { children: React.React
 
   return (
       <SyncProvider key={userId}>
-        <NotificationProvider>
+        <Delivery>
           <FreePlanSync />
+          {isIOSStore && <IOSReminders />}
           {!isAndroidBundle && <ExternalSharingPublisher />}
           <div className="flex h-screen bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}
@@ -66,7 +71,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
             </ToastContainer>
             <ReleaseNotesDialog />
           </div>
-        </NotificationProvider>
+        </Delivery>
       </SyncProvider>
   )
 }

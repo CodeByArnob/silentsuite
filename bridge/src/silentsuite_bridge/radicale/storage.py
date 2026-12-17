@@ -1720,6 +1720,9 @@ class Storage(BaseStorage):
                 try:
                     child_path = dav_collection_path(config.dav_account(attributes[0]), journal.uid)
                     child = Collection(self, posixpath.join(path, child_path))
+                except DoesNotExist:
+                    # Background sync can remove a listed collection before lookup.
+                    continue
                 except external_dav.DavResult as error:
                     if error.status in (403, 404):
                         continue

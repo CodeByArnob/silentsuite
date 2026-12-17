@@ -9,7 +9,7 @@ import pytest
 from radicale.storage import ComponentNotFoundError
 import vobject
 
-from silentsuite_bridge.local_cache import models, db
+from silentsuite_bridge.local_cache import CollectionIntegrityError, DoesNotExist, db, models
 from silentsuite_bridge.local_cache.models import (
     CollectionEntity,
     ItemEntity,
@@ -531,6 +531,34 @@ class TestBridgeRights:
 
 class TestDiscover:
     """Test the Storage.discover() method."""
+
+    def test_discovery_skips_book_removed_after_listing(self):
+        from radicale.config import Configuration, DEFAULT_CONFIG_SCHEMA
+
+        storage = Storage(Configuration(DEFAULT_CONFIG_SCHEMA))
+        storage.user = "test@example.com"
+        storage.etesync = MagicMock()
+        removed = MagicMock(uid="removed", col_type="etebase.vcard")
+        kept = MagicMock(uid="kept", col_type="etebase.vcard")
+        storage.etesync.list.return_value = [removed, kept]
+
+        def lookup(uid):
+            if uid == removed.uid:
+                raise DoesNotExist(uid)
+            assert uid == kept.uid
+            return kept
+
+        storage.etesync.get.side_effect = lookup
+        results = list(storage.discover("/test@example.com", depth="1"))
+        assert [result.path for result in results] == [
+            "test@example.com",
+            "test@example.com/kept",
+        ]
+
+        # A corrupt collection is unavailable, not a confirmed removal.
+        storage.etesync.get.side_effect = CollectionIntegrityError("invalid collection")
+        with pytest.raises(CollectionIntegrityError):
+            list(storage.discover("/test@example.com", depth="1"))
 
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.start_sync_thread")

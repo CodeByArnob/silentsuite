@@ -135,6 +135,7 @@ const REFUSAL_KEY = {
 } as const satisfies Record<NoteRefusal, string>
 
 const COPY_FAILURE_KEY = {
+  'note-limit': 'copyFailedNoteLimit',
   offline: 'copyFailedOffline',
   unconfirmed: 'copyFailedUnconfirmed',
   deleted: 'copyFailedDeleted',

@@ -76,7 +76,7 @@ export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'conf
 
 /** The remote mutation was not attempted or could not be affirmatively confirmed. */
 export class ReplayNotConfirmedError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly reason?: 'note-limit') {
     super(message)
     this.name = 'ReplayNotConfirmedError'
   }

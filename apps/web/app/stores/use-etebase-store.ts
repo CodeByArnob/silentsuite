@@ -1700,6 +1700,7 @@ export async function reviseNoteCopyItem(prepared: any, content: string, meta: I
 
 /** What an upload of a prepared copy established (#1113 D1). */
 export type NoteCopyUpload =
+  | { kind: 'note-limit' }
   /** The copy exists on the server and is published here; title and content are the server's. */
   | { kind: 'copied'; item: any; revision: string | null; title: string; content: string }
   /** The copy's UID holds a tombstone: it landed and was deleted, so a new copy needs a new UID. */
@@ -1757,7 +1758,7 @@ async function commitNewNotes(
     for (const item of page.data) {
       if (!item.isDeleted && core.isMarkdownNoteItem(item.getMeta())) ids.add(item.uid)
     }
-    if (ids.size > FREE_NOTES) throw new ReplayNotConfirmedError('Free note allowance reached.')
+    if (ids.size > FREE_NOTES) throw new ReplayNotConfirmedError('Free note allowance reached.', 'note-limit')
     if (page.done) break
     stoken = next(page)
   }
@@ -1882,6 +1883,7 @@ export async function uploadNoteCopyItem(collectionUid: string, prepared: any, o
       committed = clone
     } catch (err) {
       if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+      if (err instanceof ReplayNotConfirmedError && err.reason === 'note-limit') return { kind: 'note-limit' }
       if (sdkErrorNamed(err, 'PermissionDeniedError')) return { kind: 'refused' }
       if (!sdkErrorNamed(err, 'ConflictError')) {
         logger.warn('[etebase-store] Note copy upload not confirmed', getSafeErrorDetails(err))

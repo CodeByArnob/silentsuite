@@ -266,6 +266,7 @@
     "copyFailedUnconfirmed": "Copia non creata: il server non ha confermato la copia. Se salvi di nuovo come copia, non ne verrà creata una seconda.",
     "copyFailedDeleted": "Copia non creata: la copia è stata eliminata altrove prima che questo browser potesse confermarla. Se salvi di nuovo come copia, ne verrà creata una nuova.",
     "copyFailedChanged": "Copia non creata: la copia è stata modificata altrove prima che questo browser potesse confermarla. Se salvi di nuovo come copia, ne verrà creata una nuova.",
+    "copyFailedNoteLimit": "Free include 10 note. Le modifiche sono ancora in questa scheda. Copia il titolo e il testo altrove prima di chiuderla, oppure libera spazio per una nota e riprova a salvare una copia.",
     "copyFailedReadOnly": "Copia non creata: non puoi aggiungere note a questo blocco appunti.",
     "copyFailedNoNotebook": "Copia non creata: il blocco appunti di questa nota non è disponibile in questo browser.",
     "copyFailedNotebookDeleted": "Copia non creata: il blocco appunti di questa nota non è più disponibile per questo account. Scegli un altro blocco appunti per la copia.",

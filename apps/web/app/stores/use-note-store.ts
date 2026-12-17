@@ -95,7 +95,7 @@ export function isNoteRefusal(failed: HeldNoteDraft['failed']): failed is NoteRe
 }
 
 /** Why a Save as a copy did not make a copy. */
-export type NoteCopyFailure = 'offline' | 'unconfirmed' | 'deleted' | 'changed' | 'read-only' | 'no-notebook' | 'notebook-deleted' | 'elsewhere'
+export type NoteCopyFailure = 'note-limit' | 'offline' | 'unconfirmed' | 'deleted' | 'changed' | 'read-only' | 'no-notebook' | 'notebook-deleted' | 'elsewhere'
 
 /**
  * Text of a note whose last save failed, with the base it was typed on (#1113 D1).
@@ -734,7 +734,9 @@ async function runNoteCopy(
     // Its own notebook is gone and no other one was chosen: the user picks one.
     if (!notebookId) return failed(ownGone ? 'notebook-deleted' : 'no-notebook')
     if (!notebook) return failed('no-notebook')
-    if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook) || freeNoteLimit(notebookId)) return failed('read-only')
+    if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook)) return failed('read-only')
+    const blocked = freeNoteBlock(notebookId)
+    if (blocked) return failed(blocked)
     // Nothing is built or sent while the browser knows it is offline.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return failed('offline')
     const { noteToItemMeta } = await import('@silentsuite/core')
@@ -794,7 +796,7 @@ async function runNoteCopy(
     const wasDispatched = attempt.dispatched
     attempt.dispatched = true
     const upload = await uploadNoteCopyItem(attempt.collectionUid, attempt.item, { title: attempt.title, content: attempt.content })
-    if ((upload.kind === 'unconfirmed' && upload.unsent) || upload.kind === 'no-notebook' || upload.kind === 'refused' || upload.kind === 'notebook-deleted') {
+    if ((upload.kind === 'unconfirmed' && upload.unsent) || upload.kind === 'no-notebook' || upload.kind === 'note-limit' || upload.kind === 'refused' || upload.kind === 'notebook-deleted') {
       attempt.dispatched = wasDispatched
     }
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
@@ -1376,12 +1378,13 @@ function defaultNotebookId(): string | undefined {
   return newNoteNotebook(lists, activeListId)?.id
 }
 
-function freeNoteLimit(notebookId: string) {
-  if (useAuthStore.getState().hostedPlan !== 'free') return false
+function freeNoteBlock(notebookId: string): 'read-only' | 'note-limit' | null {
+  if (useAuthStore.getState().hostedPlan !== 'free') return null
   const usage = currentUsage()
-  if (collectionPaused(notebookId, usage)) return true
-  return !usage?.incomingCollections.includes(notebookId)
-    && ownNotes(useNoteStore.getState().notes, usage).length >= FREE_NOTES
+  if (collectionPaused(notebookId, usage)) return 'read-only'
+  if (!usage?.incomingCollections.includes(notebookId)
+    && ownNotes(useNoteStore.getState().notes, usage).length >= FREE_NOTES) return 'note-limit'
+  return null
 }
 
 export const useNoteStore = create<NoteState & NoteActions>()(
@@ -1398,8 +1401,9 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
       const notebookId = newNote.notebookId ?? defaultNotebookId()
       const notebook = useNotebookStore.getState().lists.find((list) => list.id === notebookId)
-      if (!notebook || !canWriteNotebook(notebook)) throw new Error('No writable notebook is available.')
-      if (freeNoteLimit(notebook.id)) throw new Error('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      const blocked = notebook && freeNoteBlock(notebook.id)
+      if (!notebook || !canWriteNotebook(notebook) || blocked === 'read-only') throw new Error('No writable notebook is available.')
+      if (blocked === 'note-limit') throw new Error('Free includes up to 10 notes. Upgrade to Premium to add more.')
 
       const now = new Date()
       const draft: Omit<Note, 'id' | 'uid'> = {

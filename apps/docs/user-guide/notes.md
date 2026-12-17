@@ -87,7 +87,7 @@ Text files dropped on their own go in where you drop them. When you paste an ima
 
 Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note** and the list it opens, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
 
-Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
+Notes in a read-only notebook open read-only and have no **Delete** button. If a notebook becomes read-only for you while you edit, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
 ## Move a Note
 
@@ -101,7 +101,7 @@ A note cannot change notebooks on the server, so a move creates the note again i
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 ### Text That Was Not Saved
 
@@ -227,7 +227,7 @@ In the web app, a save that conflicts is refused. The editor shows **Not saved**
 
 If **Save as a copy** finds that an earlier version of the copy already reached the server, your newer text goes onto the copy and is kept the same way until it is saved there. If the copy was changed somewhere else before this browser could confirm that your latest text reached it, **Save as a copy** says so and keeps your text, and the next **Save as a copy** makes a new copy.
 
-An edit made offline that conflicts is not sent when you reconnect. It stays in this browser, and a banner says it was not saved to the server because the note changed somewhere else after your edit, with **Retry** and **Discard** buttons. The same banner lists text whose save was refused online. If this browser cannot read its list of changes waiting to sync, for example because its storage failed, the banner says so and offers **Retry** instead of showing an empty list. If **Retry**, **Discard** or **Dismiss** does not finish while something is still listed, the banner says so, and what it lists is still on this device.
+An edit made offline that conflicts is not sent when you reconnect. It stays in this browser, and a banner says it was not saved to the server because the note changed somewhere else after your edit, with **Retry** and **Discard** buttons. The same banner lists text whose save was refused online. An offline edit refused because you can no longer edit the note's notebook is listed with that reason, and comes back in the note's editor (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). If this browser cannot read its list of changes waiting to sync, for example because its storage failed, the banner says so and offers **Retry** instead of showing an empty list. If **Retry**, **Discard** or **Dismiss** does not finish while something is still listed, the banner says so, and what it lists is still on this device.
 
 **Discard** deletes that kept text from this browser. Text whose save was refused stays in any editor that still shows it, in this tab or another SilentSuite tab in this browser: closing that tab asks first in browsers that show that question, and **Log out** counts the note. In a browser without BroadcastChannel, another tab learns that the text is no longer kept only when you return to it.
 
@@ -246,6 +246,18 @@ A move into a notebook deleted somewhere else, or no longer available to this ac
 **New note** in a notebook deleted somewhere else, or no longer available to this account, creates nothing: a message says so, and that notebook leaves the list.
 
 Other apps that use the same notes format may overwrite a newer version without warning, so avoid editing the same note in SilentSuite and in another app at the same time.
+
+### When You Can No Longer Edit a Notebook
+
+The owner of a shared notebook can make it read-only for you while you edit one of its notes. The web app then keeps your text:
+
+- **A save** is refused: the web app finds the notebook read-only when it reads it before the save, and sends nothing, or the server refuses the write. The editor shows **Not saved**, keeps your text, and says you can no longer edit the note's notebook. The note turns read-only without waiting for the next check for changes.
+- **An offline edit** is refused when you reconnect, and is not sent again. The editor shows it with **Not saved** and the same message, in each tab of this browser that has the note open, and the banner lists it with that reason. In a tab where you typed on other text in that note meanwhile, the editor keeps that typing instead. In a browser without BroadcastChannel, other tabs show the edit when they next load.
+- **After a reload**, the note opens read-only with your text, the same message and the same menu.
+- **Save as a copy** works as for a deleted notebook: choose a notebook in the **Notebook for the copy** menu, which never offers the read-only one, then select **Save as a copy**. It needs a connection.
+- **When the owner gives write access back**, the note's editor saves your text once the list shows the notebook writable again, if the note is open then or when you next open it. With the note open in several tabs of this browser, each one sends it: one of them saves it, and the others find it saved if they hold the same text. It does not when a **Save as a copy** of the text may already have reached the server: then it waits for you to edit the text or save it as a copy. **Retry** in the banner sends it too. Either way it is saved only if the note has not changed since you edited it.
+- **An edit kept this way by an earlier version of the web app** is listed in the banner with the same reason, but the editor does not show it yet. Select **Retry**: while the notebook is still read-only, the edit then comes back in the editor.
+- **Discard** in the banner deletes your edit from this browser. The note keeps the text the server has.
 
 ## Preview Markdown
 
@@ -345,7 +357,7 @@ Reloading the web app while offline opens the app ([Offline](./apps/web.md#offli
 
 Share a notebook from **Settings → Sharing**: select **+ Share**, enter the other person's username or email address, choose an access level, tick the notebooks to share, and compare fingerprints before the invitations are sent. Select a shared notebook there to change someone's access, remove them, or cancel a pending invitation. An invitation sent to you appears at the top of the page; select **Review** to compare the sender's fingerprint before you accept. Members see the same notebook, end-to-end encrypted to the public keys you confirm. Before you share or accept, compare security fingerprints with each person over a separate channel, such as in person or on a call. The server supplies usernames and keys, so an unverified fingerprint gives no assurance about who receives access.
 
-Read-only members can read notes but cannot change them. Only an admin can delete a shared notebook; a self-hosted SilentSuite server enforces this from v0.5.22-beta (see [Delete a Notebook](#delete-a-notebook)). See also [what happens when you remove a member](./collections.md#removing-a-member).
+Read-only members can read notes but cannot change them. For text a member typed before the change, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). Only an admin can delete a shared notebook; a self-hosted SilentSuite server enforces this from v0.5.22-beta (see [Delete a Notebook](#delete-a-notebook)). See also [what happens when you remove a member](./collections.md#removing-a-member).
 
 ## Export
 

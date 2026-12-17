@@ -154,7 +154,9 @@ afterEach(() => {
 })
 
 describe('a notebook row "+" on the Notes page', () => {
-  it.each(['personal', 'work'])('checks the Free limit per row with %s selected', async (activeId) => {
+  it.each([
+    ['personal', 'row'], ['work', 'row'], ['personal', 'picker'], ['work', 'picker'],
+  ] as const)('checks the Free limit with %s selected via the %s', async (activeId, entry) => {
     Object.assign(storeMock.authState, { hostedPlan: 'free' })
     storeMock.noteState.notes = Array.from({ length: 10 }, (_, index) => note('owned-' + index))
     useFreeSelection.setState({
@@ -168,7 +170,18 @@ describe('a notebook row "+" on the Notes page', () => {
       expect(newNoteButton().disabled).toBe(activeId === PERSONAL.id)
       expect(rowButton('Personal')).toBeDisabled()
       expect(rowButton('Work')).toBeEnabled()
-      await act(async () => { fireEvent.click(rowButton('Work')) })
+      if (entry === 'picker') {
+        fireEvent.click(screen.getByRole('button', { name: /^Choose the notebook for a new note/ }))
+        const owned = screen.getByRole('option', { name: /Personal/ })
+        expect(owned).toHaveAttribute('aria-disabled', 'true')
+        expect(owned).toHaveTextContent('10-note limit reached')
+        fireEvent.click(owned)
+        fireEvent.keyDown(owned, { key: 'Enter' })
+        expect(storeMock.noteState.createNote).not.toHaveBeenCalled()
+        await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Work/ })) })
+      } else {
+        await act(async () => { fireEvent.click(rowButton('Work')) })
+      }
       expect(storeMock.noteState.createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: WORK.id })
     } finally {
       view.unmount()

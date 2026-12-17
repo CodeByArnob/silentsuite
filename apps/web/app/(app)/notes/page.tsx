@@ -1563,6 +1563,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           <NewNoteButton
             mainRef={newNoteRef}
             canCreate={canCreateNote}
+            atLimitFor={atLimitFor}
             loading={isLoading}
             canWrite={canWrite}
             isOnline={isOnline}

@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import NotesPage from '../page'
 import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -177,6 +179,54 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('Free with ten owned notes', () => {
+  beforeEach(() => {
+    Object.assign(storeMock.authState, { hostedPlan: 'free' })
+    storeMock.noteState.notes = Array.from({ length: 10 }, (_, index) => note('owned-' + index))
+    useFreeSelection.setState({
+      epoch: getAccountEpoch(),
+      usage: {
+        revision: 1, storagePercent: 32, ownedCollections: [PERSONAL.id],
+        incomingCollections: [WORK.id], editableCollections: [PERSONAL.id, WORK.id],
+      },
+    })
+  })
+
+  afterEach(() => {
+    Object.assign(storeMock.authState, { hostedPlan: null })
+    useFreeSelection.setState(useFreeSelection.getInitialState())
+  })
+
+  it('keeps a blocked search open and lets the keyboard choose a shared notebook', async () => {
+    renderApp([PERSONAL, WORK])
+    expect(main()).toBeDisabled()
+    fireEvent.click(opener())
+    fireEvent.change(field(), { target: { value: 'Personal' } })
+    key(field(), 'Enter')
+    expect(storeMock.noteState.createNote).not.toHaveBeenCalled()
+    expect(option(/Personal/)).toHaveAttribute('aria-disabled', 'true')
+    expect(option(/Personal/)).toHaveTextContent('10-note limit reached')
+    expect(main()).toHaveAttribute('title', '10-note limit reached')
+
+    fireEvent.change(field(), { target: { value: '' } })
+    key(field(), 'ArrowDown')
+    expect(option(/Personal/)).toHaveFocus()
+    key(focused(), 'ArrowDown')
+    expect(option(/Work/)).toHaveFocus()
+    await act(async () => { key(focused(), 'Enter') })
+    expect(storeMock.noteState.createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: WORK.id })
+    expect(useNotebookStore.getState().activeListId).toBe(PERSONAL.id)
+    noDialog()
+  })
+
+  it('creates in a shared default from the main button', async () => {
+    renderApp([PERSONAL, WORK], WORK.id)
+    expect(main()).toBeEnabled()
+    await act(async () => { fireEvent.click(main()) })
+    expect(storeMock.noteState.createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: WORK.id })
+  })
 })
 
 describe('the two parts of New note', () => {

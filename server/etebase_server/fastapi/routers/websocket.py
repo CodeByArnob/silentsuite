@@ -17,9 +17,10 @@ from etebase_server.django.token_auth.models import AuthToken
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
-from ..dependencies import AuthData, build_item_queryset, get_collection_queryset
-from ..exceptions import NotSupported
+from ..dependencies import AuthData, build_item_queryset
+from ..exceptions import HttpError, NotSupported
 from ..msgpack import MsgpackRoute, msgpack_decode, msgpack_encode
 from ..redis import redisw
 from ..utils import BaseModel, permission_responses
@@ -105,7 +106,11 @@ def websocket_can_read(websocket: WebSocket, ticket: TicketInner) -> bool:
         Q(expiry__isnull=True) | Q(expiry__gte=timezone.now())
     ).exists():
         return False
-    return models.CollectionMember.objects.filter(user=user, collection__uid=ticket.req.collection).exists()
+    scoped = models.Collection.objects.filter(members__user=user, uid=ticket.req.collection)
+    try:
+        return hosted.accessible(scoped, user.pk).exists()
+    except HttpError:
+        return False
 
 
 async def verify_websocket_access(websocket: WebSocket, ticket: TicketInner) -> bool:
@@ -120,7 +125,7 @@ async def verify_websocket_access(websocket: WebSocket, ticket: TicketInner) -> 
 def get_websocket_collection(websocket: WebSocket, ticket: TicketInner, user: UserType):
     if not websocket_can_read(websocket, ticket):
         return None
-    return get_collection_queryset(user).filter(uid=ticket.req.collection).first()
+    return models.Collection.objects.filter(members__user=user, uid=ticket.req.collection).first()
 
 
 @sync_to_async

@@ -1,5 +1,7 @@
 'use client'
 
+import { FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
@@ -134,6 +136,7 @@ const REFUSAL_KEY = {
 } as const satisfies Record<NoteRefusal, string>
 
 const COPY_FAILURE_KEY = {
+  'note-limit': 'copyFailedNoteLimit',
   offline: 'copyFailedOffline',
   unconfirmed: 'copyFailedUnconfirmed',
   deleted: 'copyFailedDeleted',
@@ -1249,8 +1252,18 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [creating, setCreating] = useState(false)
   // The offline queue refuses a new note, so New note is off until there is a connection.
   // A notebook row's "+" names its notebook, so it needs no target of New note's own.
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  const selection = useFreeSelection()
+  const canDeleteSelected = canEditSelected || (free && canWrite && !editingPaused && !!selectedNote?.notebookId
+    && !!selection.usage?.ownedCollections.includes(selectedNote.notebookId)
+    && canWriteNotebook(notebookById.get(selectedNote.notebookId)))
+  // The toolbar and each notebook row can target different notebooks.
+  const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
+  const full = free && ownNotes(notes, usage).length >= FREE_NOTES
+  const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
+  const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
   const canStartNote = canWrite && isOnline && !isLoading && !creating
-  const canCreateNote = canStartNote && newNoteTarget !== undefined
+  const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
   // The choices of the split button's list.
   const writableNotebooks = useMemo(() => visibleNotebooks.filter(canWriteNotebook), [visibleNotebooks])
@@ -1282,7 +1295,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
 
   const handleCreate = useCallback(async (rowNotebookId?: string, fromList = false) => {
     const notebookId = rowNotebookId ?? newNoteTarget?.id
-    if (!notebookId || !canStartNote || createInFlight.current) return
+    if (!notebookId || !canStartNote || atLimitFor(notebookId) || createInFlight.current) return
     createInFlight.current = true
     setCreating(true)
     // A note in a hidden notebook is not listed, and would be deselected at once.
@@ -1327,13 +1340,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       createInFlight.current = false
       setCreating(false)
     }
-  }, [canStartNote, createNote, newNoteTarget, setSelectedId, t])
+  }, [atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
 
   useEffect(() => {
     if (!canStartNote) return
-    useNotebookNewNoteStore.setState({ createInNotebook: (notebookId) => void handleCreate(notebookId) })
-    return () => useNotebookNewNoteStore.setState({ createInNotebook: null })
-  }, [canStartNote, handleCreate])
+    useNotebookNewNoteStore.setState({ createInNotebook: (notebookId) => void handleCreate(notebookId), atLimitFor })
+    return () => useNotebookNewNoteStore.setState({ createInNotebook: null, atLimitFor: null })
+  }, [atLimitFor, canStartNote, handleCreate])
 
   // The moved note is a new Etebase item, so the selection follows its new id,
   // unless another note, or none, was opened while the move ran.
@@ -1550,6 +1563,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           <NewNoteButton
             mainRef={newNoteRef}
             canCreate={canCreateNote}
+            atLimitFor={atLimitFor}
             loading={isLoading}
             canWrite={canWrite}
             isOnline={isOnline}
@@ -1565,6 +1579,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
+      {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
           {isLoading ? (
@@ -1678,7 +1693,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               autoFocusTitle={selectedNote.id === newNoteId}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
-              onDelete={canEditSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
+              onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
             />

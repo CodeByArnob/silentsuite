@@ -47,6 +47,7 @@ interface NotebookPickerProps {
   heading: string
   /** The notebooks to choose from, in the order they are listed. */
   notebooks: Notebook[]
+  atLimitFor: (notebookId: string) => boolean
   /** The starred notebook. */
   defaultId: string
   /** The option marked as selected, which takes focus on open. */
@@ -68,7 +69,7 @@ interface NotebookPickerProps {
  * A searchable list of notebooks to choose one from: a find field and a single-select listbox
  * in a dialog. Focus sits on the options themselves, so opening it raises no on-screen keyboard.
  */
-export function NotebookPicker({ id, sheet, heading, notebooks, defaultId, selectedId, unavailable, initialFocus, openerRef, onChoose, onClose, onDismiss }: NotebookPickerProps) {
+export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defaultId, selectedId, unavailable, initialFocus, openerRef, onChoose, onClose, onDismiss }: NotebookPickerProps) {
   const t = useTranslations('Notes')
   const headingId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -183,7 +184,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, defaultId, selec
   }, [sheet, openerRef])
 
   const choose = (notebookId: string) => {
-    if (!unavailable) onChoose(notebookId)
+    if (!unavailable && !atLimitFor(notebookId)) onChoose(notebookId)
   }
 
   const onOptionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
@@ -290,7 +291,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, defaultId, selec
               }}
               role="option"
               aria-selected={notebook.id === selectedId}
-              aria-disabled={unavailable ? 'true' : undefined}
+              aria-disabled={unavailable || atLimitFor(notebook.id) ? 'true' : undefined}
               tabIndex={notebook.id === tabStopId ? 0 : -1}
               onClick={() => choose(notebook.id)}
               onKeyDown={(event) => onOptionKeyDown(event, index)}
@@ -306,7 +307,10 @@ export function NotebookPicker({ id, sheet, heading, notebooks, defaultId, selec
                 {notebook.id === selectedId && <Check className="h-4 w-4" />}
               </span>
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: notebook.color }} aria-hidden="true" />
-              <span className="min-w-0 flex-1 break-words">{notebook.name}</span>
+              <span className="min-w-0 flex-1 break-words">
+                {notebook.name}
+                {atLimitFor(notebook.id) && <span className="block text-xs">{t('noteLimitReached')}</span>}
+              </span>
               {notebook.id === defaultId && (
                 <>
                   <Star className="h-3 w-3 shrink-0 fill-current text-amber-700 dark:text-amber-400" aria-hidden="true" />

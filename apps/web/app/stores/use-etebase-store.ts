@@ -1,5 +1,7 @@
 'use client'
 
+import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
@@ -1790,6 +1792,7 @@ export async function reviseNoteCopyItem(prepared: any, content: string, meta: I
 
 /** What an upload of a prepared copy established (#1113 D1). */
 export type NoteCopyUpload =
+  | { kind: 'note-limit' }
   /** The copy exists on the server and is published here; title and content are the server's. */
   | { kind: 'copied'; item: any; revision: string | null; title: string; content: string }
   /** The copy's UID holds a tombstone: it landed and was deleted, so a new copy needs a new UID. */
@@ -1819,6 +1822,40 @@ async function readNotebookFresh(core: typeof import('@silentsuite/core'), accou
   const read = await core.getCollection(account, notebookUid)
   if (read?.uid !== notebookUid) throw new Error('A notebook read answered for another notebook')
   return read
+}
+
+// Only the client knows which items are notes. Count against a fresh
+// notebook and submit its stoken so two devices cannot both take slot ten.
+async function commitNewNotes(
+  core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void,
+) {
+  assertGuard()
+  if (useAuthStore.getState().hostedPlan !== 'free') return manager.transaction(items, [notebook.item])
+  const usage = currentUsage()
+  if (!usage || !usage.editableCollections.includes(notebook.uid) || !notebook.stoken) {
+    throw new ReplayNotConfirmedError('Waiting for current notebook access.')
+  }
+  if (usage.incomingCollections.includes(notebook.uid)) return manager.transaction(items, [notebook.item])
+  const ids = new Set<string>(items.map(item => item.uid))
+  const state = useEtebaseStore.getState()
+  for (const [id, type] of state.itemTypeMap) {
+    const owner = state.itemCollectionMap.get(id)
+    if (type === 'notes' && owner && owner !== notebook.uid && usage.ownedCollections.includes(owner)) ids.add(id)
+  }
+  let stoken: string | undefined
+  const next = nextItemPageStoken()
+  for (;;) {
+    const page = await manager.list({ stoken, limit: FREE_NOTES + 1 })
+    assertGuard()
+    for (const item of page.data) {
+      if (!item.isDeleted && core.isMarkdownNoteItem(item.getMeta())) ids.add(item.uid)
+    }
+    if (ids.size > FREE_NOTES) throw new ReplayNotConfirmedError('Free note allowance reached.', 'note-limit')
+    if (page.done) break
+    stoken = next(page)
+  }
+  if (currentUsage()?.revision !== usage.revision) throw new ReplayNotConfirmedError('Notebook choice changed.')
+  await manager.transaction(items, [notebook.item], { stoken: notebook.stoken })
 }
 
 /**
@@ -1866,7 +1903,7 @@ async function createNoteInLiveNotebook(
     assertGuard()
     try {
       // Depends on the notebook as read, so a delete that lands first is refused (409).
-      await manager.transaction([item], [asRead.item])
+      await commitNewNotes(core, manager, asRead, [item], assertGuard)
       return item
     } catch (err) {
       if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err
@@ -1933,11 +1970,12 @@ export async function uploadNoteCopyItem(collectionUid: string, prepared: any, o
       clone.encryptedItem.lastEtag = null
       // Depends on the notebook as read, so a delete that lands first is refused (409). The copy
       // was prepared with, and goes to, the notebook object already held.
-      await account.getCollectionManager().getItemManager(collection).transaction([clone], [notebook.item])
+      await commitNewNotes(core, account.getCollectionManager().getItemManager(collection), notebook, [clone], assertGuard)
       assertGuard()
       committed = clone
     } catch (err) {
       if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+      if (err instanceof ReplayNotConfirmedError && err.reason === 'note-limit') return { kind: 'note-limit' }
       if (sdkErrorNamed(err, 'PermissionDeniedError')) return { kind: 'refused' }
       if (!sdkErrorNamed(err, 'ConflictError')) {
         logger.warn('[etebase-store] Note copy upload not confirmed', getSafeErrorDetails(err))
@@ -3074,6 +3112,36 @@ function collectionItemNoun(type: CollectionTypeKey): string {
   return 'contacts'
 }
 
+async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAccountGuard, replay = false) {
+  const usage = currentUsage()
+  if (usage?.incomingCollections.includes(uid)) return true
+  const { useNoteStore } = await import('./use-note-store')
+  const entries = replay ? [] : await getQueuedMutations(guard)
+  const state = useEtebaseStore.getState()
+  assertOfflineQueueAccountGuard(guard, state)
+  if (state.domainLoadState.notes !== 'loaded') return false
+  const ids = new Set(ownNotes(useNoteStore.getState().notes, usage).map(note => note.id))
+  // A replayed create is in the SDK cache before the Notes view refreshes.
+  for (const [id, type] of state.itemTypeMap) {
+    if (type === 'notes' && !usage?.incomingCollections.includes(state.itemCollectionMap.get(id) ?? '')) ids.add(id)
+  }
+  for (const entry of entries) {
+    if (entry.type === 'create' && entry.collectionType === 'notes'
+      && !usage?.incomingCollections.includes(entry.collectionUid ?? '')) ids.add(entry.confirmedTargetUid ?? entry.tempId ?? entry.id)
+  }
+  return ids.size + count <= FREE_NOTES
+}
+
+function freeLimit(message: string) {
+  showErrorToast(message + ' See your plan in Settings.')
+}
+
+function paused(uid?: string) {
+  if (useAuthStore.getState().hostedPlan !== 'free' || !collectionPaused(uid)) return false
+  freeLimit('Choose this collection to edit it on Free.')
+  return true
+}
+
 function collectionDisplayName(type: CollectionTypeKey): string {
   if (type === 'calendar') return 'calendar'
   if (type === 'tasks') return 'task list'
@@ -3753,6 +3821,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         cacheIsThisAccounts = true
         await cacheEnsureEncryptedEnvelope(accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
+        const auth = useAuthStore.getState()
+        if (auth.hostedPlan === 'free' && auth.isDegraded()) {
+          await restoreFreeChoices(accountFingerprint, accountEpoch).catch(() => undefined)
+          assertCurrentAccountEpoch(accountEpoch)
+        }
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
@@ -4132,7 +4205,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   createCollection: async (type: CollectionTypeKey, name: string, color?: string, options?: { suppressErrorToast?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
-    const { account, syncEngine } = get()
+    const { account, syncEngine, collections: existing } = get()
+    if (type !== 'preferences' && useAuthStore.getState().hostedPlan === 'free') {
+      const usage = currentUsage()
+      const owned = existing[type].filter(c => usage?.ownedCollections.includes(c.uid) ?? c.accessLevel === 1)
+      if (owned.length === 1 && type === 'calendar' && usage
+        && isMarkedBirthdayCalendar(owned[0].uid, accountEpoch, get().accountFingerprint)) {
+        // The server cannot recognise a generated calendar. Release its slot
+        // without deleting it, then create the personal calendar normally.
+        if (usage.editableCollections.includes(owned[0].uid)) {
+          const { loadUsage } = await import('@/app/lib/hosted-plan-api')
+          if (!isCurrentAccountEpoch(accountEpoch) || !await loadUsage(owned[0].uid, true)) return null
+        }
+      } else if (owned.length) {
+        freeLimit('Free includes one ' + collectionDisplayName(type) + '. Upgrade to Premium to add another.')
+        return null
+      }
+    }
     if (!account) {
       logger.warn('[etebase-store] Cannot create collection: no account')
       return null
@@ -4250,6 +4339,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   updateCollectionMeta: async (type: CollectionTypeKey, collectionUid: string, updates: CollectionMetaUpdates) => {
+    if (paused(collectionUid)) return false
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
     const { account, collections, accountFingerprint } = get()
@@ -4580,6 +4670,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   acceptInvitation: async (view: IncomingInvitationView, displayedFingerprint: string) => {
+    if (useAuthStore.getState().hostedPlan === 'free' && currentUsage()?.incomingCollections.length) {
+      freeLimit('Free includes one incoming share. Upgrade to Premium to accept more.')
+      return false
+    }
     const binding = incomingInvitationBindings.get(view)
     if (
       !binding || binding.used || !binding.confirmedFromPubkey
@@ -4649,6 +4743,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const notesAccess = captureAndroidNotesAccess(type)
     const { account, collections, accountFingerprint } = get()
     const collection = findExactSharingCollection(collections, type, collectionUid)
+    if (useAuthStore.getState().hostedPlan === 'free') {
+      freeLimit('Inviting others requires Premium.')
+      return null
+    }
     const recipient = username.trim()
     if (!account || !collection || !recipient) {
       logger.warn(`[etebase-store] Cannot prepare ${type} invite: missing account, exact collection, or username`)
@@ -4682,6 +4780,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const binding = pendingInviteBindings.get(pending)
     // Single-use: the token is spent before any await, so a second confirm can never dispatch.
     pendingInviteBindings.delete(pending)
+    if (useAuthStore.getState().hostedPlan === 'free') return false
     if (!binding) {
       logger.warn('[etebase-store] Cannot send invite: confirmation is unknown, discarded, or already used')
       return false
@@ -5023,6 +5122,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       throw new ReplayNotConfirmedError('Connected calendars require an encrypted provider operation.')
     }
 
+    if (entry.type !== 'delete' && useAuthStore.getState().hostedPlan === 'free'
+      && (collectionPaused(entry.collectionUid) || collectionPaused(entry.targetCollectionUid))) {
+      throw new ReplayNotConfirmedError('Choose this collection in Settings to resume syncing.')
+    }
+    if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free' && entry.type !== 'delete') {
+      if (!currentUsage()) throw new ReplayNotConfirmedError('Waiting for notebook choices.')
+      if (entry.itemUid && !entry.confirmedTargetUid) {
+        const { useNoteStore } = await import('./use-note-store')
+        assertOfflineQueueAccountGuard(guard, get())
+        const notes = useNoteStore.getState()
+        const note = notes.notes.find(row => row.id === entry.itemUid)
+        if (note && !notes.canWriteNote(note)) throw new ReplayNotConfirmedError('Waiting for note selection.')
+      }
+    }
     const resumed = get().offlineReplayBlocked === false
     if (resumed) {
       for (const uid of [entry.collectionUid, entry.targetCollectionUid]) {
@@ -5166,14 +5279,31 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
     }
 
+    const replayCreate = async (target: any, content: string) => {
+      if (entry.collectionType !== 'notes' || useAuthStore.getState().hostedPlan !== 'free') {
+        return core.createItem(account, target, content, undefined, ...beforeDispatch)
+      }
+      try {
+        return await createNoteInLiveNotebook(core, account, target, content, undefined,
+          () => assertOfflineQueueAccountGuard(guard, get()), guard.accountEpoch)
+      } catch (error) {
+        if (sdkErrorNamed(error, 'ConflictError')) throw new ReplayNotConfirmedError('Notebook changed during replay.')
+        throw error
+      }
+    }
+
     switch (entry.type) {
       case 'create': {
         if (typeof entry.content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
         const collection = requireCollection(entry.collectionUid, 'target')
         let created = await findRemoteItem(collection, entry.content, entry.confirmedTargetUid)
         if (!created) {
+          if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+            && !await canAddFreeNotes(collection.uid, 1, guard, true)) {
+            throw new ReplayNotConfirmedError('Free note allowance reached. Your change remains queued.')
+          }
           assertOfflineQueueAccountGuard(guard, get())
-          created = await core.createItem(account, collection, entry.content, undefined, ...beforeDispatch)
+          created = await replayCreate(collection, entry.content)
         }
         const createdUid = created?.uid
         if (!createdUid) throw new ReplayNotConfirmedError('Replay create did not return a server UID')
@@ -5443,7 +5573,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let targetItem = await findRemoteItem(targetCollection, entry.content, entry.confirmedTargetUid)
         if (!targetItem) {
           assertOfflineQueueAccountGuard(guard, get())
-          targetItem = await core.createItem(account, targetCollection, entry.content, undefined, ...beforeDispatch)
+          targetItem = await replayCreate(targetCollection, entry.content)
         }
         const targetItemUid = targetItem?.uid
         if (!targetItemUid) throw new ReplayNotConfirmedError('Replay move create did not return a server UID')
@@ -5472,6 +5602,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const collection = resolveCollection(collections, type, retry?.collectionUid ?? collectionUid)
     if (!collection) {
       logger.warn(`[etebase-store] Cannot create item: no ${type} collection`)
+      return null
+    }
+    if (paused(collection.uid)) return null
+    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+      && !await canAddFreeNotes(collection.uid, 1, offlineQueueGuard)) {
+      freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
       return null
     }
     if (contactAttempt && !canWriteCollection(collection)) return null
@@ -5611,6 +5747,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   createItemsBatch: async (type: CollectionTypeKey, contents: { content: string; tempId: string }[], collectionUid?: string, onCommitted?: (tempId: string, item: any) => void, options?: { fileImport?: FileImportUpload; report?: ImportFacts }) => {
+    if (paused(resolveCollection(get().collections, type, collectionUid)?.uid)) return contents.map(() => null)
     if (options?.fileImport) return createItemsForFileImport(get, set, type, contents, collectionUid, onCommitted, options.fileImport, options.report)
     const report = options?.report
     const accountEpoch = getAccountEpoch()
@@ -5620,6 +5757,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const collection = resolveCollection(collections, type, collectionUid)
     if (!collection) {
       logger.warn(`[etebase-store] Cannot create items: no ${type} collection`)
+      return contents.map(() => null)
+    }
+
+    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+      && !await canAddFreeNotes(collection.uid, contents.length, offlineQueueGuard)) {
+      freeLimit('Free includes up to 10 notes. Choose fewer notes or upgrade to Premium.')
       return contents.map(() => null)
     }
 
@@ -5682,7 +5825,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         while (attempt < MAX_BATCH_RETRIES) {
           try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-            await itemManager.batch(batch)
+            if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free') {
+              const notebook = await readNotebookFresh(core, account, collection.uid)
+              await commitNewNotes(core, itemManager, notebook, batch,
+                () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()))
+            } else {
+              await itemManager.batch(batch)
+            }
             assertCurrentAccountEpoch(accountEpoch)
             succeeded = true
             lastSuccessfulItemIndex = i + batch.length - 1
@@ -5779,6 +5928,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   updateItem: async (type: CollectionTypeKey, itemUid: string, content: string, options) => {
+    if (paused(get().itemCollectionMap.get(itemUid) ?? options?.collectionUid)) {
+      options?.onRefused?.()
+      return false
+    }
     // Sealed-intent note saves dispatch only at their captured editing base (#744 §7).
     if (options?.sealIntent === 'note') {
       if (type !== 'notes') {
@@ -5996,6 +6149,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   },
 
   moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+    if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
     const { account, collections, itemCache, itemCollectionMap, accountFingerprint } = get()
@@ -6052,7 +6206,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         for (let sends = 1; ; sends++) {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           try {
-            await targetManager.transaction([created], [target.item])
+            await commitNewNotes(core, targetManager, target, [created],
+              () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()))
             break
           } catch (err) {
             if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err

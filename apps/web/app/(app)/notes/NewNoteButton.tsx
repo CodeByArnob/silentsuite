@@ -25,6 +25,7 @@ interface NewNoteButtonProps {
   target: Notebook | undefined
   /** The shown, writable notebooks in the sidebar's order: the list's choices. */
   notebooks: Notebook[]
+  atLimitFor: (notebookId: string) => boolean
   /** The starred notebook. */
   defaultId: string
   /** The offline banner, read out as part of the button's description while offline. */
@@ -40,7 +41,7 @@ interface NewNoteButtonProps {
  * New note in two parts: one creates a note where New note's rule says, the other names that
  * notebook and opens a list of the writable ones, where a choice creates one note there.
  */
-export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost }: NewNoteButtonProps) {
+export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
   const pickerId = useId()
@@ -55,8 +56,9 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
   const describedBy = [targetText ? targetId : null, canWrite && !isOnline ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
   const offReason = !canWrite ? t('subscriptionRequired')
     : !isOnline ? t('newNoteOffline')
-      : !target && !loading ? t('noWritableNotebook')
-        : undefined
+      : target && atLimitFor(target.id) ? t('noteLimitReached')
+        : !target && !loading ? t('noWritableNotebook')
+          : undefined
 
   // The notebook part: not there without a notebook it could offer, except while that is not yet known.
   const showPart = canWrite && (loading || target !== undefined)
@@ -164,6 +166,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
           sheet={picker.sheet}
           heading={t('newNoteInHeading')}
           notebooks={notebooks}
+          atLimitFor={atLimitFor}
           defaultId={defaultId}
           selectedId={target?.id}
           unavailable={!isOnline ? t('newNoteOffline') : undefined}

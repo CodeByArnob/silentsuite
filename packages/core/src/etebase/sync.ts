@@ -134,6 +134,8 @@ export class SyncEngine {
   private activeReads = 0;
   private readonly waitingReads: (() => void)[] = [];
   private activePoll?: Promise<PollResult>;
+  private pollsStarted = 0;
+  private lastPollAt = -Infinity;
   private reconnectAttempt = 0;
   private isDestroyed = false;
   private paused = false;
@@ -157,6 +159,7 @@ export class SyncEngine {
    */
   async start(account: Etebase.Account, onInitialResult?: (success: boolean) => void): Promise<void> {
     this.account = account;
+    this.lastPollAt = -Infinity;
     // A deferred first read has no settled poll to restore. Keep manual sync available.
     this.settledStatus = 'synced';
     this.isDestroyed = false;
@@ -263,6 +266,34 @@ export class SyncEngine {
     await this.runSyncCycle(onRefreshResult ?? this.onPollResult);
   }
 
+  /** A later timer poll can cover a foreground wake while discovery is still running. */
+  get pollGeneration(): number { return this.pollsStarted; }
+
+  /** A foreground wake replaces the timer tick. Only an explicit Retry may bypass read holds. */
+  async syncOnReturn(onRefreshResult?: (success: boolean) => void): Promise<void> {
+    if (!this.account || !this.canCatchUp()) return;
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    await this.runSyncCycle(onRefreshResult ?? this.onPollResult, true);
+  }
+
+  /** Decide freshness at return time. A read already underway may miss a later edit. */
+  async waitForStalePoll(): Promise<boolean> {
+    if (this.isDestroyed || this.paused || !this.account ||
+        Date.now() - this.lastPollAt < this.options.pollIntervalMs) return false;
+    const poll = this.activePoll;
+    if (poll && await poll.catch(() => false) === false) return false;
+    return this.canCatchUp();
+  }
+
+  /** Recheck after waiting for other work. Leave failures to the retry timer. */
+  canCatchUp(): boolean {
+    return !this.isDestroyed && !this.paused && !this.activePoll && !this.reconnectAttempt &&
+      (this.consumer?.active?.() ?? true);
+  }
+
   private async runSyncCycle(observer?: (success: boolean) => void, scheduled = false): Promise<PollResult> {
     if (!this.account || this.isDestroyed || this.paused) return 'deferred';
     this.setStatus('syncing');
@@ -272,6 +303,7 @@ export class SyncEngine {
       if (!this.isDestroyed && !this.paused) {
         if (success === 'deferred') this.setStatus(this.settledStatus, true);
         else {
+          this.lastPollAt = Date.now();
           // Retaining complete local coverage does not make a failed poll fresh.
           this.setStatus(!success && this.consumer?.accepted ? 'error' : 'synced');
           this.reconnectAttempt = 0;
@@ -383,6 +415,7 @@ export class SyncEngine {
 
   private syncAll(scheduled: boolean): Promise<PollResult> {
     if (!this.activePoll) {
+      this.pollsStarted++;
       this.activePoll = this.runCollections(scheduled).finally(() => { this.activePoll = undefined; });
     }
     return this.activePoll;

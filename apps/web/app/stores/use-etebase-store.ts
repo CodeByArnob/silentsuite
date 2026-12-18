@@ -72,6 +72,7 @@ import {
   sealedPayloadDigest as cacheSealedPayloadDigest,
 } from '@/app/lib/data-cache'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
+import { markDisplayOnlyNotebook, recordNotebookListSource } from '@/app/lib/display-only-notebooks'
 import { RestoreDiagnosticsRecorder, classifySessionPersistence } from '@/app/lib/sync-restore-diagnostics'
 import {
   AccountBoundaryChangedError,
@@ -3092,6 +3093,7 @@ async function hydrateListStores(
       accessLevel: getCollectionAccessLevel(collection),
     })),
   )
+  if (!only || only === 'notes') recordNotebookListSource(collections.notes)
   if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
@@ -4107,6 +4109,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             const localCollections = snapshot.collections.map(({ collection, items }) => {
               // Restore for display only. Online discovery supplies current permissions.
               collection.encryptedCollection.accessLevel = 0
+              if (key === 'notes') markDisplayOnlyNotebook(collection)
               for (const item of items) {
                 if (key === 'notes' && !core.isMarkdownNoteItem(item.getMeta())) continue
                 maps.itemCache.set(item.uid, item)

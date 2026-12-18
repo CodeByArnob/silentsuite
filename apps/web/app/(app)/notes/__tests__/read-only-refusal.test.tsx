@@ -11,6 +11,7 @@ import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
+import { markDisplayOnlyNotebook, recordNotebookListSource } from '@/app/lib/display-only-notebooks'
 
 // The harness is page.test.tsx's: the stores are mocked, so a save is refused only where a test
 // says so. The owner of a shared notebook made it read-only for this account: the editor says so,
@@ -54,6 +55,11 @@ const storeMock = vi.hoisted(() => ({
   notebookState: {
     lists: [] as Notebook[],
     activeListId: 'all',
+    // The notebooks the list is narrowed to (#1545): none here, so it shows every notebook.
+    narrowedListIds: [] as string[],
+    toggleNarrowed: () => {},
+    addToNarrowing: () => {},
+    clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
   authState: { canWrite: vi.fn(() => true) },
@@ -211,6 +217,7 @@ function inWebKitTab() {
 describe('a note whose notebook this account can no longer edit', () => {
   beforeEach(() => {
     vi.stubGlobal('Worker', OkWorker)
+    recordNotebookListSource([])
     clearNotePreviewVerdict()
     localStorage.clear()
     useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
@@ -291,6 +298,21 @@ describe('a note whose notebook this account can no longer edit', () => {
     fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
     expect(within(notice()).getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
     expect(screen.queryByRole('link', { name: /report/i })).not.toBeInTheDocument()
+  })
+
+  it('U3: a list restored from the offline copy, before the server answered, does not read a notebook as read-only', async () => {
+    // The offline copy lists every notebook at access level 0 until discovery answers.
+    const restored = { uid: SHARED.id, accessLevel: 0 }
+    markDisplayOnlyNotebook(restored)
+    recordNotebookListSource([restored])
+    loaded([readOnly(SHARED), OWN])
+    holdText('error')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(screen.queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
   })
 
   it('U3: says how to get a notebook for the copy when no other one can take it', async () => {

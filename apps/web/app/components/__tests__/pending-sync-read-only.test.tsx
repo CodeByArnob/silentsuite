@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '../../../messages/en.json'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { markDisplayOnlyNotebook } from '@/app/lib/display-only-notebooks'
 
 // A held note record whose notebook the list shows read-only for this account says so. The reason
 // comes from the notebook as listed, as for a deleted one; the record's body is never read.
@@ -61,6 +62,16 @@ describe('PendingSyncBanner, note text held because its notebook turned read-onl
       { uid: 'read-only', accessLevel: 0 },
       { uid: 'writable', accessLevel: 2 },
     ]
+  })
+
+  it('U6: a list restored from the offline copy, before the server answered, names no notebook read-only', async () => {
+    // The offline copy lists every notebook at access level 0 until discovery answers.
+    markDisplayOnlyNotebook(etebaseState.collections.notes[0])
+    queue.records = [heldRecord('notes', 'retry-exhausted', 'read-only')]
+    renderWithIntl(<PendingSyncBanner />)
+
+    expect(await screen.findByText(heldRetryExhausted)).toBeInTheDocument()
+    expect(screen.queryByText(heldReadOnly)).not.toBeInTheDocument()
   })
 
   it('U6: names the read-only notebook as the reason for a held note edit kept after its save was refused', async () => {

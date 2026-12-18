@@ -1,6 +1,7 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { markDisplayOnlyNotebook, recordNotebookListSource } from '@/app/lib/display-only-notebooks'
 import { _resetForTests as resetOfflineQueue, getAll, getHeldCount, getPendingCount } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 
@@ -65,6 +66,7 @@ describe('a note save refused because this account can no longer edit its notebo
     else delete (globalThis.navigator as any).onLine
     resetNoteLifecycle()
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    recordNotebookListSource([])
     useNoteStore.setState({ notes: [] })
   })
 
@@ -325,6 +327,35 @@ describe('a note save refused because this account can no longer edit its notebo
     expect(saved).toBe(false)
     expect(refusedWith).toBe('read-only')
     expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+  })
+
+  it('T4: a list restored from the offline copy, before the server answered, refuses nothing as read-only', async () => {
+    const { shared, own, item, base } = await openSharedNote()
+    // The offline copy lists every notebook at access level 0 until discovery answers.
+    listNotebooks(shared, own, 0)
+    const { collections } = useEtebaseStore.getState()
+    markDisplayOnlyNotebook(collections.notes.find((collection: { uid: string }) => collection.uid === shared.uid))
+    // The notebook list was built from those collections; discovery may already have replaced them.
+    recordNotebookListSource(collections.notes)
+    useEtebaseStore.setState({ collections: { ...collections, notes: [] } })
+
+    const { saved, refusedWith } = await editorSave(item.uid, base)
+
+    expect(server.requests).toEqual([])
+    expect(saved).toBe(false)
+    expect(refusedWith).toBeNull()
+  })
+
+  it('T4: a list from the server still refuses as read-only while a later discovery with the offline copy runs', async () => {
+    const { shared, own, item, base } = await openSharedNote()
+    listNotebooks(shared, own, 0)
+    // A full discovery with the offline copy attached sets this until it succeeds, and a failed one leaves it.
+    useEtebaseStore.setState({ offlineReplayBlocked: true })
+
+    const { refusedWith } = await editorSave(item.uid, base)
+
+    expect(server.requests).toEqual([])
+    expect(refusedWith).toBe('read-only')
   })
 
   it('T5: reads the notebook list again after the refusal, so the note turns read-only without a sync', async () => {

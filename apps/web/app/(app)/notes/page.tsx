@@ -65,6 +65,7 @@ import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { useWebKitStorageCap } from './webkit-storage'
+import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
 
 // The editor runs in the browser only. CodeMirror reads document.documentElement at load,
 // and on the server Etebase's React Native shim sets global.document = {}, so loading it
@@ -1317,7 +1318,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const notesLoaded = useEtebaseStore((s) => s.domainLoadState.notes === 'loaded')
   const selectedNotebookGone = notesLoaded && selectedNote?.notebookId !== undefined && !notebookById.has(selectedNote.notebookId)
   // A note listed in a notebook this account may only read: its owner made it read-only.
-  const selectedNotebookReadOnly = selectedNote?.notebookId !== undefined && notebookById.get(selectedNote.notebookId)?.accessLevel === 0
+  // Not a list entry built from the offline copy: it lists every notebook at access level 0, which is
+  // not the owner's choice (display-only-notebooks.ts). The page renders again as that list is rebuilt.
+  const selectedNotebookReadOnly = !notebookListedFromCopy(selectedNote?.notebookId) && selectedNote?.notebookId !== undefined && notebookById.get(selectedNote.notebookId)?.accessLevel === 0
   // Save as a copy goes to the note's own notebook while it is writable. Once that is gone, found
   // deleted or read-only, it goes to a shown, writable notebook the user chooses.
   const copyTargets = useMemo(

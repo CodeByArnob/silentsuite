@@ -32,6 +32,7 @@ import {
   type SealedEditingBase,
   type SealedNoteCopy,
 } from '@/app/stores/use-etebase-store'
+import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { AccountBoundaryChangedError, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -1961,9 +1962,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const existing = get().notes.find((n) => n.id === id)
       if (!existing || !get().canWriteNote(existing)) {
         // A note listed in a notebook this account may only read is refused for that reason, with
-        // nothing sent, so its text waits as text refused as read-only does.
+        // nothing sent, so its text waits as text refused as read-only does. Not a list entry built from
+        // the offline copy, which lists every notebook at level 0 (display-only-notebooks.ts).
         const listed = existing && useNotebookStore.getState().lists.find((list) => list.id === existing.notebookId)
-        if (capture && androidDomainCanWrite('notes') && listed?.accessLevel === 0) capture.onRefused?.('read-only')
+        if (capture && androidDomainCanWrite('notes') && !notebookListedFromCopy(listed?.id) && listed?.accessLevel === 0) capture.onRefused?.('read-only')
         return false
       }
 

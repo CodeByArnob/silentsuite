@@ -27,6 +27,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChangesStore } from '@/app/lib/kept-changes'
 import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
+import { isDisplayOnlyNotebook } from '@/app/lib/display-only-notebooks'
 
 type HeldReason = NonNullable<QueueEntry['held']>
 
@@ -267,8 +268,9 @@ export function PendingSyncBanner() {
     if (notice.held === 'retry-exhausted' && notebookGone) return HELD_TEXT['target-missing']
     // Note text held because this account can no longer edit its notebook (its owner made it
     // read-only) is kept as 'retry-exhausted' too: the row says so, from the notebook as listed.
+    // Not a notebook the offline copy lists until the server's replaces it: it lists every one at level 0.
     const notebookReadOnly = notice.collectionType === 'notes'
-      && notebooks.some((notebook) => notebook.uid === notice.collectionUid && notebook.accessLevel === READ_ONLY_ACCESS_LEVEL)
+      && notebooks.some((notebook) => notebook.uid === notice.collectionUid && notebook.accessLevel === READ_ONLY_ACCESS_LEVEL && !isDisplayOnlyNotebook(notebook))
     if (notice.held === 'retry-exhausted' && notebookReadOnly) return 'heldReadOnly'
     return HELD_TEXT[notice.held!]
   }

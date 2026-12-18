@@ -699,7 +699,7 @@ function StepCreateAccount({
             aria-invalid={invalidCode} aria-describedby="signup-invite-help" />
           <p id="signup-invite-help" className="text-xs text-[rgb(var(--muted))]">
             {invalidCode ? 'Enter all 16 characters, using letters A–Z and digits 2–7, or clear the field.'
-              : 'Use a friend’s code to get 30 extra days after your first annual payment.'}
+              : 'Enter the 16-character code from your invitation.'}
           </p>
         </div>}
 
@@ -1568,6 +1568,12 @@ function StepAdminInfo({ serverUrl, onNext }: { serverUrl: string; onNext: () =>
 
 type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'admin' | 'paidAccount' | 'vault'
 
+const STEPS_SIGNUP = [
+  { key: 'account', label: 'Email', number: 1 },
+  { key: 'verify', label: 'Confirm email', number: 2 },
+  { key: 'verifiedAccount', label: 'Password', number: 3 },
+]
+
 const STEPS_HOSTED = [
   { key: 'account' as const, label: 'Email', number: 1 },
   { key: 'verifiedAccount' as const, label: 'Password', number: 2 },
@@ -1582,7 +1588,7 @@ const STEPS_SELFHOST = [
   { key: 'vault' as const, label: 'Setup', number: 4 },
 ]
 
-function ProgressStepper({ currentStep, steps }: { currentStep: Step; steps: readonly { key: string; label: string; number: number }[] }) {
+function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify'; steps: readonly { key: string; label: string; number: number }[] }) {
   const currentIndex = steps.findIndex((s) => s.key === currentStep)
 
   return (
@@ -1735,6 +1741,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [signupOptions, setSignupOptions] = useState<SignupOptions | null>({ available: false })
   const freeAvailable = signupOptions?.available ?? null
   const [freeSignup, setFreeSignup] = useState(false)
+  const [premiumSelected, setPremiumSelected] = useState(false)
+  const canChoose = freeAvailable === true && signupOptions?.premiumUpfront === true
   const [annualOffer, setAnnualOffer] = useState<AnnualOfferResponse | null>(null)
   const [annualOfferRequestId, setAnnualOfferRequestId] = useState<string | null>(null)
   const [pendingAnnualClaim, setPendingAnnualClaim] = useState<PendingAnnualClaim | null>(null)
@@ -1888,8 +1896,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }, [])
 
   useEffect(() => {
+    // Free setup reuses the mutation checkpoint without showing a plan.
+    if (freeSignup && step === 'plan') return
     recordSignupStep(signupStepFor({ step, awaitingEmailProof, usingSelfHostedServer }))
-  }, [awaitingEmailProof, recordSignupStep, step, usingSelfHostedServer])
+  }, [awaitingEmailProof, freeSignup, recordSignupStep, step, usingSelfHostedServer])
 
   useEffect(() => {
     setReturnTo(normalizeSignupReturnTo(new URLSearchParams(window.location.search).get('return_to')))
@@ -1963,6 +1973,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setAnnualOffer(offer)
       setSignupOptions(options)
       setFreeSignup(false)
+      setPremiumSelected(false)
+      setNoCardAcknowledged(false)
       setAnnualOfferRequestId(context.requestId)
       setRecoveredSignupEmail(context.email)
       setWantsProductUpdates(context.wantsProductUpdates)
@@ -2223,20 +2235,36 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setStep('vault')
   }, [])
 
-  const handleVerifiedAccountComplete = useCallback(async (data: PaidAccountFormData, premium = false) => {
+  // The password screen can also be reached after an existing-account error.
+  // A reserved checkout still belongs to that attempt until cancellation succeeds.
+  function hasPaymentEvidence() {
+    const pending = useAuthStore.getState().pendingSignup
+    return Boolean(pendingAnnualClaimRef.current || clientSecret || cryptoPaymentSession
+      || unfinishedCheckout || selectionCancellation || paymentRecoveryRequested || navigation.currentPhase() === 'payment'
+      || pending?.paidSignupAttemptId || pending?.paymentSessionRequestKey || pending?.paymentSessionToken
+      || pending?.paymentMethod || (pending?.provisionedUser && pending.provisionedUser.planId !== 'free'))
+  }
+
+  async function handleVerifiedAccountComplete(data: PaidAccountFormData) {
+    if (freeAvailable === null || operationRef.current) return
     if (!annualOfferRequestId || !emailOwnershipToken || !recoveredSignupEmail) {
       throw new Error('Your signup options are no longer available. Request a new email link.')
     }
     const email = normalizeEmailForComparison(recoveredSignupEmail)
     if (!email) throw new Error('Your verified email is unavailable. Request a new email link.')
     if (encryptedAccountAttemptedRef.current) throw new Error('Account setup has started. Your original password remains unchanged. Sign in or recover the existing account.')
-    const chooseFree = freeAvailable === true && !premium
+    const chooseFree = freeAvailable === true && !(canChoose && premiumSelected)
+    if (chooseFree && (hasPaymentEvidence() || claimAttemptedRef.current)) {
+      throw new Error('Finish or cancel your existing selection before switching to Free.')
+    }
     if (!chooseFree && !annualOffer) {
       const offer = await fetchAnonymousAnnualOffer({
         fetcher: fetch, billingApiUrl: BILLING_API_URL, email, requestId: annualOfferRequestId,
         emailOwnershipToken: referralOfferRead ? emailOwnershipToken : undefined,
       })
       if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return
+      if (canChoose && !offer.premiumUpfront) throw new Error('Upfront Premium is unavailable. Try again or choose Free.')
+      setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays !== 30)
       setAnnualOffer(offer)
     }
     setFreeSignup(chooseFree)
@@ -2246,7 +2274,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setProvisionError(null)
     setPlanView('cards')
     setStep('plan')
-  }, [annualOffer, annualOfferRequestId, emailOwnershipToken, freeAvailable, recoveredSignupEmail, referralOfferRead])
+    if (chooseFree) await handleCreateFree()
+  }
 
   const renewAnnualOfferAndRequireConsent = useCallback(async (staleOffer: AnnualOfferResponse | null) => {
     const email = normalizeEmailForComparison(recoveredSignupEmail ?? '')
@@ -2273,6 +2302,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         requestId,
         emailOwnershipToken: referralOfferRead ? emailOwnershipToken ?? undefined : undefined,
       })
+      if (canChoose && !renewedOffer.premiumUpfront) throw new Error('Upfront Premium is unavailable.')
+      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays !== 30)
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
       setProvisionError('The annual terms changed. Review the updated offer and choose again.')
@@ -2282,7 +2313,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setAnnualOffer(null)
       setProvisionError('The annual terms changed, but the current offer could not be loaded. Retry to review current terms before continuing.')
     }
-  }, [annualOfferRequestId, emailOwnershipToken, recoveredSignupEmail, referralOfferRead])
+  }, [annualOfferRequestId, canChoose, emailOwnershipToken, recoveredSignupEmail, referralOfferRead])
 
   /**
    * Activation was refused because an earlier checkout still holds this email.
@@ -2398,7 +2429,11 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
 
   const handleCreateFree = async () => {
     const data = formDataRef.current
-    if (operationRef.current || !freeSignup || !data || !annualOfferRequestId || !emailOwnershipToken || usingSelfHostedServer) return
+    if (operationRef.current || freeAvailable !== true || !data || !annualOfferRequestId || !emailOwnershipToken || usingSelfHostedServer) return
+    if (hasPaymentEvidence()) {
+      setProvisionError('Finish or cancel your existing selection before switching to Free.')
+      return
+    }
     const authority = { kind: 'ownership' as const, requestId: annualOfferRequestId, emailOwnershipToken }
     operationRef.current = true
     setProvisioning(true)
@@ -2856,6 +2891,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     try {
       await createAndFinalizePaidAccount()
       setCryptoPaymentSession(null)
+      // Only this in-page completion kept the acknowledged password in memory.
+      if (canChoose && premiumSelected) setNoCardAcknowledged(true)
       setStep('vault')
     } catch (err) {
       setProvisionError(isMfaLoginCancelled(err) ? null : err instanceof Error ? err.message : 'Payment succeeded, but account creation needs one more step.')
@@ -2864,7 +2901,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [createAndFinalizePaidAccount, cryptoPaymentSession])
+  }, [canChoose, createAndFinalizePaidAccount, cryptoPaymentSession, premiumSelected])
 
   const handlePaidAccountComplete = useCallback(async (data: PaidAccountFormData) => {
     await createAndFinalizePaidAccount(data.password)
@@ -2874,7 +2911,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const handleVaultComplete = useCallback(() => {
     if (!usingSelfHostedServer) recordSignupStep('completed')
     // Finalize authentication — only NOW does the user become authenticated.
-    completeSignup()
+    try {
+      completeSignup()
+    } catch (error) {
+      if (!freeSignup) throw error
+      setProvisionError('We couldn’t finish signing you in. Retry with the same account.')
+      setStep('plan')
+      return
+    }
     navigation.clear()
     if (returnTo) {
       setShowReturnFallback(false)
@@ -2885,13 +2929,18 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       return
     }
     router.push('/')
-  }, [completeSignup, navigation, recordSignupStep, returnTo, router, usingSelfHostedServer])
+  }, [completeSignup, freeSignup, navigation, recordSignupStep, returnTo, router, usingSelfHostedServer])
 
   const email = formDataRef.current?.email || ''
 
   const activeSteps = usingSelfHostedServer
     ? STEPS_SELFHOST
-    : STEPS_HOSTED
+    : step === 'account' || (step === 'verifiedAccount' && freeAvailable !== false) || freeSignup
+      ? STEPS_SIGNUP : STEPS_HOSTED
+  const progressStep = activeSteps === STEPS_SIGNUP
+    ? step !== 'account' ? 'verifiedAccount'
+      : awaitingEmailProof || sendingEmail || linkNeedsEmail || emailProofBusy ? 'verify' : 'account'
+    : !usingSelfHostedServer && (step === 'paidAccount' || (provisioning && step === 'plan' && claimAttemptedRef.current)) ? 'vault' : step
 
   // A refresh during payment continues the same owned payment inline: the
   // pending-payment continuation restores its capability and controls itself.
@@ -2926,7 +2975,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const refusedAfterUncertainWrite = signupNeedsVerification && accountOutcomeUncertainRef.current
   if (signupNeedsVerification && !refusedAfterUncertainWrite) return <div className="space-y-4">
     <h1 className="text-xl font-semibold">Verify your email again</h1>
-    <p role="status">We could not confirm this signup, so no account was created and no payment was started. Verify your email again to continue.</p>
+    <p role="status">{freeAvailable !== false ? 'Please request a new link to continue.' : 'We could not confirm this signup, so no account was created and no payment was started. Verify your email again to continue.'}</p>
     <Button onClick={() => {
       // Only this refused attempt ran, and the server created nothing for it.
       setSignupNeedsVerification(false)
@@ -2945,12 +2994,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     return <div className="mx-auto w-full max-w-md space-y-4">
       <SignupRecoveryWarning />
       <h1 className="text-xl font-semibold">Continue your signup safely</h1>
-      <p role="status">Your password and email verification were not saved. Refreshing did not create a second account or start another payment.</p>
+      <p role="status">Your password and email verification were not saved. Refreshing did not create a second account.</p>
       {navigation.recovery === 'review' ? <>
-        <p>Verify your email again to continue. If you already chose a trial, it may remain reserved briefly; we will not replace a pending payment.</p>
+        <p>Verify your email again to continue. Any earlier selection may remain reserved briefly. We won’t replace a pending request.</p>
         <Button onClick={() => navigation.clear()}>Verify email again</Button>
       </> : <>
-        <p>Setup may already have started. Do not start a second signup or payment. Try signing in with the password you chose. If setup is incomplete, contact support to recover it.</p>
+        <p>Setup may already have started. Do not start a second signup. Try signing in with the password you chose. If setup is incomplete, contact support to recover it.</p>
         <Link href="/login" className="block underline">Sign in to your account</Link>
         <a href="mailto:support@silentsuite.io" className="block underline">Contact support</a>
       </>}
@@ -2959,7 +3008,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch justify-center md:flex-row">
-      <ProgressStepper currentStep={!usingSelfHostedServer && (step === 'paidAccount' || (provisioning && step === 'plan' && claimAttemptedRef.current)) ? 'vault' : step} steps={activeSteps} />
+      {!(canChoose && !freeSignup && step !== 'verifiedAccount' && step !== 'account') &&
+        <ProgressStepper currentStep={progressStep} steps={activeSteps} />}
       <div className={`mx-auto w-full max-w-md min-w-0 md:mx-0 md:flex-1 ${step === 'account' && (awaitingEmailProof || sendingEmail) ? 'flex flex-col justify-center' : ''}`}>
         <SignupRecoveryWarning />
         {navigation.notice && <p role="status" className="mb-4 text-sm text-[rgb(var(--muted))]">Finish or recover your current setup before changing account details. Your password has not been saved.</p>}
@@ -3080,7 +3130,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
           </>
         )}
         {step === 'verifiedAccount' && referralDeclined && <p role="status" className="mb-4 text-sm">
-          Billing did not apply the invitation. You can continue at the regular terms or <a href="/signup" className="underline">start again with another code</a>.
+          We couldn’t apply the invitation. Continue without it or <a href="/signup" className="underline">start again with another code</a>.
         </p>}
         {step === 'verifiedAccount' && (
           <StepCreatePaidAccount
@@ -3089,8 +3139,21 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             initialError={provisionError}
             continuation="verified-no-card"
             free={freeAvailable}
+            choice={canChoose ? {
+              premium: premiumSelected,
+              select: setPremiumSelected,
+              locked: hasPaymentEvidence() || claimAttemptedRef.current,
+              cancel: pendingAnnualClaim && !claimAttemptedRef.current ? () => {
+                setStep('plan')
+                void handleCancelSelection()
+              } : undefined,
+            } : undefined}
             premiumUpfront={annualOffer ? annualOffer.premiumUpfront : signupOptions?.premiumUpfront}
             retryFree={async () => {
+              if (emailOwnershipExpiresAt && Date.parse(emailOwnershipExpiresAt) <= Date.now()) {
+                setSignupNeedsVerification(true)
+                return
+              }
               const options = await discoverFreeSignup()
               if (emailContinuationRef.current?.context.requestId === annualOfferRequestId) setSignupOptions(options)
             }}
@@ -3125,14 +3188,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             setPlanView('method')
           }} />}
         <div aria-hidden={paymentSwitch ? true : undefined} inert={Boolean(paymentSwitch)}>
-        {step === 'plan' && !selectionCancellation && !unfinishedCheckout && referralTerms && <p className="mb-4 text-sm">{referralTerms}</p>}
+        {step === 'plan' && !selectionCancellation && !unfinishedCheckout && !freeSignup && referralTerms && <p className="mb-4 text-sm">{referralTerms}</p>}
         {step === 'plan' && !selectionCancellation && !unfinishedCheckout && (
-          freeSignup ? <PasswordKeyAcknowledgement
-            onContinue={handleCreateFree} busy={provisioning} error={provisionError}
-            consequence="Continue to create your Free account. No trial or payment will start."
-          >
-            {!claimAttemptedRef.current && <Button variant="outline" disabled={provisioning} onClick={handlePlanBack}>Back</Button>}
-          </PasswordKeyAcknowledgement> : annualOffer ? <StepChoosePlan
+          freeSignup ? <div className="space-y-4">
+            {provisionError ? <>
+              <p role="alert">{provisionError}</p>
+              <Button disabled={provisioning} onClick={handleCreateFree}>Retry setup</Button>
+            </> : <p role="status">Creating your account…</p>}
+          </div> : annualOffer ? <StepChoosePlan
             key={`${annualOffer.requestId}:${annualOffer.offer.offerToken}:${selectionGeneration}`}
             annualOffer={annualOffer}
             onSelectFree={handleSelectFree}

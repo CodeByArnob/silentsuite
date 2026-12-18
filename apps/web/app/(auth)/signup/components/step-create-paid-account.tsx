@@ -79,9 +79,10 @@ export function StepCreatePaidAccount({
   free = false,
   premiumUpfront,
   retryFree,
+  choice,
 }: {
   email: string
-  onNext: (data: PaidAccountFormData, premium?: boolean) => Promise<void>
+  onNext: (data: PaidAccountFormData) => Promise<void>
   initialError?: string | null
   initialData?: PaidAccountFormData
   /** Verified signup chooses a password once; the parent retains it only in memory. */
@@ -90,9 +91,12 @@ export function StepCreatePaidAccount({
   accountReady?: boolean
   free?: boolean | null
   premiumUpfront?: boolean
+  choice?: { premium: boolean; locked: boolean; select: (premium: boolean) => void; cancel?: () => void }
   retryFree?: () => Promise<void>
 }) {
+  const premium = choice?.premium === true
   const passwordOnly = continuation === 'verified-no-card' || accountReady
+  const [acknowledged, setAcknowledged] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -129,16 +133,14 @@ export function StepCreatePaidAccount({
         </p>
       </div>
 
-      <form onSubmit={handleSubmit(async (data, event) => {
-        if (submittingRef.current) return
+      <form onSubmit={handleSubmit(async (data) => {
+        if (submittingRef.current || free === null || (free && !acknowledged)) return
         submittingRef.current = true
         setSubmitError(null)
         setIsSubmitting(true)
         try {
           const values = passwordOnly ? { ...data, confirmPassword: data.password } : data
-          const submitter = (event?.nativeEvent as SubmitEvent | undefined)?.submitter
-          if (submitter?.getAttribute('value') === 'premium') await onNext(values, true)
-          else await onNext(values)
+          await onNext(values)
         } catch (err) {
           if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
         } finally {
@@ -146,10 +148,10 @@ export function StepCreatePaidAccount({
           setIsSubmitting(false)
         }
       })} className="space-y-4">
-        <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm">
+        {!free && <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm">
           <p className="text-[rgb(var(--muted))]">Account email</p>
           <p className="font-medium text-[rgb(var(--foreground))]">{email}</p>
-        </div>
+        </div>}
 
         <div className="space-y-2">
           <label htmlFor="paid-signup-password" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">
@@ -177,7 +179,7 @@ export function StepCreatePaidAccount({
             </button>
           </div>
           <p id="paid-signup-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.
+            {free && !premium ? 'Store your password in a password manager.' : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
           </p>
           {errors.password && <p id="paid-signup-password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>}
           <PasswordStrength password={password} />
@@ -204,8 +206,36 @@ export function StepCreatePaidAccount({
           </div>
         )}
 
+        {choice && <fieldset className="space-y-2" disabled={isSubmitting}>
+          <legend className="mb-2 text-sm font-medium">Choose your plan</legend>
+          {(['Free', 'Premium'] as const).map(plan => {
+            const paid = plan === 'Premium'
+            const selected = premium === paid
+            return (
+              <label key={plan} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm ${selected
+                ? 'border-[rgb(var(--primary-text))] bg-emerald-500/5' : 'border-[rgb(var(--border))]'}`}>
+                <input type="radio" name="signup-plan" aria-label={plan} aria-describedby={`signup-${plan}`}
+                  className="mt-1 shrink-0" checked={selected} disabled={!paid && choice.locked}
+                  onChange={() => { setSubmitError(null); choice.select(paid) }} />
+                <span>
+                  <strong className="block">{plan}</strong>
+                  <span id={`signup-${plan}`} className="text-[rgb(var(--muted))]">{paid
+                    ? 'More collections, unlimited notes and sharing. Pay yearly upfront. Review the price before paying.'
+                    : 'One calendar, task list, address book and notebook with up to 10 notes. No time limit.'}</span>
+                </span>
+              </label>
+            )
+          })}
+          {choice.locked && <p role="status" className="text-sm">Finish or cancel your existing selection before switching to Free.</p>}
+          {choice.cancel && <Button type="button" variant="outline" onClick={choice.cancel}>Cancel selection</Button>}
+        </fieldset>}
+        {free && <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-1 shrink-0" checked={acknowledged}
+            onChange={event => setAcknowledged(event.target.checked)} />
+          I understand that SilentSuite cannot recover my password. If I lose it, I lose access to my encrypted data.
+        </label>}
         {free === null && <div role="alert" className="space-y-2 text-sm">
-          <p>We couldn’t check whether Free signup is available. Try again or view Premium options.</p>
+          <p>We couldn’t check whether Free signup is available. Try again.</p>
           <Button type="button" className="w-full" disabled={isSubmitting} onClick={async () => {
             if (submittingRef.current) return
             submittingRef.current = true
@@ -213,11 +243,8 @@ export function StepCreatePaidAccount({
             try { await retryFree?.() } finally { submittingRef.current = false; setIsSubmitting(false) }
           }}>Retry Free availability</Button>
         </div>}
-        {free !== null && <Button type="submit" disabled={!isValid || isSubmitting} className="w-full">
-          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free ? 'Continue with Free' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
-        </Button>}
-        {free !== false && <Button type="submit" value="premium" variant="outline" className="w-full" disabled={!isValid || isSubmitting}>
-          View Premium options
+        {free !== null && <Button type="submit" disabled={!isValid || isSubmitting || (free && !acknowledged)} className="w-full">
+          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free && !premium ? 'Create account' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
         </Button>}
       </form>
     </div>

@@ -308,7 +308,7 @@ function ClosingNoteView({ note, status = 'closingSave' }: { note: Note; status?
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, autoFocusTitle = false, autoFocusPicker = false, copied = false, onDelete, onMove, onCopied }: {
+function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, autoFocusTitle = false, autoFocusPicker = false, copied = false, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
@@ -337,7 +337,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   /** Moves the note to another notebook; resolves false when nothing moved. */
   onMove: (notebookId: string) => Promise<boolean>
   /** This note's text was saved as a copy with this id. */
-  onCopied: (copyId: string, notebookId: string) => void
+  onCopied: (copyId: string) => void
+  /** A Save as a copy this editor started; the page follows it even after this editor closes. */
+  onCopyStarted: (running: Promise<NoteCopyResult>) => void
 }) {
   const t = useTranslations('Notes')
   const updateNote = useNoteStore((s) => s.updateNote)
@@ -698,7 +700,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       handedOffRef.current = true
       draftRef.current = savedRef.current
       noteEditorStateChanged()
-      if (!unmountedRef.current) onCopiedRef.current(result.id, result.notebookId)
+      if (!unmountedRef.current) onCopiedRef.current(result.id)
       return
     }
     if (!unmountedRef.current) setCopy(result.reason)
@@ -729,11 +731,13 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     copyingRef.current = true
     if (refusal === null && !letGo && copy === 'idle' && !notebookUnusable) setCopyFromFailedSave(true)
     setCopy('running')
-    void followCopy(saveNoteCopy(note.id, {
+    const running = saveNoteCopy(note.id, {
       draft: draftRef.current,
       base: lineageRef.current.base,
       failed: refusal ?? 'error',
-    }, picksCopyTarget ? chosenCopyTarget : undefined))
+    }, picksCopyTarget ? chosenCopyTarget : undefined)
+    onCopyStarted(running)
+    void followCopy(running)
   }
 
   const toggleNewer = async () => {
@@ -1472,13 +1476,19 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   }, [focusPickerNoteId, selectedId, selectedNote])
 
   // The copy opens in place of its source, unless another note, or none, was opened meanwhile.
-  // A copy outside the selection would not be listed, so its notebook joins it, as for a new note.
-  const handleCopied = useCallback((sourceId: string, copyId: string, notebookId: string) => {
+  const handleCopied = useCallback((sourceId: string, copyId: string) => {
     setNewNoteId(null)
     setCopiedNoteId(copyId)
-    if (inThisVisit.current) addToNarrowing(notebookId)
     setSelectedId((current) => (current === sourceId ? copyId : current))
-  }, [setSelectedId, addToNarrowing])
+  }, [setSelectedId])
+
+  // A copy outside the selection would not be listed, so its notebook joins it, as for a new note:
+  // also when its editor closed while the copy ran.
+  const handleCopyStarted = useCallback((running: Promise<NoteCopyResult>) => {
+    void running.then((result) => {
+      if (result.kind === 'copied' && inThisVisit.current) addToNarrowing(result.notebookId)
+    }, () => {})
+  }, [addToNarrowing])
 
   // Stable, so a re-render of the page leaves the memoized rows alone (they get this one function).
   const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -1812,7 +1822,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               copied={selectedNote.id === copiedNoteId}
               onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
-              onCopied={(copyId, notebookId) => handleCopied(selectedNote.id, copyId, notebookId)}
+              onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
+              onCopyStarted={handleCopyStarted}
             />
           ) : (
             <div className={`hidden flex-1 items-center justify-center rounded-lg border border-dashed border-[rgb(var(--border))] text-sm text-[rgb(var(--muted))] ${layout.placeholder}`}>

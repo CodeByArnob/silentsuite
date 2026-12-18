@@ -304,6 +304,33 @@ describe('a note whose notebook this account can no longer edit', () => {
     expect(addToNarrowing).toHaveBeenCalledWith(OWN.id)
   })
 
+  it('U2: a copy whose editor closed while it ran still joins the selection', async () => {
+    loaded([readOnly(SHARED), OWN])
+    storeMock.noteState.notes = [...storeMock.noteState.notes, note('note-2', { title: 'Other', content: 'other body' })]
+    storeMock.notebookState.narrowedListIds = [SHARED.id]
+    const addToNarrowing = vi.fn()
+    storeMock.notebookState.addToNarrowing = addToNarrowing
+    let land: (result: unknown) => void = () => {}
+    storeMock.noteState.saveNoteCopy.mockReturnValue(new Promise((resolve) => { land = resolve }))
+    holdText('error')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
+    await act(async () => {
+      fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
+    })
+    // Another note is opened before the copy lands, so the source's editor closes.
+    fireEvent.click(screen.getByRole('button', { name: /Other/ }))
+    await act(async () => {
+      land({ kind: 'copied', id: 'note-copy', notebookId: OWN.id })
+      await Promise.resolve()
+    })
+
+    expect(addToNarrowing).toHaveBeenCalledWith(OWN.id)
+  })
+
   it('U3: text reopened in a notebook the list shows read-only says so once and offers the copy', async () => {
     loaded([readOnly(SHARED), OWN])
     holdText('error')

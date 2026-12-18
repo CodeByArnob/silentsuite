@@ -127,7 +127,8 @@ export interface HeldNoteDraft {
 }
 
 export type NoteCopyResult =
-  | { kind: 'copied'; id: string }
+  /** `notebookId` is the notebook the copy went to. */
+  | { kind: 'copied'; id: string; notebookId: string }
   | { kind: 'failed'; reason: NoteCopyFailure }
   /** The account changed meanwhile; nothing is reported. */
   | { kind: 'stale' }
@@ -1197,7 +1198,7 @@ async function runNoteCopy(
       }
     }
     if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
-    return { kind: 'copied', id: copyId }
+    return { kind: 'copied', id: copyId, notebookId }
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return { kind: 'stale' }
     console.error('[note-store] Failed to save a note copy', getSafeErrorDetails(err))

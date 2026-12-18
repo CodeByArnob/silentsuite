@@ -58,7 +58,7 @@ const storeMock = vi.hoisted(() => ({
     // The notebooks the list is narrowed to (#1545): none here, so it shows every notebook.
     narrowedListIds: [] as string[],
     toggleNarrowed: () => {},
-    addToNarrowing: () => {},
+    addToNarrowing: (() => {}) as (id: string) => void,
     clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
@@ -218,6 +218,8 @@ describe('a note whose notebook this account can no longer edit', () => {
   beforeEach(() => {
     vi.stubGlobal('Worker', OkWorker)
     recordNotebookListSource([])
+    storeMock.notebookState.narrowedListIds = []
+    storeMock.notebookState.addToNarrowing = () => {}
     clearNotePreviewVerdict()
     localStorage.clear()
     useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
@@ -279,6 +281,27 @@ describe('a note whose notebook this account can no longer edit', () => {
       expect.objectContaining({ draft: { title: 'Original', content: 'typed by the member' }, failed: 'read-only' }),
       OWN.id,
     )
+  })
+
+  it('U2: a copy saved while the list shows only the read-only notebook joins the selection, so it is listed', async () => {
+    loaded([readOnly(SHARED), OWN])
+    // The list is narrowed to the read-only notebook (#1545); its notebook was chosen in the sidebar.
+    storeMock.notebookState.narrowedListIds = [SHARED.id]
+    const addToNarrowing = vi.fn()
+    storeMock.notebookState.addToNarrowing = addToNarrowing
+    storeMock.noteState.saveNoteCopy.mockResolvedValue({ kind: 'copied', id: 'note-copy', notebookId: OWN.id })
+    holdText('error')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
+    await act(async () => {
+      fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
+    })
+
+    expect(storeMock.noteState.saveNoteCopy).toHaveBeenCalledTimes(1)
+    expect(addToNarrowing).toHaveBeenCalledWith(OWN.id)
   })
 
   it('U3: text reopened in a notebook the list shows read-only says so once and offers the copy', async () => {

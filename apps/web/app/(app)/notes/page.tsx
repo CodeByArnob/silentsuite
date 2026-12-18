@@ -337,7 +337,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   /** Moves the note to another notebook; resolves false when nothing moved. */
   onMove: (notebookId: string) => Promise<boolean>
   /** This note's text was saved as a copy with this id. */
-  onCopied: (copyId: string) => void
+  onCopied: (copyId: string, notebookId: string) => void
 }) {
   const t = useTranslations('Notes')
   const updateNote = useNoteStore((s) => s.updateNote)
@@ -698,7 +698,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       handedOffRef.current = true
       draftRef.current = savedRef.current
       noteEditorStateChanged()
-      if (!unmountedRef.current) onCopiedRef.current(result.id)
+      if (!unmountedRef.current) onCopiedRef.current(result.id, result.notebookId)
       return
     }
     if (!unmountedRef.current) setCopy(result.reason)
@@ -1472,11 +1472,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   }, [focusPickerNoteId, selectedId, selectedNote])
 
   // The copy opens in place of its source, unless another note, or none, was opened meanwhile.
-  const handleCopied = useCallback((sourceId: string, copyId: string) => {
+  // A copy outside the selection would not be listed, so its notebook joins it, as for a new note.
+  const handleCopied = useCallback((sourceId: string, copyId: string, notebookId: string) => {
     setNewNoteId(null)
     setCopiedNoteId(copyId)
+    if (inThisVisit.current) addToNarrowing(notebookId)
     setSelectedId((current) => (current === sourceId ? copyId : current))
-  }, [setSelectedId])
+  }, [setSelectedId, addToNarrowing])
 
   // Stable, so a re-render of the page leaves the memoized rows alone (they get this one function).
   const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -1810,7 +1812,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               copied={selectedNote.id === copiedNoteId}
               onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
-              onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
+              onCopied={(copyId, notebookId) => handleCopied(selectedNote.id, copyId, notebookId)}
             />
           ) : (
             <div className={`hidden flex-1 items-center justify-center rounded-lg border border-dashed border-[rgb(var(--border))] text-sm text-[rgb(var(--muted))] ${layout.placeholder}`}>

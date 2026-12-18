@@ -247,7 +247,8 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     expect(reopened === 'not-ready' ? reopened : reopened.map((record) => [record.itemUid, record.draft.content])).toEqual([[item.uid, LATER_BODY]])
     // Save as a copy into a notebook the member can write to lands it there and releases the record.
     const copied = await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, own.uid)
-    expect(copied.kind).toBe('copied')
+    // The result names the notebook the copy went to, which the page adds to a narrowed list.
+    expect(copied).toEqual({ kind: 'copied', id: expect.any(String), notebookId: own.uid })
     expect(await serverText(useEtebaseStore.getState().account, own, (copied as any).id)).toBe(LATER_BODY)
     await settleNoteTextForCount()
     expect(await records()).toEqual([])

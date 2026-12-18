@@ -63,6 +63,8 @@ const storeMock = vi.hoisted(() => ({
   copyNotebook: undefined as undefined | string,
   /** The editors the page registered with the store, by note id. */
   editors: new Map<string, any>(),
+  /** Text the page asked the store to hold after a save that was not accepted. */
+  holdNoteDraft: vi.fn(),
 }))
 
 vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
@@ -84,7 +86,7 @@ vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
     // No save here was queued offline.
     isQueuedNoteRecord: () => false,
     watchQueuedNoteEdit: () => () => {},
-    holdNoteDraft: () => {},
+    holdNoteDraft: (...args: unknown[]) => storeMock.holdNoteDraft(...args),
     releaseHeldNoteDraft: () => {},
     beginClosingNoteSave: () => {},
     endClosingNoteSave: () => {},
@@ -146,6 +148,7 @@ const readOnly = (notebook: Notebook): Notebook => ({ ...notebook, accessLevel: 
 const READ_ONLY_TEXT = enMessages.Notes.notebookReadOnly
 const READ_ONLY_NO_TARGET_TEXT = enMessages.Notes.notebookReadOnlyNoTarget
 const WARNING = enMessages.Notes.storageWarningNotSaved
+const LET_GO_TEXT = (enMessages.Notes as Record<string, string>).textLetGo
 const COPY_TARGET = enMessages.Notes.copyTargetLabel
 
 function note(id: string, overrides: Partial<StoredNote> = {}): StoredNote {
@@ -218,6 +221,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.held = undefined
     storeMock.copyNotebook = undefined
     storeMock.editors.clear()
+    storeMock.holdNoteDraft.mockReset()
     storeMock.noteState.heldTextReopenedNotes = {}
     useSidebarStore.setState({ isExpanded: true })
     vi.useFakeTimers()
@@ -489,6 +493,209 @@ describe('a note whose notebook this account can no longer edit', () => {
       await import('../MarkdownEditor')
     })
     expect(body().value).toBe('server body')
+  })
+
+  /**
+   * The store sends nothing for exactly the text this page let go of (a Discard here or in another
+   * tab, or newer text another tab kept for the note), unless the server already holds it.
+   */
+  function storeSendsNothingFor(content: string, checked = true) {
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, patch: { content?: string }, capture?: { onNotSent?: (checked: boolean) => void }) => {
+      if (patch.content !== content) return true
+      capture?.onNotSent?.(checked)
+      return false
+    })
+  }
+
+  it('U6: text the store sends nothing for says why, is not held again, offers the copy and the newer version, and saves once edited', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    storeSendsNothingFor('typed before the reload')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    // The editor's resend on open sent nothing, and the text went into no new record.
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+    // The notebook is writable: the reason given is the text's, not the notebook's.
+    expect(within(notice()).queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
+    expect(within(notice()).getByText(LET_GO_TEXT)).toBeInTheDocument()
+    expect(saveState()).toHaveTextContent('Not saved')
+    const body = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note body' })
+    expect(body().value).toBe('typed before the reload')
+    expect(body()).not.toHaveAttribute('readonly')
+    expect(within(notice()).getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
+    expect(within(notice()).getByRole('button', { name: 'Show newer version' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /report/i })).not.toBeInTheDocument()
+
+    // An edit is sent, and saved.
+    fireEvent.change(body(), { target: { value: 'typed before the reload, then edited' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(storeMock.noteState.updateNote).toHaveBeenLastCalledWith('note-1', { title: 'Original', content: 'typed before the reload, then edited' }, expect.anything())
+    expect(saveState()).toHaveTextContent('Saved')
+    expect(within(notice()).queryByText(LET_GO_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('U6: closing the editor on text the store sends nothing for holds nothing again', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    storeSendsNothingFor('typed before the reload')
+    const view = await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    // Precondition: the resend on open sent nothing.
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+
+    view.unmount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    // The store already found nothing to send for this text: the closing editor asks nothing more,
+    // and the text went into no new record.
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+  })
+
+  it('U6: once the note moves on, text the store sent nothing for is checked again, and ends saved when the server has it', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    storeSendsNothingFor('typed before the reload')
+    const view = await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(within(notice()).getByText(LET_GO_TEXT)).toBeInTheDocument()
+
+    // Another tab saved that same text: the store now finds it on the server.
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, _patch: unknown, capture?: { onSaved?: (etag: string) => void }) => {
+      capture?.onSaved?.('r1')
+      return true
+    })
+    storeMock.noteState.notes = [note('note-1', { title: 'Original', content: 'typed before the reload', revision: 'r1' })]
+    view.rerender(page())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(saveState()).toHaveTextContent('Saved')
+    expect(within(notice()).queryByText(LET_GO_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('U6: an edit after a not-sent result is sent once, also when its own record comes in as the note\'s row', async () => {
+    loaded([SHARED, OWN])
+    storeMock.noteState.notes = [note('note-1', { title: 'Original', content: 'server body', revision: 'r0' })]
+    holdText('read-only')
+    let landed: () => void = () => {}
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, patch: { content?: string }, capture?: { onNotSent?: (checked: boolean) => void; onSaved?: (etag: string) => void }) => {
+      if (patch.content === 'typed before the reload') {
+        capture?.onNotSent?.(true)
+        return false
+      }
+      // The edit's save runs until the test lets it land.
+      await new Promise<void>((resolve) => { landed = resolve })
+      capture?.onSaved?.('r1')
+      return true
+    })
+    const view = await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(within(notice()).getByText(LET_GO_TEXT)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'typed before the reload, edited' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    // The running save's own record, with no revision yet, comes in as the note's row.
+    storeMock.noteState.notes = [note('note-1', { title: 'Original', content: 'typed before the reload, edited', revision: null })]
+    view.rerender(page())
+    await act(async () => {
+      landed()
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(saveState()).toHaveTextContent('Saved')
+  })
+
+  it('U6: a not-sent result for text the user has since typed on says nothing about the newer text', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    let answer: () => void = () => {}
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, patch: { content?: string }, capture?: { onNotSent?: (checked: boolean) => void }) => {
+      if (patch.content === 'typed before the reload') {
+        await new Promise<void>((resolve) => { answer = resolve })
+        capture?.onNotSent?.(true)
+      }
+      // Any other text fails to save, with no reason.
+      return false
+    })
+    await openNote()
+    // Precondition: the resend on open is waiting for the store's check.
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+
+    // The user types on before the check ends.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'typed before the reload, and more' } })
+    await act(async () => {
+      answer()
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(within(notice()).queryByText(LET_GO_TEXT)).not.toBeInTheDocument()
+    expect(storeMock.holdNoteDraft).toHaveBeenLastCalledWith('note-1', expect.objectContaining({ draft: { title: 'Original', content: 'typed before the reload, and more' } }))
+  })
+
+  it('U6: text the store could not check keeps its read-only reason, and is checked again once write access is back', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    // The store read nothing: the notebook took no writes, or the read failed.
+    storeSendsNothingFor('typed before the reload', false)
+    const view = await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+    expect(within(notice()).getByText(READ_ONLY_TEXT)).toBeInTheDocument()
+    expect(within(notice()).queryByText(LET_GO_TEXT)).not.toBeInTheDocument()
+
+    // The list shows the notebook read-only, then writable: the editor saves, and the store checks, again.
+    storeSendsNothingFor('typed before the reload', true)
+    storeMock.notebookState.lists = [readOnly(SHARED), OWN]
+    view.rerender(page())
+    storeMock.notebookState.lists = [SHARED, OWN]
+    view.rerender(page())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(within(notice()).getByText(LET_GO_TEXT)).toBeInTheDocument()
+    expect(within(notice()).queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('U6: text whose save failed, reopened, that the store sends nothing for says why and is not held again', async () => {
+    loaded([SHARED, OWN])
+    holdText('error')
+    storeSendsNothingFor('typed before the reload')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+    expect(within(notice()).getByText(LET_GO_TEXT)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /report/i })).not.toBeInTheDocument()
   })
 
   it('U5: the WebKit storage warning in a read-only notebook offers the copy menu, and its button works once a notebook is chosen', async () => {

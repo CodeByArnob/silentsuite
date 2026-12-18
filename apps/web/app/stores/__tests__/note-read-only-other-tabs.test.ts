@@ -355,6 +355,684 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect(await records()).toEqual([])
   })
 
+  /** The notebook is writable again for this member, and `tabs` list it so. */
+  function writeAccessBack(shared: any, ...tabs: Tab[]) {
+    server.readOnly.delete(shared.uid)
+    for (const tab of tabs) tab.listNotebooks(2)
+  }
+
+  it('T17: a Discard in this tab, then write access back: neither tab\'s editor sends the discarded text', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+
+    // The banner's Discard in A deletes the record at its revision and tells the page, which tells B.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A, B)
+    const writesBefore = server.writes().length
+
+    const sent = [await editorResends(A, id), await editorResends(B, id)]
+
+    // Nothing was sent, the server keeps its text, and the text came back into no record.
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toEqual([false, false])
+    expect(await records()).toEqual([])
+    // Each editor keeps the text, which is only in its page, as after any Discard.
+    expect(A.notes.getHeldNoteDraft(id)?.draft.content).toBe(DRAFT_BODY)
+    expect(B.notes.getHeldNoteDraft(id)?.draft.content).toBe(DRAFT_BODY)
+    expect([[...A.notes.noteIdsWithTextOnlyInPage()], [...B.notes.noteIdsWithTextOnlyInPage()]]).toEqual([[id], [id]])
+  })
+
+  it('T17: a Discard in another tab, then write access back: this tab\'s editor sends nothing', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+
+    // The banner's Discard in B; A hears of it only through the channel.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    B.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: a Discard this tab was never told of, then write access back: the editor reads the record again and sends nothing', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+
+    // Another tab's Discard whose message never came (a browser without BroadcastChannel, or a tab
+    // closed before it told): the record is gone, and A still counts its text as kept there.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([])
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+    // The text is only in A's page now, and in no record.
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: tab B holds newer text than tab A, and A\'s editor sends first: B\'s text ends up on the server', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+
+    // B types more on the text it took in; its save is refused as read-only and stored in the record.
+    B.listNotebooks(0)
+    await readOnlySave(B, id, { title: DRAFT_TITLE, content: B2_BODY }, B.notes.getHeldNoteDraft(id)!.base)
+    expect(await records()).toEqual([{ id: record.id, rev: record.rev! + 1, held: 'retry-exhausted', body: B2_BODY }])
+    await tasks()
+    const writesBefore = server.writes().length
+
+    // A's list shows the notebook writable first, so its editor sends first: A's older text goes nowhere.
+    writeAccessBack(shared, A)
+    const sentFromA = await editorResends(A, id)
+    // Then B's list does.
+    B.listNotebooks(2)
+    const sentFromB = await editorResends(B, id)
+
+    // B's newer text is saved, in the one write sent.
+    expect(await serverText(account, shared, item.uid)).toBe(B2_BODY)
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect([sentFromA, sentFromB]).toEqual([false, true])
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: another tab storing the same text in the record again does not stop this tab\'s editor sending it', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+
+    // B's save of the text it took in is refused again (its list was behind): B stores that same text again.
+    B.listNotebooks(0)
+    await readOnlySave(B, id, { title: DRAFT_TITLE, content: DRAFT_BODY }, B.notes.getHeldNoteDraft(id)!.base)
+    expect(await records()).toEqual([{ id: record.id, rev: record.rev! + 1, held: 'retry-exhausted', body: DRAFT_BODY }])
+    await tasks()
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    expect(await editorResends(A, id)).toBe(true)
+
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
+  })
+
+  it('T17: once one tab\'s editor saved the text, the other tab\'s editor finds it saved and writes nothing', async () => {
+    const { account, shared, item, id, A, B } = await bothTabsHoldReplayedText()
+    writeAccessBack(shared, A, B)
+    const writesBefore = server.writes().length
+
+    expect(await editorResends(A, id)).toBe(true)
+    await tasks()
+    expect(await editorResends(B, id)).toBe(true)
+
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
+    expect([B.notes.getHeldNoteDraft(id), [...B.notes.noteIdsWithTextOnlyInPage()]]).toEqual([undefined, []])
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: closing the editor on discarded text while the list still shows the notebook read-only puts it back in no record', async () => {
+    const { id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+
+    // The closing editor's save: the store sends nothing and refuses nothing, so the editor holds nothing again.
+    const held = A.notes.getHeldNoteDraft(id)!
+    const told: string[] = []
+    const saved = await A.notes.useNoteStore.getState().updateNote(id, held.draft, {
+      base: held.base,
+      onRefused: (reason) => told.push(`refused:${reason}`),
+      onNotSent: (checked) => told.push(`not sent, checked: ${checked}`),
+    })
+    await A.notes.settleNoteTextForCount()
+
+    // Nothing was read either: the notebook takes no writes from this account.
+    expect(told).toEqual(['not sent, checked: false'])
+    expect(saved).toBe(false)
+    expect(await records()).toEqual([])
+    expect(server.writes().map((request) => request.status)).toEqual([403])
+  })
+
+  it('T17: after a Discard, an edit saves, and the discarded text typed back later saves too', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    // The user edits the text in A: the save goes out as usual.
+    const held = A.notes.getHeldNoteDraft(id)!
+    let savedAt = ''
+    const edited = { title: DRAFT_TITLE, content: A2_BODY }
+    expect(await A.notes.useNoteStore.getState().updateNote(id, edited, { base: held.base, onSaved: (etag) => { savedAt = etag } })).toBe(true)
+    A.notes.releaseHeldNoteDraft(id)
+    // Then types back to the text that was discarded: that is the user's own edit too.
+    const back = { title: DRAFT_TITLE, content: DRAFT_BODY }
+    expect(await A.notes.useNoteStore.getState().updateNote(id, back, { base: { ...edited, revision: savedAt } })).toBe(true)
+
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200, 200])
+    expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
+  })
+
+  it('T17: another tab storing newer text while this tab\'s own write of its text runs: this tab\'s editor sends nothing', async () => {
+    const { account, shared, own, item, id, B } = await bothTabsHoldReplayedText()
+    const write = B.etebase.writeHeldNoteRecord
+    let overtaken = false
+    vi.spyOn(B.etebase, 'writeHeldNoteRecord').mockImplementation(async (...args) => {
+      const written = await write(...args)
+      // B's text is in the record now; before B's page sees the result, tab C opens it and stores newer text.
+      const C = await openTab(account, shared, own, item)
+      C.listNotebooks(0)
+      await C.notes.reopenHeldNoteText()
+      await readOnlySave(C, id, { title: DRAFT_TITLE, content: A2_BODY }, C.notes.getHeldNoteDraft(id)!.base)
+      await tasks()
+      overtaken = true
+      return written
+    })
+    B.listNotebooks(0)
+    await readOnlySave(B, id, { title: DRAFT_TITLE, content: B2_BODY }, B.notes.getHeldNoteDraft(id)!.base)
+    expect(overtaken).toBe(true)
+    expect((await records()).map((held) => held.body)).toEqual([A2_BODY])
+    writeAccessBack(shared, B)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(B, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+  })
+
+  /**
+   * What an editor's save does with the store's answer (page.tsx): text not accepted is held again,
+   * unless the store sent nothing for it.
+   */
+  async function editorSaves(tab: Tab, id: string, draft: { title: string; content: string }, base: any) {
+    const told: string[] = []
+    let refusedWith: string | undefined
+    let notSent = false
+    const saved = await tab.notes.useNoteStore.getState().updateNote(id, draft, {
+      base,
+      onRefused: (reason) => {
+        refusedWith = reason ?? 'unproved'
+        told.push(`refused:${refusedWith}`)
+      },
+      onNotSent: (checked) => {
+        notSent = true
+        told.push(`not sent, checked: ${checked}`)
+      },
+    })
+    if (saved) tab.notes.releaseHeldNoteDraft(id)
+    else if (!notSent) tab.notes.holdNoteDraft(id, { draft, base, failed: (refusedWith as any) ?? 'error' })
+    await tab.notes.settleNoteTextForCount()
+    return { saved, told }
+  }
+
+  it('T17: after a Discard, an edit held again and then typed back to the discarded text keeps that last text', async () => {
+    const { shared, id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    // A's list shows the notebook writable while the server still refuses: each save is refused as read-only.
+    A.listNotebooks(2)
+    expect(server.readOnly.has(shared.uid)).toBe(true)
+    const base = A.notes.getHeldNoteDraft(id)!.base
+
+    expect((await editorSaves(A, id, { title: DRAFT_TITLE, content: A2_BODY }, base)).told).toEqual(['refused:read-only'])
+    expect((await editorSaves(A, id, { title: DRAFT_TITLE, content: DRAFT_BODY }, base)).told).toEqual(['refused:read-only'])
+
+    // The text typed last is the one held, here and in its record.
+    expect(A.notes.getHeldNoteDraft(id)?.draft.content).toBe(DRAFT_BODY)
+    expect((await records()).map((held) => held.body)).toEqual([DRAFT_BODY])
+  })
+
+  it('T17: a Discard that lands while the editor\'s save of that text runs, and the save then fails: the text goes back into no record', async () => {
+    const { shared, id, A, record } = await bothTabsHoldReplayedText()
+    // The server takes no write while reading the notebook back writable, so the save is sent and fails.
+    server.readOnly.delete(shared.uid)
+    server.writeDenied.add(shared.uid)
+    A.listNotebooks(2)
+    server.onRefusedWrite = async () => {
+      // The banner's Discard in A lands while the write is on its way.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      A.notes.heldNoteRecordDiscarded(id, record.id)
+      await tasks()
+    }
+    const held = A.notes.getHeldNoteDraft(id)!
+
+    const { saved } = await editorSaves(A, id, held.draft, held.base)
+
+    expect(saved).toBe(false)
+    expect(server.writes().map((request) => request.status)).toEqual([403, 403])
+    expect(await records()).toEqual([])
+    expect(A.notes.getHeldNoteDraft(id)?.draft.content).toBe(DRAFT_BODY)
+  })
+
+  it('T17: a read that fails after a Discard concludes nothing: the next save reads again', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    const held = A.notes.getHeldNoteDraft(id)!
+
+    server.offline = true
+    const offline = await editorSaves(A, id, held.draft, held.base)
+    server.offline = false
+    const online = await editorSaves(A, id, held.draft, held.base)
+
+    expect([offline.told, online.told]).toEqual([['not sent, checked: false'], ['not sent, checked: true']])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: a note that changed on the server since the discarded text\'s base is refused as changed, and the text goes into no record', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    // Another device saves the note.
+    const peer = await account.getCollectionManager().getItemManager(shared).fetch(item.uid)
+    await peer.setContent('PEER BODY read-only tabs')
+    await account.getCollectionManager().getItemManager(shared).transaction([peer])
+    const writesBefore = server.writes().length
+    const held = A.notes.getHeldNoteDraft(id)!
+
+    const { told } = await editorSaves(A, id, held.draft, held.base)
+
+    expect(told).toEqual(['refused:changed'])
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe('PEER BODY read-only tabs')
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: a Discard this tab was never told of, of a record it could not read again: the editor reads it again and sends nothing', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    // A's check on coming back fails to read the record: A no longer counts its text as kept there.
+    vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    // Another tab's Discard whose message never came: the record is gone.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: a Discard of a record this tab could not read again lets go of its text too', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    // A's check on coming back fails to read the record: A no longer counts its text as kept there.
+    vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    // The banner's Discard in B; A hears of it.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    B.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+  })
+
+  it('T17: a Discard this tab was never told of, found when the user comes back to it: the editor sends nothing', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    // Another tab's Discard whose message never came; the user then comes back to A.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+  })
+
+  it('T17: a Discard of a record holding another tab\'s text leaves this tab\'s newer text to be sent', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    // A types more; its text goes into the record, and B is told.
+    await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, A.notes.getHeldNoteDraft(id)!.base)
+    await tasks()
+    // B types more on the text it took in: the record keeps A's text, and B's is only in its page.
+    B.listNotebooks(0)
+    await readOnlySave(B, id, { title: DRAFT_TITLE, content: B2_BODY }, B.notes.getHeldNoteDraft(id)!.base)
+    expect((await records()).map((held) => held.body)).toEqual([A2_BODY])
+    // The banner's Discard in A deletes A's text, which B never stored.
+    const [current] = await records()
+    expect(await casStub(current!.id, current!.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, B)
+    const writesBefore = server.writes().length
+
+    expect(await editorResends(B, id)).toBe(true)
+
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(B2_BODY)
+  })
+
+  it('T17: a note deleted on the server since the discarded text\'s base is refused as changed', async () => {
+    const { account, shared, item, id, A, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    writeAccessBack(shared, A)
+    // Another device deletes the note.
+    const peer = await account.getCollectionManager().getItemManager(shared).fetch(item.uid)
+    peer.delete()
+    await account.getCollectionManager().getItemManager(shared).transaction([peer])
+    const writesBefore = server.writes().length
+    const held = A.notes.getHeldNoteDraft(id)!
+
+    const { told } = await editorSaves(A, id, held.draft, held.base)
+
+    expect(told).toEqual(['refused:changed'])
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await records()).toEqual([])
+  })
+
+  it('T17: a session end keeps discarded text this page still holds as unconfirmed: after the next sign-in it reopens as a refusal', async () => {
+    const { account, shared, own, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+
+    // A session end without Log out keeps the text still only in A's page, in a record held as unconfirmed.
+    expect(await A.notes.holdNoteTextOnlyInPage(A.notes.readNoteTextOnlyInPage())).toBe(true)
+    expect(await records()).toEqual([{ id: expect.any(String), rev: 1, held: 'base-changed', body: DRAFT_BODY }])
+    // A's own page keeps the text as it was: a page whose session end stays goes on as before.
+    expect(A.notes.getHeldNoteDraft(id)).toMatchObject({ draft: { title: DRAFT_TITLE, content: DRAFT_BODY }, failed: 'read-only' })
+
+    // After signing in again, a page start reopens it as text it could not confirm: a refusal, which no
+    // editor saves on its own (page.tsx saves held text on open only when its save failed).
+    await A.close()
+    await B.close()
+    const C = await openTab(account, shared, own, item)
+    await C.notes.reopenHeldNoteText()
+    const reopened = C.notes.getHeldNoteDraft(id)
+    expect(reopened).toMatchObject({ draft: { title: DRAFT_TITLE, content: DRAFT_BODY }, failed: 'unproved' })
+    expect(C.notes.isNoteRefusal(reopened?.failed)).toBe(true)
+  })
+
+  it('T17: a session end waits for the record write again that a Discard landing during its own write starts', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    // A's check on coming back fails to read the record: A no longer counts its text as kept, so a session end writes it.
+    vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    const write = A.etebase.writeHeldNoteRecord
+    let rewritten = false
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      // B's banner Discard lands during the session end's write, after A chose how to hold its text.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      await tasks()
+      return write(...args)
+    }).mockImplementationOnce(async (...args) => {
+      const written = await write(...args)
+      rewritten = true
+      return written
+    })
+
+    expect(await A.notes.holdNoteTextOnlyInPage(A.notes.readNoteTextOnlyInPage())).toBe(true)
+    // The session end ends only after the record is written again as unconfirmed: the reset after it cannot cut that off.
+    expect(rewritten).toBe(true)
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
+  it('T17: a failed Save as a copy of discarded text keeps it as unconfirmed: after a reload it reopens as a refusal', async () => {
+    const { account, shared, own, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+    A.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+
+    // Save as a copy into a notebook this account does not list: no copy is made, and the text is held again.
+    const held = A.notes.getHeldNoteDraft(id)!
+    expect(await A.notes.useNoteStore.getState().saveNoteCopy(id, { draft: held.draft, base: held.base, failed: 'error' }, 'not-a-notebook')).toMatchObject({ kind: 'failed' })
+    await A.notes.settleNoteTextForCount()
+    expect(await records()).toEqual([{ id: expect.any(String), rev: 1, held: 'base-changed', body: DRAFT_BODY }])
+    // Nothing was sent besides the replay's refused write.
+    expect(server.writes().map((request) => request.status)).toEqual([403])
+
+    await A.close()
+    await B.close()
+    const C = await openTab(account, shared, own, item)
+    await C.notes.reopenHeldNoteText()
+    expect(C.notes.isNoteRefusal(C.notes.getHeldNoteDraft(id)?.failed)).toBe(true)
+  })
+
+  it('T17: a Discard in another tab while this tab writes the same text into its record: the record ends held as unconfirmed', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    const write = A.etebase.writeHeldNoteRecord
+    let pageOnlyBeforeRewrite: string[] | null = null
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      // B's banner Discard lands after A chose how to hold its text, before A's write reaches the record.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      await tasks()
+      return write(...args)
+    }).mockImplementationOnce(async (...args) => {
+      // Until the record is written again, the text counts as only in A's page (its leave prompt asks).
+      pageOnlyBeforeRewrite = [...A.notes.noteIdsWithTextOnlyInPage()]
+      return write(...args)
+    })
+    // A's save of the same text is refused again as read-only, and A holds that text again.
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, held.draft, held.base)
+    await A.notes.settleNoteTextForCount()
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+
+    // The record A wrote holds the discarded text as unconfirmed: it reopens as a refusal, never saved on its own.
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+    expect(pageOnlyBeforeRewrite).toEqual([id])
+  })
+
+  it('T17: a Discard in another tab heard only after this tab replaced the record it deleted: the new record ends held as unconfirmed', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    const write = A.etebase.writeHeldNoteRecord
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      // B deletes the record before A's write reaches it; B's message comes only after A's write ends.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      const written = await write(...args)
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      return written
+    })
+    // A's save of the same text is refused again as read-only, and A holds that text again: a new record.
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
+  /** A's next write of `draft` finds its record deleted by B and makes a new one; B's message comes after it. */
+  function deleteThenTellAfterWrite(A: Tab, B: Tab, id: string, record: { id: string; rev?: number }) {
+    const write = A.etebase.writeHeldNoteRecord
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      const written = await write(...args)
+      // Precondition: the write made a new record.
+      expect(written && typeof written === 'object' && written.id !== record.id).toBe(true)
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      return written
+    })
+  }
+
+  it('T17: a late Discard of a replaced record this tab could not read again lets go of its text too', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    // A's check on coming back fails to read the record: A no longer knows what it holds.
+    vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    deleteThenTellAfterWrite(A, B, id, record)
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
+  it('T17: a late Discard of a replaced record this tab could not read again leaves newer text on its way to be sent', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    // A's check on coming back fails to read the record: A no longer knows what it holds.
+    vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+    const write = A.etebase.writeHeldNoteRecord
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      // B deletes the record before A's write of the same text reaches it, so that write makes a new record.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      const written = await write(...args)
+      expect(written && typeof written === 'object' && written.id !== record.id).toBe(true)
+      return written
+    }).mockImplementationOnce(async (...args) => {
+      // B's message comes while A's newer text is on its way into the new record.
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      await tasks()
+      return write(...args)
+    })
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    // The discarded record could not have held the newer text: it stays held as a failed save.
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'retry-exhausted', body: A2_BODY }])
+
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+    expect(await editorResends(A, id)).toBe(true)
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(A2_BODY)
+  })
+
+  it('T17: a late Discard of a replaced record heard after a second write of the same text lets go of it too', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    const write = A.etebase.writeHeldNoteRecord
+    vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+      // B deletes the record before A's first write reaches it, so that write makes a new record.
+      expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+      const written = await write(...args)
+      expect(written && typeof written === 'object' && written.id !== record.id).toBe(true)
+      return written
+    }).mockImplementationOnce(async (...args) => {
+      // A writes the same text to its new record again; B's message comes only after that.
+      const written = await write(...args)
+      B.notes.heldNoteRecordDiscarded(id, record.id)
+      return written
+    })
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
+  it('T17: a late Discard of a replaced record that held older text leaves this tab\'s newer text to be sent', async () => {
+    const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
+    deleteThenTellAfterWrite(A, B, id, record)
+    // A types more (its list shows the notebook read-only, so the save is refused): its newer text goes into a new record.
+    await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, A.notes.getHeldNoteDraft(id)!.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'retry-exhausted', body: A2_BODY }])
+
+    // The Discard deleted the older text only: once write access is back, A's editor sends its newer text.
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+    expect(await editorResends(A, id)).toBe(true)
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(A2_BODY)
+  })
+
+  it('T17: a record this tab cannot read again proves nothing: the save goes on', async () => {
+    const { account, shared, item, id, A } = await bothTabsHoldReplayedText()
+    writeAccessBack(shared, A)
+    const readAgain = vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockResolvedValue('unknown')
+    // The record does not open either, so nothing here can show it holds this text.
+    vi.spyOn(A.etebase, 'openHeldNoteRecords').mockResolvedValue('not-ready')
+    const writesBefore = server.writes().length
+
+    expect(await editorResends(A, id)).toBe(true)
+    expect(readAgain).toHaveBeenCalled()
+
+    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
+    expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
+  })
+
+  it('T17: a reload that read the record before another tab\'s Discard deleted it sends nothing for that text', async () => {
+    const { account, shared, own, item, id, B, base } = await twoTabsOnSharedNote()
+    const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+    const ref = await B.etebase.writeHeldNoteRecord(id, shared.uid, draft, base, undefined, undefined, 'retry-exhausted')
+    if (!ref || typeof ref !== 'object') throw new Error('precondition: the held record was written')
+
+    // Tab C loads; while its page start reads the records, B's banner discards the one it read.
+    const C = await openTab(account, shared, own, item)
+    const open = C.etebase.openHeldNoteRecords
+    vi.spyOn(C.etebase, 'openHeldNoteRecords').mockImplementationOnce(async (only) => {
+      const opened = await open(only)
+      expect(await casStub(ref.id, ref.rev, 'delete', queueGuard())).toBe(true)
+      B.notes.heldNoteRecordDiscarded(id, ref.id)
+      await tasks()
+      return opened
+    })
+    await C.notes.reopenHeldNoteText()
+    // Precondition: C's page start took the text in, as text whose save the server did not confirm.
+    expect(C.notes.getHeldNoteDraft(id)).toMatchObject({ draft, failed: 'error' })
+    const writesBefore = server.writes().length
+
+    // The editor that opens on it saves it at once, as for any text whose save failed.
+    const sent = await editorResends(C, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+  })
+
   it('T15: text one tab stores in the record after both took it in is never replaced by the other tab\'s', async () => {
     const { account, shared, own, item, id, A, B, record } = await bothTabsHoldReplayedText()
 

@@ -276,6 +276,7 @@
     "notebookUnavailableNoTarget": "Das Notizbuch dieser Notiz ist für dieses Konto nicht mehr verfügbar, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Um ihn als Kopie zu speichern, füge ein Notizbuch hinzu oder blende ein ausgeblendetes ein und wähle es dann unten.",
     "notebookReadOnly": "Du kannst das Notizbuch dieser Notiz nicht mehr bearbeiten, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Wähle unten ein Notizbuch, um ihn dort als Kopie zu speichern.",
     "notebookReadOnlyNoTarget": "Du kannst das Notizbuch dieser Notiz nicht mehr bearbeiten, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Um ihn als Kopie zu speichern, füge ein Notizbuch hinzu oder blende ein ausgeblendetes ein und wähle es dann unten.",
+    "textLetGo": "Dieser Text wurde nicht gespeichert: Er wurde in diesem Browser verworfen, oder ein anderer Tab hat neueren Text für diese Notiz behalten. Dein Text ist noch hier. Bearbeite ihn, um ihn zu speichern, oder speichere ihn als Kopie.",
     "copyTargetLabel": "Notizbuch für die Kopie",
     "copyTargetPlaceholder": "Notizbuch wählen",
     "allNotebooks": "Alle",

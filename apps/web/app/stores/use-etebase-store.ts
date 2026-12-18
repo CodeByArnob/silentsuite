@@ -969,21 +969,34 @@ export async function writeHeldNoteRecord(
  * session end kept of it (#1267). False when neither can be read in this account.
  */
 export async function heldNoteTextStillKept(itemUid: string, known: HeldNoteRecordRef): Promise<boolean> {
+  return await heldNoteTextKeptState(itemUid, known) === 'kept'
+}
+
+/**
+ * heldNoteTextStillKept, telling a record that is gone or holds other text ('gone': neither the
+ * queue nor a copy a session end kept holds that text) from one that cannot be read ('unknown').
+ */
+export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteRecordRef): Promise<'kept' | 'gone' | 'unknown'> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
-  if (!guard) return false
+  if (!guard) return 'unknown'
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
   assertGuard()
-  if (current?.rev === known.rev) return true
+  if (current?.rev === known.rev) return 'kept'
   let plaintext: string | null = null
-  if (!current) plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
-  else if (current.sealed) {
+  if (!current) {
+    plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
+    assertGuard()
+    if (plaintext === null) return 'gone'
+  } else {
+    if (!current.sealed) return 'unknown'
     const opened = await cacheOpenQueuePayload(current.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
-    if (opened.kind === 'opened') plaintext = opened.plaintext
+    assertGuard()
+    if (opened.kind !== 'opened') return 'unknown'
+    plaintext = opened.plaintext
   }
-  assertGuard()
-  return plaintext !== null && await heldRecordPayloadDigest(plaintext) === known.payload
+  return await heldRecordPayloadDigest(plaintext) === known.payload ? 'kept' : 'gone'
 }
 
 /** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */

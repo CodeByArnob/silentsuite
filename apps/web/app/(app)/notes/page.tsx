@@ -402,6 +402,12 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const [refusal, setRefusal] = useState<NoteRefusal | null>(
     held && isNoteRefusal(held.failed) ? held.failed : null,
   )
+  // The last save sent nothing: this page let go of this text (a Discard here or in another tab, or
+  // newer text another tab kept for the note), and the server does not hold it. An edit saves it.
+  const [letGo, setLetGo] = useState(false)
+  // The text the store last found let go of, sent nothing for, with the server not holding it: saving
+  // that same text again (hiding the tab, closing the editor) has nothing to do.
+  const notSentRef = useRef<Draft | null>(null)
   const [copy, setCopy] = useState<'idle' | 'running' | NoteCopyFailure>(held?.copy ?? 'idle')
   // A copy started from the failed-save notice, which never offers Show newer version: no one else changed the note.
   const [copyFromFailedSave, setCopyFromFailedSave] = useState(false)
@@ -477,10 +483,15 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     // Text typed back to the saved version while other text is queued still needs its own save.
     // Reopened text with a digest-only base is never clean (isDirty).
     if (!isDirty() && (!queuedRef.current || matches(queuedRef.current))) return
+    if (notSentRef.current === draft) return
     // Captured now, before the chain: the text, the lineage it was typed on and any obligation.
     const lineage = lineageRef.current
     const obligation = getNoteObligation(note.id)
     let refusedWith: NoteRefusal | undefined
+    // The store sent nothing: this page let go of exactly this text (a Discard, or newer text another tab kept).
+    let notSent = false
+    // And it read the server, which does not hold that text; false when nothing could be read.
+    let notSentChecked = false
     queuedRef.current = draft
     inFlightRef.current += 1
     setSaveState('saving')
@@ -493,7 +504,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
         // The text of a failed save outlives this editor; an accepted one needs no holding.
         if (saved) {
           releaseHeldNoteDraft(note.id)
-        } else if (isDirty()) {
+        } else if (isDirty() && !(notSent && draftRef.current === draft)) {
+          // Text the store sent nothing for is still held here, as it was let go of: holding it
+          // again would put it back in a record.
           // A failed copy's reason stays with the text: its unconfirmed attempt is still kept.
           const earlierCopy = getHeldNoteDraft(note.id)?.copy
           holdNoteDraft(note.id, {
@@ -515,11 +528,22 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       setSaveState(saved ? (clean ? (queued ? 'queued' : 'saved') : 'pending') : clean ? 'clean' : 'failed')
       if (saved) {
         setRefusal(null)
+        setLetGo(false)
         setCopy((state) => (state === 'running' ? state : 'idle'))
         newerRequestRef.current = null
         setNewer({ kind: 'closed' })
+      } else if (notSent && !clean) {
+        // The text's own reason replaces any refusal: the notebook takes writes again. Unchecked (the
+        // notebook took no writes, or the read failed), or with newer typing on screen, the editor
+        // stays as it was, and the next save checks again.
+        if (notSentChecked && draftRef.current === draft) {
+          setRefusal(null)
+          setLetGo(true)
+          notSentRef.current = draft
+        }
       } else if (refusedWith && !clean) {
         setRefusal(refusedWith)
+        setLetGo(false)
       }
       // After a save that was not accepted (refused or failed) the row may be newer than the
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read
@@ -538,6 +562,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
           onQueued: () => { queued = true },
+          onNotSent: (checked) => {
+            notSent = true
+            notSentChecked = checked
+          },
         })
         if (saved && isCurrentAccountEpoch(accountEpoch)) {
           // An accepted save advances only its own lineage; a queued one has no known revision.
@@ -552,7 +580,13 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
 
   const schedule = useCallback((patch: Partial<Draft>) => {
     const wasDirty = isDirty()
+    const before = draftRef.current
     draftRef.current = { ...draftRef.current, ...patch }
+    // An edit of text the store sent nothing for is the user's own: its save goes out as usual.
+    if (draftRef.current.title !== before.title || draftRef.current.content !== before.content) {
+      setLetGo(false)
+      notSentRef.current = null
+    }
     if (wasDirty !== isDirty()) {
       periodGenRef.current += 1
       // T2: a note leaving its clean period reads its custody afresh.
@@ -666,6 +700,17 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     flush()
   }, [notebookReadOnly, canWrite, isOnline, refusal, copy, note.id, flush])
 
+  // The note moved on (another tab may have saved this same text): text the store found nothing to
+  // send for is checked once more, and from then on at each save, as before it was found.
+  const seenRevisionRef = useRef(note.revision)
+  useEffect(() => {
+    if (seenRevisionRef.current === note.revision) return
+    seenRevisionRef.current = note.revision
+    if (notSentRef.current === null || notSentRef.current !== draftRef.current) return
+    notSentRef.current = null
+    flush()
+  }, [note.revision, flush])
+
   // The latest callback, so following a copy does not restart on every render.
   const onCopiedRef = useRef(onCopied)
   useEffect(() => {
@@ -710,7 +755,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       timerRef.current = null
     }
     copyingRef.current = true
-    if (refusal === null && copy === 'idle' && !notebookUnusable) setCopyFromFailedSave(true)
+    if (refusal === null && !letGo && copy === 'idle' && !notebookUnusable) setCopyFromFailedSave(true)
     setCopy('running')
     void followCopy(saveNoteCopy(note.id, {
       draft: draftRef.current,
@@ -1007,7 +1052,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
           </span>
           {/* A refused save (changed elsewhere, or its notebook is gone) has its own notice. */}
-          {saveState === 'failed' && !moveFailed && refusal === null && !notebookGone && !notebookReadOnly && (
+          {saveState === 'failed' && !moveFailed && refusal === null && !letGo && !notebookGone && !notebookReadOnly && (
             <ReportFailureLink code="note_save_failed" newTab />
           )}
           <span className="sr-only" aria-live="polite" aria-atomic="true" data-testid="note-save-announcement">
@@ -1046,10 +1091,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       <NoteContactLinks noteId={note.id} disabled={moving || moveRunning || copy === 'running'} />
       {/* Always rendered, so screen readers announce the notice when it appears. */}
       <div aria-live="polite" data-testid="note-notice">
-      {(refusal || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
+      {(refusal || letGo || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-[rgb(var(--foreground))]">
           <div className="space-y-1">
             {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? readOnlyKey : REFUSAL_KEY[refusal])}</p>}
+            {letGo && <p>{t('textLetGo')}</p>}
             {unsavedInGoneNotebook && refusal !== 'notebook-deleted' && <p>{t(unavailableKey)}</p>}
             {unsavedInReadOnlyNotebook && refusal !== 'read-only' && <p>{t(readOnlyKey)}</p>}
             {copy !== 'idle' && copy !== 'running' && (
@@ -1088,7 +1134,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             </button>
             {/* A notebook that is gone holds no newer version this account can use, and text refused only
                 because the notebook no longer takes this account's writes has none to show. */}
-            {!notebookUnusable && refusal !== 'read-only' && (refusal !== null || (copy !== 'idle' && !copyFromFailedSave)) && (
+            {!notebookUnusable && refusal !== 'read-only' && (refusal !== null || letGo || (copy !== 'idle' && !copyFromFailedSave)) && (
               <button
                 type="button"
                 onClick={() => void toggleNewer()}

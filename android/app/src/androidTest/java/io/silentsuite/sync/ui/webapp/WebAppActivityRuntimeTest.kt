@@ -348,7 +348,8 @@ class WebAppActivityRuntimeTest {
         pauseHomeType(account, SystemSyncPolicy.Type.CONTACTS)
         pauseHomeType(account, SystemSyncPolicy.Type.TASKS)
         withHomeFixture {
-            assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+            val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
             val notifications = HomeNotificationRegistry()
             withHomePermissionFixture(notifications) { requests ->
                 launchWebHome(account).use { scenario ->
@@ -391,7 +392,8 @@ class WebAppActivityRuntimeTest {
             for (account in listOf(limited, replaced)) {
                 val notifications = HomeNotificationRegistry()
                 withHomePermissionFixture(notifications) { requests ->
-                    assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+                    val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
                     launchWebHome(account).use { scenario ->
                         scenario.onActivity {
                             assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
@@ -640,6 +642,36 @@ class WebAppActivityRuntimeTest {
                 assertTrue("native overview must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
+            }
+        }
+    }
+
+    @Test
+    fun sharedRowStartPageAdoptsTheAccountSessionOnceOverTheSettingsChannel() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val shared = addHostedAccount("adopt-shared")
+        val legacy = addHostedAccount("adopt-legacy")
+        for (account in listOf(shared, legacy)) {
+            AccountSettings(context, account).etebaseSession = "fixture-session-${account.name}"
+            val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
+        }
+        check(AccountSettings.writeVerified(manager, shared, AccountSettings.KEY_SESSION_SHARED,
+            io.silentsuite.sync.ui.setup.SharedSessionRows.MARKER))
+        withHomeFixture {
+            launch(shared).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                // The empty start page asks as the login page does; the row's own session comes back once.
+                val first = await("the shared session") {
+                    settingsCommand(scenario, "adoptSession").optJSONObject("result")
+                }
+                assertEquals("fixture-session-${shared.name}", first.getString("session"))
+                assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
+            }
+            // A row with its own web session never hands the native one to the page.
+            launch(legacy).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
             }
         }
     }

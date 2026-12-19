@@ -330,7 +330,13 @@ internal object DeviceSignOut {
         }.getOrNull()
         @Volatile private var cookies: String? = null
 
-        override fun writeMarker(main: ExactAccountIdentity) = main == row && DeviceSignOut.writeMarker(context, marker)
+        // The question was asked about this profile; one rebound on the row since then refuses (ask again).
+        override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
+            DeviceSignOut.writeMarker(context, marker)
+        private fun stillBound() = runCatching {
+            DeviceSignOut.onMain { WebCalendar.get().enabledProfile(row) }
+                ?.let { it.name == profile && it.generation == generation } == true
+        }.getOrDefault(false)
         override fun markNotesClearing(main: ExactAccountIdentity) = main == row &&
             writeMarker(context, marker.copy(notesClearing = true))
         override fun nativeKeys(main: ExactAccountIdentity) = DeviceSignOut.nativeKeys(context, main)

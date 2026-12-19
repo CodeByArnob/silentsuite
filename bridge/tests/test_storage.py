@@ -946,7 +946,7 @@ def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
         "item1.TEL;TYPE=CELL;VALUE=uri:tel:+1-202-555-0122",
         "TEL:TEL:5550102", "TEL:5550103",
         "TEL;VALUE=uri:tel:+12025550124;ext=32",
-        "TEL;VALUE=uri:sip:demo@example.test", "END:VCARD",
+        "TEL;VALUE=uri:sip:demo@example.test", "TEL:tel:(202) 555-0125", "END:VCARD",
     ])
     collection, _, item = TestFavoriteCardDavRoundTrip._collection(
         mem_db, user, stored, uid="phone", href="phone.vcf",
@@ -959,7 +959,7 @@ def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
     assert phones[0].params == {"TYPE": ["CELL"]}
     assert [line.value for line in phones] == [
         "+1-202-555-0122", "5550102", "5550103",
-        "tel:+12025550124;ext=32", "sip:demo@example.test",
+        "tel:+12025550124;ext=32", "sip:demo@example.test", "tel:(202) 555-0125",
     ]
     assert phones[3].params["VALUE"] == ["uri"]
     assert item.content == stored

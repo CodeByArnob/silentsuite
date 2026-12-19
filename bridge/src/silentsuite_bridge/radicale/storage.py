@@ -1353,7 +1353,8 @@ class Collection(BaseCollection):
 
             if item.name == "VCARD" and item.version.value == "3.0":
                 # Apple Contacts displays and saves the literal tel: prefix in
-                # vCard 3. Leave URIs with extensions or contexts intact.
+                # vCard 3. Leave URIs with extensions or contexts intact, and do
+                # not guess at numbers written with spaces or a leading "(".
                 # The ETag stays the stored one: changing it for this rendering
                 # makes clients discard unsent edits, so cached copies refresh
                 # only when the contact next changes.

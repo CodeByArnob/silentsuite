@@ -94,6 +94,23 @@ _RUNTIME_NAME = re.compile(
 )
 
 
+def loaded_windows_module(name: str) -> Path | None:
+    """Path of a DLL this process has loaded, or None (same lookup as the spec)."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleFileNameW.restype = ctypes.c_uint32
+    kernel32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    handle = kernel32.GetModuleHandleW(name)
+    if not handle:
+        return None
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = kernel32.GetModuleFileNameW(handle, buffer, len(buffer))
+    return Path(buffer.value[:length]) if length else None
+
+
 def build_runtime_files() -> dict[str, list[Path]]:
     """The build interpreter's runtime files, by base name."""
     import ssl  # noqa: F401 (loads _ssl and, on Linux, the libssl it links)
@@ -107,6 +124,13 @@ def build_runtime_files() -> dict[str, list[Path]]:
             parts = line.split(None, 5)
             if len(parts) == 6 and parts[5].startswith("/"):
                 paths.add(Path(parts[5]))
+    if sys.platform == "win32":
+        import cryptography.hazmat.bindings._rust  # noqa: F401 (loads python3t.dll if abi3t)
+
+        for name in ("python3.dll", "python3t.dll"):
+            loaded = loaded_windows_module(name)
+            if loaded:
+                paths.add(loaded)
     for root in roots:
         for directory, _, names in os.walk(root):
             paths.update(Path(directory) / name for name in names if _RUNTIME_NAME.match(name))
@@ -243,12 +267,13 @@ def main() -> None:
         check_linux_glibc(Path(binary), archive)
     if sys.platform == "win32" and not any(Path(name).name.lower() == "python3.dll" for name in archive.toc):
         sys.exit("ERROR: python3.dll (needed by the abi3 etebase extension) is not bundled")
-    if (
-        sys.platform == "win32"
-        and sys.version_info >= (3, 15)
-        and not any(Path(name).name.lower() == "python3t.dll" for name in archive.toc)
-    ):
-        sys.exit("ERROR: python3t.dll (needed by abi3t extensions such as cryptography's) is not bundled")
+    if sys.platform == "win32":
+        import cryptography.hazmat.bindings._rust  # noqa: F401 (loads python3t.dll if abi3t)
+
+        if loaded_windows_module("python3t.dll") and not any(
+            Path(name).name.lower() == "python3t.dll" for name in archive.toc
+        ):
+            sys.exit("ERROR: python3t.dll (needed by abi3t extensions such as cryptography's) is not bundled")
     check_python_runtime(archive, args.python)
     print("frozen etebase extension check passed")
 

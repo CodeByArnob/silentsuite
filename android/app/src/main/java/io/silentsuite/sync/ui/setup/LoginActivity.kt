@@ -665,13 +665,18 @@ open class LoginActivity : BaseActivity() {
      * Help, and Unsynced Notes in the overflow, in every mode: also when Android's Add account opened the screen.
      * Unsynced Notes hides only while there is certainly nothing on this device to show there ([UnsyncedNotesEntry]).
      */
+    /** The experimental web sign-in, only in debug builds that allow the web home. */
+    private fun addWebSignIn(menu: Menu) {
+        if (!WebSignInActivity.entryAllowed()) return
+        menu.add(R.string.web_sign_in).setOnMenuItemClickListener {
+            webSignIn.launch(WebSignInActivity.newIntent(this))
+            true
+        }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        addWebSignIn(menu)
         menuInflater.inflate(R.menu.activity_login, menu)
-        if (WebSignInActivity.entryAllowed())
-            menu.add(R.string.web_sign_in).setOnMenuItemClickListener {
-                webSignIn.launch(WebSignInActivity.newIntent(this))
-                true
-            }
         unsyncedNotes.addTo(menu)
         return true
     }

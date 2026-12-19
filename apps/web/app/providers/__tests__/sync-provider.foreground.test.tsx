@@ -483,6 +483,29 @@ describe('foreground calendar sync', () => {
       expect(request).toHaveBeenCalledTimes(2)
     })
 
+    it('reconnects with the new token after an in-place rotation', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      const rotated = 'b'.repeat(40)
+      request.mockResolvedValueOnce(response())
+      act(() => {
+        useEtebaseStore.getState().account.authToken = rotated
+        useEtebaseStore.setState({})
+      })
+      expect(sockets[0].close).toHaveBeenCalledOnce()
+      await waitFor(() => expect(sockets).toHaveLength(2))
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls[1][1].headers.Authorization).toBe('Token ' + rotated)
+      act(() => {
+        useEtebaseStore.getState().account.authToken = null
+        useEtebaseStore.setState({})
+      })
+      expect(sockets[1].close).toHaveBeenCalledOnce()
+      await vi.dynamicImportSettled()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
     it.each(['http://example.test', 'https://other@example.test', 'https://example.test/?x', 'https://example.test/proxy'])(
       'never requests tickets at an ineligible endpoint %s', async serverUrl => {
         act(() => useEtebaseStore.setState({ account: { ...useEtebaseStore.getState().account, serverUrl } }))

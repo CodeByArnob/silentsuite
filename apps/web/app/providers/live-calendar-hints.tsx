@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useReducer, useRef, useSyncExternalStore, type RefObject } from 'react'
 import { type SyncEngine, decodeMfaResponse as decodeMsgpack } from '@silentsuite/core'
 import { openCalendarScope, useCalendarSession } from '@/app/lib/calendar-session'
 import { isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -38,11 +38,12 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => false)
   // The page policy cannot change before a reload, so a blocked socket origin stays blocked for this page.
   const blocked = useRef(new Set<string>())
+  const token = session?.account.authToken
+  const [, rearm] = useReducer((n: number) => n + 1, 0)
 
   useEffect(() => {
-    if (!session || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
+    if (!session || !token || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
         typeof WebSocket === 'undefined' || typeof AbortSignal.any !== 'function' || !visible) return
-    const token = session.account.authToken
     const { origin, fingerprint } = session
     const socketOrigin = origin.replace(/^https:/, 'wss:')
     const scope = openCalendarScope(session, {
@@ -171,10 +172,12 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
       document.removeEventListener('securitypolicyviolation', refused)
       clearTimeout(retry)
       disconnect()
+      // A token rotated in place changes no store value, so render again to start over with the new token.
+      if (session.account.authToken !== token) rearm()
     })
     void connect()
     return scope.close
-  }, [session, enabled, uid, engine, online, visible, startupComplete])
+  }, [session, token, enabled, uid, engine, online, visible, startupComplete])
   return null
 }
 

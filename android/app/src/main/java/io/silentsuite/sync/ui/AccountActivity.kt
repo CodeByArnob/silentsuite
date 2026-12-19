@@ -744,16 +744,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         signOutErrorSnackbar?.dismiss()
         val row = signOutModel.identity() ?: return
         val profile = deviceProfile?.first ?: return
-        if (unsyncedNotesReadInFlight) return
-        unsyncedNotesReadInFlight = true
-        lifecycleScope.launch {
-            val (notes, keys) = try {
-                withContext(Dispatchers.IO) {
-                    signOutModel.unsyncedNotes() to io.silentsuite.sync.ui.webapp.DeviceSignOut.nativeKeys(applicationContext, row)
-                }
-            } finally {
-                unsyncedNotesReadInFlight = false
-            }
+        withUnsyncedNotes { notes -> lifecycleScope.launch {
+            val keys = withContext(Dispatchers.IO) { io.silentsuite.sync.ui.webapp.DeviceSignOut.nativeKeys(applicationContext, row) }
             val web = io.silentsuite.sync.ui.webapp.DeviceSignOut.review(row)?.webCount
             val unknown = keys == null || web == null || notes.unreadable
             val total = if (unknown) 0 else (web!! + keys!!.size + notes.count).toInt()
@@ -792,7 +784,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 .setNegativeButton(android.R.string.cancel) { _, _ -> leave(syncFirst = false) }
                 .setOnCancelListener { leave(syncFirst = false) }
                 .show()
-        }
+        } }
     }
 
     private fun confirmLogout() {

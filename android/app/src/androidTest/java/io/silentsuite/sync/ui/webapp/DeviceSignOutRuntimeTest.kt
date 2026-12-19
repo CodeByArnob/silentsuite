@@ -89,7 +89,7 @@ class DeviceSignOutRuntimeTest {
         return child
     }
 
-    private fun dirtyContact(book: Account): Long = ContentUris.id(context.contentResolver.insert(
+    private fun dirtyContact(book: Account): Long = ContentUris.parseId(context.contentResolver.insert(
         ContactsContract.RawContacts.CONTENT_URI, ContentValues().apply {
             put(ContactsContract.RawContacts.ACCOUNT_NAME, book.name)
             put(ContactsContract.RawContacts.ACCOUNT_TYPE, book.type)
@@ -102,7 +102,7 @@ class DeviceSignOutRuntimeTest {
 
     private fun calendar(main: ExactAccountIdentity): Long {
         val account = Account(main.name, main.type)
-        return ContentUris.id(context.contentResolver.insert(asAdapter(CalendarContract.Calendars.CONTENT_URI, account),
+        return ContentUris.parseId(context.contentResolver.insert(asAdapter(CalendarContract.Calendars.CONTENT_URI, account),
             ContentValues().apply {
                 put(CalendarContract.Calendars.ACCOUNT_NAME, account.name)
                 put(CalendarContract.Calendars.ACCOUNT_TYPE, account.type)
@@ -165,7 +165,7 @@ class DeviceSignOutRuntimeTest {
         val row = mainRow("recurring")
         val account = Account(row.name, row.type)
         val calendar = calendar(row)
-        val master = ContentUris.id(context.contentResolver.insert(asAdapter(CalendarContract.Events.CONTENT_URI, account),
+        val master = ContentUris.parseId(context.contentResolver.insert(asAdapter(CalendarContract.Events.CONTENT_URI, account),
             ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, calendar)
                 put(CalendarContract.Events.TITLE, "weekly")
@@ -174,7 +174,7 @@ class DeviceSignOutRuntimeTest {
                 put(CalendarContract.Events.RRULE, "FREQ=WEEKLY;COUNT=4")
                 put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
             })!!)
-        val exception = ContentUris.id(context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
+        val exception = ContentUris.parseId(context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, calendar)
             put(CalendarContract.Events.ORIGINAL_ID, master)
             put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, 1_800_604_800_000L)

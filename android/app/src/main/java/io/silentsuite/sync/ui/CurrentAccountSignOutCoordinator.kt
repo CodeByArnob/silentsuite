@@ -212,7 +212,7 @@ internal class CurrentAccountSignOutCoordinator(
             return
         }
         if (mainRemovalConfirmed || state is CurrentAccountSignOutState.CleanupFailed) {
-            cleanup(captured)
+            cleanup(captured, recheck = true)
             return
         }
         // The device sign-out removes this row's own web profile itself, after the account is gone (D5).
@@ -387,9 +387,10 @@ internal class CurrentAccountSignOutCoordinator(
         }
     }
 
-    private fun cleanup(captured: CurrentAccountSignOutSnapshot) {
-        // Cleanup never runs while the main row still exists: a retry then starts over at the question.
-        if (!runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
+    private fun cleanup(captured: CurrentAccountSignOutSnapshot, recheck: Boolean = false) {
+        // Cleanup never runs while the main row still exists. Every other caller has just seen it absent; a retry
+        // looks again, and with the row back it starts over at the question.
+        if (recheck && !runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
             mainRemovalConfirmed = false
             snapshot = null
             failRemoval()

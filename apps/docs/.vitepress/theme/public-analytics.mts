@@ -12,7 +12,7 @@ export const REGISTERED_DOCS_PATHS = new Set([
   '/contributing/testing', '/self-hosting', '/self-hosting/admin-dashboard',
   '/self-hosting/architecture', '/self-hosting/backup-and-restore', '/self-hosting/configuration',
   '/self-hosting/casaos', '/self-hosting/dokploy',
-  '/self-hosting/manual-setup', '/self-hosting/mtls', '/self-hosting/netbird', '/self-hosting/quick-start',
+  '/self-hosting/manual-setup', '/self-hosting/mtls', '/self-hosting/nas', '/self-hosting/netbird', '/self-hosting/quick-start',
   '/self-hosting/requirements', '/self-hosting/umbrel', '/self-hosting/yunohost',
   '/self-hosting/troubleshooting', '/self-hosting/uninstalling', '/self-hosting/updating',
   '/user-guide', '/user-guide/calendar', '/user-guide/collections', '/user-guide/contacts', '/user-guide/encryption-explained',

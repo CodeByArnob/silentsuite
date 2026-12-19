@@ -106,6 +106,7 @@ export default defineConfig({
             { text: 'CasaOS and ZimaOS', link: '/self-hosting/casaos' },
             { text: 'Dokploy', link: '/self-hosting/dokploy' },
             { text: 'YunoHost', link: '/self-hosting/yunohost' },
+            { text: 'Synology, QNAP, OpenMediaVault and Portainer', link: '/self-hosting/nas' },
           ],
         },
         {

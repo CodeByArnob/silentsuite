@@ -4450,8 +4450,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const [type, colType] of COLLECTION_DEFINITIONS) {
         if (scope && type !== scope) continue
         if (!androidDomainVisible(type)) {
-          // Keep the queued work and cached items while the tab is hidden.
-          for (const { uid } of previousCollections[type]) untrackCollectionWithSyncEngine(syncEngine, uid)
+          // Keep the queued work and cached items while the tab is hidden. Untrack from the engine the
+          // store holds now: one published during the listing tracks the tab and would keep polling it.
+          for (const { uid } of previousCollections[type]) untrackCollectionWithSyncEngine(get().syncEngine, uid)
           continue
         }
         const activeUids = new Set(activeCollections[type].map((collection) => collection.uid))

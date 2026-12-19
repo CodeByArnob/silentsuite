@@ -85,4 +85,14 @@ class SharedSessionRowsTest {
         assertFalse(SharedSessionRows.endsSession(401, null, "a"))
         assertFalse(SharedSessionRows.endsSession(403, "a", "a"))
     }
+
+    @Test
+    fun onlyAShared401ForTheTokenTheSyncUsedOpensTheSignOut() {
+        assertTrue(SharedSessionRows.signOutAfterUnauthorized(SharedSessionRows.MARKER, "a", "a"))
+        // A late answer after the row got another session, or a row without the marker, keeps the old route.
+        assertFalse(SharedSessionRows.signOutAfterUnauthorized(SharedSessionRows.MARKER, "old", "new"))
+        assertFalse(SharedSessionRows.signOutAfterUnauthorized(SharedSessionRows.MARKER, null, "a"))
+        assertFalse(SharedSessionRows.signOutAfterUnauthorized(null, "a", "a"))
+        assertFalse(SharedSessionRows.signOutAfterUnauthorized("other", "a", "a"))
+    }
 }

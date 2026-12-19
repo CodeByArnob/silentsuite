@@ -103,4 +103,12 @@ internal object SharedSessionRows {
      */
     fun endsSession(status: Int, tokenUsed: String?, currentToken: String?): Boolean =
         status == 401 && tokenUsed != null && tokenUsed == currentToken
+
+    /**
+     * A sync's unauthorized answer sends a shared row to the full sign-out, then a fresh web sign-in;
+     * such rows have no native re-login. Other rows, and a late answer for an earlier token, keep
+     * the existing route.
+     */
+    fun signOutAfterUnauthorized(marker: String?, tokenUsed: String?, currentToken: String?): Boolean =
+        isShared(marker) && endsSession(401, tokenUsed, currentToken)
 }

@@ -32,6 +32,7 @@ import {
   proveNoteBase,
   readNewerNoteVersion,
   registerNoteEditor,
+  noteCopyMayHaveLanded,
   noteEditorStateChanged,
   reopenHeldNoteText,
   releaseHeldNoteDraft,
@@ -430,6 +431,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const copyingRef = useRef(held?.copy === 'running')
   // The text now lives in its copy: this editor saves and holds nothing more.
   const handedOffRef = useRef(false)
+  // The server refused this text: it waits for an edit, and only the read-only retry sends it unedited.
+  const refusedRef = useRef(held !== undefined && isNoteRefusal(held.failed))
+  // A Save as a copy of this text may already be on the server: only an edit sends it to this note.
+  const [openedOnLandedCopy] = useState(() => held?.copy !== undefined && held.copy !== 'running' && noteCopyMayHaveLanded(note.id))
+  const copyLandedRef = useRef(openedOnLandedCopy)
   const newerRequestRef = useRef<object | null>(null)
   // Moves on whenever the editor enters or leaves a clean period, and on adoption.
   const periodGenRef = useRef(0)
@@ -445,13 +451,16 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     || draftRef.current.title !== savedRef.current.title || draftRef.current.content !== savedRef.current.content
   )
 
-  const flush = useCallback(() => {
+  // A hide, a close, a note switch or the debounce timer sends no text that waits for an edit
+  // (refusedRef, copyLandedRef); `resend` is the read-only retry's, for refused text alone.
+  const flush = useCallback((options?: { resend?: boolean }) => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
     if (!isCurrentAccountEpoch(accountEpoch)) return
     if (copyingRef.current || handedOffRef.current) return
+    if (copyLandedRef.current || (refusedRef.current && options?.resend !== true)) return
     const draft = draftRef.current
     const matches = (other: Draft) => draft.title === other.title && draft.content === other.content
     // Text typed back to the saved version while other text is queued still needs its own save.
@@ -473,6 +482,15 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       inFlightRef.current -= 1
       if (inFlightRef.current > 0) return
       queuedRef.current = null
+      if (saved) {
+        refusedRef.current = false
+        copyLandedRef.current = false
+      } else if (draftRef.current === draft) {
+        // Refused text waits for an edit; text that failed otherwise is sent again as before. Text a
+        // checked not-sent result let go of waits as notSentRef says; an unchecked one changes nothing.
+        if (!notSent) refusedRef.current = refusedWith !== undefined
+        else if (notSentChecked) refusedRef.current = false
+      }
       // While a copy runs, or once it has the text, the store's record is the copy's.
       if (isCurrentAccountEpoch(accountEpoch) && !copyingRef.current && !handedOffRef.current) {
         // The text of a failed save outlives this editor; an accepted one needs no holding.
@@ -560,6 +578,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     if (draftRef.current.title !== before.title || draftRef.current.content !== before.content) {
       setLetGo(false)
       notSentRef.current = null
+      refusedRef.current = false
+      copyLandedRef.current = false
     }
     if (wasDirty !== isDirty()) {
       periodGenRef.current += 1
@@ -662,16 +682,18 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       listedReadOnlyRef.current = true
       return
     }
-    // A copy of this text may already be on the server: only an edit or a copy saves it then. An
-    // offline Save as a copy sent nothing, unless an earlier unconfirmed copy may still exist.
-    const copyNeverSent = copy === 'offline' && !getNoteCopyNotebook(note.id)
-    if (!canWrite || !isOnline || refusal !== 'read-only' || (copy !== 'idle' && !copyNeverSent)) return
+    if (!canWrite || !isOnline || refusal !== 'read-only' || copy === 'running') return
     if (!retryReadOnlyRef.current && !listedReadOnlyRef.current) return
+    // A copy of this text may already be on the server: only an edit or a copy saves it then. A copy
+    // that failed before anything of it could be sent (offline, the note limit, a notebook that takes
+    // no copy) leaves nothing on the server, and the text saves.
+    if (noteCopyMayHaveLanded(note.id)) return
     retryReadOnlyRef.current = false
     listedReadOnlyRef.current = false
-    if (copyNeverSent) setCopy('idle')
+    copyLandedRef.current = false
+    if (copy !== 'idle') setCopy('idle')
     // The reason stays shown until the save ends: an accepted save clears it, a refused one keeps it.
-    flush()
+    flush({ resend: true })
   }, [notebookReadOnly, canWrite, isOnline, refusal, copy, note.id, flush])
 
   // The note moved on (another tab may have saved this same text): text the store found nothing to
@@ -703,8 +725,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       if (!unmountedRef.current) onCopiedRef.current(result.id)
       return
     }
+    // A copy that may be on the server, this one or an earlier one, keeps the text from being sent unedited.
+    if (noteCopyMayHaveLanded(note.id)) copyLandedRef.current = true
     if (!unmountedRef.current) setCopy(result.reason)
-  }, [accountEpoch])
+  }, [accountEpoch, note.id])
 
   // An editor opened while its note's copy runs follows that copy.
   useEffect(() => {
@@ -714,6 +738,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       void followCopy(running)
     } else {
       copyingRef.current = false
+      if (noteCopyMayHaveLanded(note.id)) copyLandedRef.current = true
       setCopy('unconfirmed')
     }
   }, [held, followCopy, note.id])

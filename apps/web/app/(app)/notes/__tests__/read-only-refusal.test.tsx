@@ -25,7 +25,7 @@ type DomainStatus = 'unknown' | 'loaded' | 'failed'
 type Held = {
   draft: { title: string; content: string }
   base: { title: string; content: string; revision: string | null; digestOnly?: string }
-  failed?: 'error' | 'read-only'
+  failed?: 'error' | 'read-only' | 'unproved'
   copy?: 'unconfirmed' | 'offline'
 }
 
@@ -67,6 +67,8 @@ const storeMock = vi.hoisted(() => ({
   held: undefined as undefined | Held,
   /** The notebook of an earlier copy attempt of that text, when one was sent. */
   copyNotebook: undefined as undefined | string,
+  /** Whether the store says a copy of that text may already be on the server. */
+  copyMayHaveLanded: false,
   /** The editors the page registered with the store, by note id. */
   editors: new Map<string, any>(),
   /** Text the page asked the store to hold after a save that was not accepted. */
@@ -98,6 +100,7 @@ vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
     endClosingNoteSave: () => {},
     getNoteCopyInFlight: () => undefined,
     getNoteCopyNotebook: () => storeMock.copyNotebook,
+    noteCopyMayHaveLanded: () => storeMock.copyMayHaveLanded,
     readNewerNoteVersion: async () => ({ kind: 'unknown' }),
     reopenHeldNoteText: async () => {},
   }
@@ -229,6 +232,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.authState.canWrite.mockReturnValue(true)
     storeMock.held = undefined
     storeMock.copyNotebook = undefined
+    storeMock.copyMayHaveLanded = false
     storeMock.editors.clear()
     storeMock.holdNoteDraft.mockReset()
     storeMock.noteState.heldTextReopenedNotes = {}
@@ -468,6 +472,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     loaded([SHARED, OWN])
     holdText('read-only')
     storeMock.held!.copy = 'unconfirmed'
+    storeMock.copyMayHaveLanded = true
     await openNote()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500)
@@ -500,6 +505,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.held!.copy = 'offline'
     // An earlier copy attempt of this text was sent to the account's own notebook.
     storeMock.copyNotebook = OWN.id
+    storeMock.copyMayHaveLanded = true
     await openNote()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500)
@@ -787,5 +793,151 @@ describe('a note whose notebook this account can no longer edit', () => {
       fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
     })
     expect(storeMock.noteState.saveNoteCopy).toHaveBeenCalledWith('note-1', expect.anything(), OWN.id)
+  })
+
+  /** Hides the tab, which saves at once, and lets any save run. */
+  async function hideTab() {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+  }
+
+  /** Opens another note, which closes this note's editor, then this note again. */
+  async function switchAwayAndBack() {
+    fireEvent.click(screen.getByRole('button', { name: /Other/ }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Original/ }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+  }
+
+  const savesOfNote1 = () => storeMock.noteState.updateNote.mock.calls.filter(([id]) => id === 'note-1')
+
+  /** Types in note-1's open editor and lets the autosave run. */
+  async function typeAndSave(content: string) {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: content } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+  }
+
+  it('U7: refused text reopened with a notebook it can write to is not sent on a hide, a note switch or a close, and an edit sends it', async () => {
+    loaded([SHARED, OWN])
+    storeMock.noteState.notes = [...storeMock.noteState.notes, note('note-2', { title: 'Other', content: 'other body' })]
+    // Text refused as unproved, as discarded text a failed copy stored again reopens.
+    holdText('unproved')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(savesOfNote1()).toHaveLength(0)
+
+    await hideTab()
+    expect(savesOfNote1()).toHaveLength(0)
+    await switchAwayAndBack()
+    expect(savesOfNote1()).toHaveLength(0)
+
+    await typeAndSave('typed again after the reopen')
+    expect(savesOfNote1()).toHaveLength(1)
+    expect(storeMock.noteState.updateNote).toHaveBeenLastCalledWith(
+      'note-1',
+      { title: 'Original', content: 'typed again after the reopen' },
+      expect.objectContaining({ base: storeMock.held!.base }),
+    )
+  })
+
+  it('U7: text refused as read-only, reopened with a copy that may be on the server, is not sent once write access is back, on a hide or a note switch, and an edit sends it', async () => {
+    loaded([readOnly(SHARED), OWN])
+    storeMock.noteState.notes = [...storeMock.noteState.notes, note('note-2', { title: 'Other', content: 'other body' })]
+    holdText('read-only')
+    storeMock.held!.copy = 'unconfirmed'
+    storeMock.copyMayHaveLanded = true
+    const view = await openNote()
+    // The owner gives write access back.
+    storeMock.notebookState.lists = [SHARED, OWN]
+    view.rerender(page())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(savesOfNote1()).toHaveLength(0)
+
+    await hideTab()
+    expect(savesOfNote1()).toHaveLength(0)
+    await switchAwayAndBack()
+    expect(savesOfNote1()).toHaveLength(0)
+
+    await typeAndSave('typed after the copy')
+    expect(savesOfNote1()).toHaveLength(1)
+  })
+
+  it('U7: text whose Save as a copy here may have reached the server is not sent once write access is back, on a hide, and an edit sends it', async () => {
+    let writable = false
+    serverReadOnlyUntil(() => writable)
+    loaded([SHARED, OWN])
+    const view = await openTypeAndSave()
+    expect(within(notice()).getByText(READ_ONLY_TEXT)).toBeInTheDocument()
+    // The copy was sent and its answer lost.
+    storeMock.noteState.saveNoteCopy.mockImplementation(async () => {
+      storeMock.copyMayHaveLanded = true
+      return { kind: 'failed', reason: 'unconfirmed' }
+    })
+    fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
+    await act(async () => {
+      fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
+    })
+    expect(within(notice()).getByText(enMessages.Notes.copyFailedUnconfirmed)).toBeInTheDocument()
+
+    // The list shows the notebook read-only, then writable again: the owner gave write access back.
+    writable = true
+    storeMock.notebookState.lists = [readOnly(SHARED), OWN]
+    view.rerender(page())
+    storeMock.notebookState.lists = [SHARED, OWN]
+    view.rerender(page())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(savesOfNote1()).toHaveLength(1)
+
+    await hideTab()
+    expect(savesOfNote1()).toHaveLength(1)
+
+    await typeAndSave('typed after the copy')
+    expect(savesOfNote1()).toHaveLength(2)
+  })
+
+  it('U7: text refused as read-only whose Save as a copy was refused before anything was sent saves once write access is back', async () => {
+    let writable = false
+    serverReadOnlyUntil(() => writable)
+    loaded([SHARED, OWN])
+    const view = await openTypeAndSave()
+    // A free account at its note limit: the copy is refused before it is prepared.
+    storeMock.noteState.saveNoteCopy.mockResolvedValue({ kind: 'failed', reason: 'note-limit' })
+    fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
+    await act(async () => {
+      fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
+    })
+    expect(within(notice()).getByText(enMessages.Notes.copyFailedNoteLimit)).toBeInTheDocument()
+    expect(savesOfNote1()).toHaveLength(1)
+
+    writable = true
+    storeMock.notebookState.lists = [readOnly(SHARED), OWN]
+    view.rerender(page())
+    storeMock.notebookState.lists = [SHARED, OWN]
+    view.rerender(page())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(savesOfNote1()).toHaveLength(2)
+    expect(saveState()).toHaveTextContent('Saved')
+    expect(screen.queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
   })
 })

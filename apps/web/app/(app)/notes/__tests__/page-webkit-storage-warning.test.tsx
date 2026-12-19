@@ -79,6 +79,8 @@ vi.mock('@/app/stores/use-note-store', () => ({
   beginClosingNoteSave: () => {},
   endClosingNoteSave: () => {},
   getNoteCopyNotebook: () => undefined,
+  // No case here hides the tab or switches notes, so whether a copy may be on the server decides no save.
+  noteCopyMayHaveLanded: () => false,
   getNoteCopyInFlight: () => undefined,
   readNewerNoteVersion: async () => ({ kind: 'unknown' }),
 }))

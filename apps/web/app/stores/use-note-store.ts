@@ -185,6 +185,10 @@ const closingNoteSaves = new Map<string, number>()
 // Keyed by the note the copy is made from.
 const noteCopyAttempts = new Map<string, { attempt: NoteCopyAttempt; accountEpoch: number }>()
 const noteCopiesInFlight = new Map<string, { running: Promise<NoteCopyResult>; accountEpoch: number }>()
+// Notes whose copy attempt runNoteCopy dropped while that copy may be on the server (its notebook is no
+// longer offered, or no listed notebook opens it): the text may still be in that copy. Kept, with the
+// account epoch, until the held text is released, as the attempt would have been.
+const noteCopiesOutOfView = new Map<string, number>()
 // The held note record (#1113 D1) this page wrote or reopened for a note's held text, at its revision.
 // `stored` is the text the record holds, or null when the record could not be updated and may hold older
 // text, or holds what another tab stored (`otherTab` when this page knows that). `onServer` once the record
@@ -627,6 +631,7 @@ export function releaseHeldNoteDraft(id: string, only?: HeldNoteDraft): void {
   if (only && heldNoteDrafts.get(id)?.held !== only) return
   // The text a copy attempt was made for is saved or gone: a later refusal gets a new copy.
   noteCopyAttempts.delete(id)
+  noteCopiesOutOfView.delete(id)
   letGoHeldTexts.delete(id)
   const released = heldNoteDrafts.delete(id)
   if (released) syncUnloadGuard()
@@ -849,6 +854,38 @@ export function getNoteCopyNotebook(id: string): string | undefined {
   return getNoteCopyAttempt(id)?.collectionUid
 }
 
+/**
+ * Whether this attempt's item may be on the server, or may get there without this page: reopened after
+ * a reload, possibly sent, or stored in the note's held record, from which another tab or a reload can
+ * send it whatever this page's own upload found.
+ */
+function copyAttemptMayHaveLanded(id: string, attempt: NoteCopyAttempt): boolean {
+  return attempt.item === null || attempt.dispatched === true
+    || (attempt.stored !== undefined && getHeldNoteRecord(id) !== undefined)
+}
+
+/**
+ * Whether a Save as a copy of the note's held text may already be on the server (see
+ * copyAttemptMayHaveLanded), also after runNoteCopy dropped such an attempt: the editor then sends
+ * that text only once it is edited.
+ */
+export function noteCopyMayHaveLanded(id: string): boolean {
+  const attempt = getNoteCopyAttempt(id)
+  if (attempt && copyAttemptMayHaveLanded(id, attempt)) return true
+  const outOfView = noteCopiesOutOfView.get(id)
+  if (outOfView === undefined) return false
+  if (isCurrentAccountEpoch(outOfView)) return true
+  noteCopiesOutOfView.delete(id)
+  return false
+}
+
+/** Drops the note's copy attempt while it is still `attempt`, remembering one that may have landed. */
+function dropNoteCopyAttempt(id: string, attempt: NoteCopyAttempt, accountEpoch: number): void {
+  if (getNoteCopyAttempt(id) !== attempt) return
+  if (copyAttemptMayHaveLanded(id, attempt)) noteCopiesOutOfView.set(id, accountEpoch)
+  noteCopyAttempts.delete(id)
+}
+
 /** Whether a save of this text may be one of text this page let go of: checked without waiting. */
 function mayHaveLetGo(id: string, text: NoteText): boolean {
   if (letGoText(id, text)) return true
@@ -1003,7 +1040,7 @@ async function runNoteCopy(
     }
     if (attempt?.item && gone(attempt.collectionUid)) {
       // Prepared for that notebook in this page: any copy of it that landed is out of view.
-      noteCopyAttempts.delete(id)
+      dropNoteCopyAttempt(id, attempt, accountEpoch)
       attempt = undefined
     }
     if (attempt && !attempt.item && attempt.stored) {
@@ -1041,7 +1078,7 @@ async function runNoteCopy(
         // account lists was tried and none opens this intact copy (it went to a notebook no
         // longer listed, or no longer decrypts): any copy of it that landed is taken as out of
         // view. One in a notebook marked deleted after a one-off 404 may still show up there.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       }
       // Otherwise (before Notes has loaded, while a listed notebook could not be tried, or for a
@@ -1052,7 +1089,7 @@ async function runNoteCopy(
       if ((attempt.item && !attempt.dispatched) || !offered(attempt.collectionUid)) {
         // Nothing of it left this page, or the notebook it may be in can no longer be picked to
         // take the text: the notebook picked now takes the copy.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       } else {
         // It may already be on the server there: it is neither sent to another notebook nor made
@@ -1064,7 +1101,7 @@ async function runNoteCopy(
       if (!offered(attempt.collectionUid)) {
         // An earlier copy of this text may be in another notebook that can no longer be picked
         // to take the text: the copy goes where it would without one.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       } else {
         // An earlier copy of this text went to another notebook the user picked then (found
@@ -1320,6 +1357,7 @@ export function resetNoteLifecycle(): void {
   heldNoteDrafts.clear()
   closingNoteSaves.clear()
   noteCopyAttempts.clear()
+  noteCopiesOutOfView.clear()
   noteCopiesInFlight.clear()
   // The records stay on the device: sign-out deletes them only after its own count and confirmation.
   heldNoteRecords.clear()

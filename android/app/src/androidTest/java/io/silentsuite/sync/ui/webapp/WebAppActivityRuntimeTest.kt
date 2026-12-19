@@ -1269,7 +1269,7 @@ class WebAppActivityRuntimeTest {
                 assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
             }
             assertNothingConfigured(f)
-            saveOnSetupPage(page)
+            saveOnSetupPage(f, page)
             val snapshot = await("configuration after the saved choice") { f.configured.get() }
             assertEquals(mapOf(
                 SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
@@ -1292,7 +1292,7 @@ class WebAppActivityRuntimeTest {
             assertNothingConfigured(f)
             WebHome.settingsChannelSupportedForTesting = null
             onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).perform(click())
-            saveOnSetupPage(setupPage(f))
+            saveOnSetupPage(f, setupPage(f))
             await("configuration after the saved choice") { f.configured.get() }
             assertEquals(1, f.monitor.hits)
         }
@@ -1453,10 +1453,14 @@ class WebAppActivityRuntimeTest {
         return page
     }
 
-    private fun saveOnSetupPage(page: WebAppActivity) {
+    private fun saveOnSetupPage(f: SetupFixture, page: WebAppActivity) {
         // Admission waits for the verified document; the save is idempotent for the same choice.
+        // A saved choice closes the page and destroys its WebView straight after the reply, so the
+        // reply can be gone before it is read: then the closed page and the durable choice count.
         await("the setup page to save the choice") {
             setupReply(page, "saveSetupModes", SETUP_MODES)?.takeIf { it.optBoolean("ok") }
+                ?: true.takeIf { onMain { page.isFinishing || page.isDestroyed } &&
+                    SystemSyncPolicy(context).hasManagedModes(f.account) }
         }
     }
 

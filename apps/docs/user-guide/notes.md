@@ -360,7 +360,7 @@ What happens to a note's links:
 
 ## Offline
 
-Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
+Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). If you can no longer edit the note's notebook by then, the edit is refused when you reconnect, and your text stays in this browser (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
 
 While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
 
@@ -375,7 +375,7 @@ Reloading the web app while offline opens the app ([Offline](./apps/web.md#offli
 With the copy on, after that reload:
 
 - **Reading:** your notes open read-only, and **New note** is turned off. You can type again once the server has answered.
-- **Edits that were waiting:** the note shows your text, and the edit is sent when you reconnect, unless the note changed somewhere else in the meantime.
+- **Edits that were waiting:** the note shows your text, and the edit is sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook.
 
 ## Sharing
 

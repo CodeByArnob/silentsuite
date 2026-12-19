@@ -61,6 +61,9 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
             failed = false
             return true
         }
+        // A web sign-in interrupted between commit and profile enable leaves a shared row with no profile;
+        // repair the exact row first (namesake profiles are left alone), or setup could never open.
+        if (!pageOpen && dialog == null) repair(row)
         when {
             pageOpen || dialog != null -> Unit
             !asking && !autoOpened && WebHome.canOpenSetup(row) -> open(row)
@@ -70,6 +73,10 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
             }
         }
         return false
+    }
+
+    private fun repair(row: ExactAccountIdentity) {
+        runCatching { WebCalendar.get().repairShared(row) }
     }
 
     private fun restore() {
@@ -104,6 +111,7 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
             .setCancelable(false)
         // A build without web home cannot recover; Keep Android home is the way on.
         if (WebCalendar.get().canOpenInBuild()) builder.setPositiveButton(R.string.dashboard_retry_sync) { _, _ ->
+            repair(row)
             if (WebHome.canOpenSetup(row)) open(row) else failed = true
         }
         dialog = builder.show().also { shown ->

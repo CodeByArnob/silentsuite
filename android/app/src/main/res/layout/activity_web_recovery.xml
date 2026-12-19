@@ -59,4 +59,12 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/debug_info_title" />
+
+    <!-- Remove together with the native overview. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/web_recovery_native"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/web_home_keep_android" />
 </LinearLayout>

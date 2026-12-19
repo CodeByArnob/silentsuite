@@ -550,9 +550,15 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
 
-                // (e) With the choice off, the same failure keeps the native overview.
-                assertTrue(onMain { WebHome.setChoice(context, row, enabled = false) })
+                // (e) The recovery screen can switch web home off for this row only and open the native overview;
+                // with the choice off, the same failure keeps the native overview from the launcher.
                 WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val stuck = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                onMain { assertTrue(stuck.findViewById<View>(R.id.web_recovery_native).performClick()) }
+                finishExactOverview(account)
+                assertEquals(false, WebHome.choice(context, row))
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
                 assertNull(onMain { WebHome.recoveryReason(context, row) })
                 launchHomeEntry()
                 finishExactOverview(account, launchedFromPackage = true)

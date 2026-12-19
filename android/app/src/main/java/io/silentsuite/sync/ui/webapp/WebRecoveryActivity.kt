@@ -65,6 +65,14 @@ class WebRecoveryActivity : BaseActivity() {
         findViewById<View>(R.id.web_recovery_report).setOnClickListener {
             startActivity(DebugInfoActivity.newIntent(this).putExtra(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name))
         }
+        // Web home can be switched off only in the web app's own Settings, which cannot load here.
+        // While the native overview exists, offer it; remove this with the legacy screens.
+        findViewById<View>(R.id.web_recovery_native).setOnClickListener {
+            if (WebHome.setChoice(this, row, enabled = false)) {
+                startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+                finish()
+            }
+        }
         lifecycleScope.launch {
             // Web edits waiting in the WebView's storage cannot be read without it; they are kept, not counted.
             val unsent = withContext(Dispatchers.IO) {

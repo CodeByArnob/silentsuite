@@ -20,6 +20,8 @@ import android.os.Looper
 import androidx.annotation.MainThread
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
+import androidx.annotation.VisibleForTesting
+import androidx.webkit.WebViewCompat
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
 import io.silentsuite.sync.App
@@ -271,17 +273,14 @@ internal class WebCalendar private constructor(private val context: Context) {
                 deletionVerified = ::releaseDeletedNotesProfile,
                 readProfileNames = {
                     webCalendarOperation<Set<String>?>(null) {
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-                            ProfileStore.getInstance().allProfileNames.toSet()
+                        if (supportsProfiles()) ProfileStore.getInstance().allProfileNames.toSet()
                         else null
                     }
                 },
             ) { name ->
                 // WebViews cannot have loaded a profile in this process yet.
                 webCalendarOperation<Unit>(Unit) {
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        ProfileStore.getInstance().deleteProfile(name)
-                    }
+                    if (supportsProfiles()) ProfileStore.getInstance().deleteProfile(name)
                 }
             }
             postKeptNotices()
@@ -322,7 +321,22 @@ internal class WebCalendar private constructor(private val context: Context) {
         fun get(): WebCalendar = instance
 
         fun supportsProfiles() = webCalendarOperation(false) {
-            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+            webViewProviderPresent(instance.context) && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        }
+
+        /** Tests simulate a device whose WebView provider is missing or disabled. */
+        @VisibleForTesting
+        internal var webViewProviderOverride: Boolean? = null
+
+        /**
+         * With the WebView package missing or disabled, the first androidx.webkit feature check fails in class
+         * initialisation with an Error, and App.onCreate would crash every start. Asking the system for the current
+         * provider package loads no WebView code, so it is checked first and a missing provider is "unsupported".
+         */
+        fun webViewProviderPresent(context: Context): Boolean = webViewProviderOverride ?: try {
+            WebViewCompat.getCurrentWebViewPackage(context) != null
+        } catch (_: Throwable) {
+            false
         }
     }
 }
@@ -332,6 +346,10 @@ private fun ExactAccountIdentity.account() = Account(name, type)
 private inline fun <T> webCalendarOperation(fallback: T, run: () -> T): T = try {
     run()
 } catch (failure: Exception) {
+    Logger.log.warning("Web calendar operation failed (${failure.javaClass.simpleName})")
+    fallback
+} catch (failure: LinkageError) {
+    // A WebView provider that fails to load surfaces as ExceptionInInitializerError or NoClassDefFoundError.
     Logger.log.warning("Web calendar operation failed (${failure.javaClass.simpleName})")
     fallback
 }

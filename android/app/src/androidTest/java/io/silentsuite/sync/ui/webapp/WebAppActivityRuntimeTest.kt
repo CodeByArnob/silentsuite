@@ -121,6 +121,7 @@ import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -643,6 +644,28 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
             }
+        }
+    }
+
+    @Test
+    fun startupWithoutAWebViewProviderTreatsWebViewAsUnsupportedAndOffersRecovery() {
+        if (refusedByAWebViewWithoutProfiles()) return
+        val account = addHostedAccount("no-webview-provider")
+        val row = identity(account)
+        withHomeFixture {
+            WebCalendar.webViewProviderOverride = false
+            try {
+                // The same start App.onCreate runs; with no provider it must not reach any WebView API.
+                onMain { WebCalendar.start(context) }
+                assertFalse(WebCalendar.supportsProfiles())
+                assertEquals(WebCalendar.Availability.UNSUPPORTED_WEBVIEW, WebCalendar.get().availability(row))
+                assertFalse(WebHome.eligible(row))
+                assertNotNull(WebHome.capabilityFailure(context, row))
+            } finally {
+                WebCalendar.webViewProviderOverride = null
+                onMain { WebCalendar.start(context) }
+            }
+            assertEquals(WebCalendar.Availability.AVAILABLE, WebCalendar.get().availability(row))
         }
     }
 

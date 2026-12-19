@@ -29,6 +29,8 @@ binary carries the interpreter this job installed; it does not check where that
 interpreter download came from (the pinned setup-python action does).
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import os
@@ -39,9 +41,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import etebase.etebase_python as native
-from PyInstaller.archive.readers import CArchiveReader
+
+if TYPE_CHECKING:
+    from PyInstaller.archive.readers import CArchiveReader
 
 
 def macho_text(data: bytes) -> bytes:
@@ -235,6 +240,10 @@ def main() -> None:
         return
     if not args.binary or not args.python:
         parser.error("a frozen binary and --python are required")
+    # Imported here so the --installed-linux-openssl form also runs where
+    # PyInstaller is not installed (the SDK continuity stacks).
+    from PyInstaller.archive.readers import CArchiveReader
+
     if args.verify_linux_openssl and sys.platform != "linux":
         parser.error("--verify-linux-openssl requires a Linux release build")
     binary = args.binary

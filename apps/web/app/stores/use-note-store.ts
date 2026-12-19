@@ -1394,12 +1394,23 @@ const REOPEN_TIMEOUT_MS = 5000
 /**
  * Takes reopened held texts into this page, unless the page already holds newer text for the note.
  * With `refusal`, each is taken as text refused for that reason rather than for its record's.
+ * With `noOtherCustody` (the queue read after the record was opened shows no other outstanding custody
+ * of the note), text moved onto the record's base drops the note's obligation, as a page start has none.
  */
-function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: number, refusal?: NoteRefusal): void {
+function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: number, refusal?: NoteRefusal, options: { noOtherCustody?: boolean } = {}): void {
   const rows: StoredNote[] = []
   for (const record of records) {
     const id = record.itemUid
     const recordBase: SealedEditingBase = { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest }
+    // The obligation (#744 T2) was owed by the lineage typed on the queued edit. Text moved onto the
+    // record's base (digest-only) could never meet it: an obligated save needs a text proof that such a
+    // base never gives. A running save keeps the obligation it captured; an editor that sees other
+    // custody later is obliged again (observeNoteCustody).
+    const releaseObligation = () => {
+      if (!options.noOtherCustody) return
+      const owed = getNoteObligation(id)
+      if (owed) releaseNoteObligation(id, owed)
+    }
     // A base this page's editor or held text has from a queued save of exactly the record's text.
     const typedOnRecord = (base: SealedEditingBase) => base.digestOnly === undefined && base.revision === null
       && base.title === record.draft.title && base.content === record.draft.content
@@ -1427,6 +1438,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
       if (refusal === 'read-only' && !getHeldNoteRecord(id) && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
         heldNoteDrafts.set(id, { held: { ...heldHere, base: recordBase, failed: 'read-only' }, accountEpoch })
         knowRecord()
+        releaseObligation()
         const editor = getMountedNoteEditor(id)
         const from = editor?.base()
         if (editor && from && typedOnRecord(from)) editor.rebase?.(from, recordBase)
@@ -1445,6 +1457,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
         const from = editor.base()
         if (typedOnRecord(from) && editor.rebase?.(from, recordBase)) {
           knowRecord()
+          releaseObligation()
           syncUnloadGuard()
         }
       }
@@ -1469,6 +1482,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
     // A record a Discard deleted after it was read is not kept, and one another tab stored its text
     // in after it was read no longer holds this text: either way it is only in this page.
     knowRecord()
+    releaseObligation()
     if (record.copy) {
       noteCopyAttempts.set(id, {
         attempt: {
@@ -1534,7 +1548,11 @@ export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess() || records === 'not-ready') return
       // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it.
       const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason === 'retry-exhausted')
-      if (record) adoptReopenedHeldNotes([record], accountEpoch, 'read-only')
+      if (!record) return
+      // Read after the record: the held record itself is not custody; a queue that cannot be read counts as other custody.
+      const outstanding = await hasOutstandingNoteCustody(id)
+      if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess()) return
+      adoptReopenedHeldNotes([record], accountEpoch, 'read-only', { noOtherCustody: !outstanding })
     } finally {
       // The replaying tab tells the others, whatever it took itself: each decides by its own page.
       if (options.tellOtherTabs && isCurrentAccountEpoch(accountEpoch)) postHeldRecordReadOnly(id, ref.id)

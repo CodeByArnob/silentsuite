@@ -444,6 +444,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const inFlightRef = useRef(0)
   // The last draft handed to the save chain while saves run; null when it is idle.
   const queuedRef = useRef<Draft | null>(null)
+  // The draft last sent once more after its save was refused for an obligation released since; it is sent so once.
+  const obligationResentRef = useRef<Draft | null>(null)
+  // The editor's flush, for a settle that sends its draft once more (set below, once flush exists).
+  const resendRef = useRef<() => void>(() => {})
 
   // Text reopened from its held record has only its base's digest: it never counts as typed back.
   const isDirty = () => (
@@ -482,6 +486,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       inFlightRef.current -= 1
       if (inFlightRef.current > 0) return
       queuedRef.current = null
+      // Refused as unproved only for the obligation it captured, which a take-in of the note's held
+      // record has released since (adoptReopenedHeldNotes): it failed, and is sent once more without it.
+      const owedReleased = !saved && refusedWith === 'unproved' && obligation !== undefined
+        && getNoteObligation(note.id) !== obligation && obligationResentRef.current !== draft
+      if (owedReleased) refusedWith = undefined
       if (saved) {
         refusedRef.current = false
         copyLandedRef.current = false
@@ -541,6 +550,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read
       // before that save landed may be older.
       if (clean && !saved) setCleanGen((gen) => gen + 1)
+      if (owedReleased && !clean && draftRef.current === draft) {
+        obligationResentRef.current = draft
+        resendRef.current()
+      }
     }
     // Serialize saves so two flushes never race on the same Etebase item.
     saveChainRef.current = saveChainRef.current
@@ -569,6 +582,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       .then((outcome) => settle(outcome !== false, outcome === 'queued'))
       .catch(() => settle(false))
   }, [accountEpoch, note.id, updateNote])
+
+  useEffect(() => {
+    resendRef.current = () => flush()
+  }, [flush])
 
   const schedule = useCallback((patch: Partial<Draft>) => {
     const wasDirty = isDirty()

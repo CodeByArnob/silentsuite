@@ -1,6 +1,20 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// While set, the stores' reads of a note's outstanding queue entries fail, as an unreadable queue does.
+const queueFault = vi.hoisted(() => ({ outstandingUnreadable: false }))
+vi.mock('@/app/lib/offline-queue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/app/lib/offline-queue')>()
+  return {
+    ...actual,
+    readOutstanding: async (...args: Parameters<typeof actual.readOutstanding>) => {
+      if (queueFault.outstandingUnreadable) throw new Error('Queue read failed')
+      return actual.readOutstanding(...args)
+    },
+  }
+})
+
 import {
   _resetForTests as resetOfflineQueue,
   casStub,
@@ -88,6 +102,7 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
   })
 
   afterEach(async () => {
+    queueFault.outstandingUnreadable = false
     while (unregister.length > 0) unregister.pop()!()
     await _resetDeletedNotebooksForTests()
     await settleNoteTextForCount()
@@ -431,6 +446,56 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     expect([record.held ?? null, record.retryCount]).toEqual([null, 0])
     expect(payload).toEqual(queued.payload)
     expect(getHeldNoteDraft(item.uid)).toBeUndefined()
+  })
+
+  describe('T15: an editor opened on the outstanding offline edit, which replay then holds as read-only', () => {
+    /** The edit queued, a clean editor of it open and obliged (T2), then replay holds it as read-only. */
+    async function obligedEditorTakesIn(options: { queueUnreadable?: boolean } = {}) {
+      const setup = await openSharedNote()
+      await editOffline(setup.item.uid, setup.base)
+      mountEditor(setup.item.uid, true, { title: DRAFT_TITLE, content: LATER_BODY, revision: null })
+      await noteStore.observeNoteCustody(setup.item.uid)
+      const obligation = noteStore.getNoteObligation(setup.item.uid)
+      expect(obligation).toBeDefined()
+      server.readOnly.add(setup.shared.uid)
+      // From the refused write on, the queue cannot be read for the note's outstanding entries.
+      if (options.queueUnreadable) server.onRefusedWrite = async () => { queueFault.outstandingUnreadable = true }
+
+      expect(await replayQueue()).toEqual([{ success: false, error: expect.any(String) }])
+      queueFault.outstandingUnreadable = false
+      await _settleDeletedNotebookReconcileForTests()
+
+      // Taken in: the text goes on from the record's base, the revision the queued edit was typed on.
+      const held = getHeldNoteDraft(setup.item.uid)!
+      expect(held).toMatchObject({ draft: { title: DRAFT_TITLE, content: LATER_BODY }, failed: 'read-only', base: { revision: setup.item.etag, digestOnly: expect.any(String) } })
+      expect(server.writes().map((request) => request.status)).toEqual([403])
+      return { ...setup, held, obligation: obligation! }
+    }
+
+    it('the take-in releases the obligation the queued edit owed; with write access back the save lands at the record\'s base revision', async () => {
+      const { account, shared, own, item, held } = await obligedEditorTakesIn()
+
+      expect(noteStore.getNoteObligation(item.uid)).toBeUndefined()
+
+      // Write access back: the editor's save of the held text, with the obligation it captures now (page.tsx flush).
+      server.readOnly.delete(shared.uid)
+      listNotebooks(shared, own, 2)
+      let refusedWith: string | null = null
+      const saved = await useNoteStore.getState().updateNote(item.uid, held.draft, {
+        base: held.base,
+        obligation: noteStore.getNoteObligation(item.uid),
+        onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
+      })
+      expect([saved, refusedWith]).toEqual([true, null])
+      expect(server.writes().map((request) => request.status)).toEqual([403, 200])
+      expect(await serverText(account, shared, item.uid)).toBe(LATER_BODY)
+    })
+
+    it('control: a queue the take-in cannot read keeps the obligation', async () => {
+      const { item, obligation } = await obligedEditorTakesIn({ queueUnreadable: true })
+
+      expect(noteStore.getNoteObligation(item.uid)).toBe(obligation)
+    })
   })
 
   describe('T14: whether a Save as a copy of the held text may already be on the server', () => {

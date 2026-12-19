@@ -69,6 +69,8 @@ const storeMock = vi.hoisted(() => ({
   copyNotebook: undefined as undefined | string,
   /** Whether the store says a copy of that text may already be on the server. */
   copyMayHaveLanded: false,
+  /** The note's obligation (#744 T2) as the store holds it now; none unless a test sets it. */
+  obligation: undefined as undefined | object,
   /** The editors the page registered with the store, by note id. */
   editors: new Map<string, any>(),
   /** Text the page asked the store to hold after a save that was not accepted. */
@@ -79,7 +81,7 @@ vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/app/stores/use-note-store')>()
   return {
     useNoteStore: (selector: (state: typeof storeMock.noteState) => unknown) => selector(storeMock.noteState),
-    getNoteObligation: () => undefined,
+    getNoteObligation: () => storeMock.obligation,
     observeNoteCustody: async () => {},
     proveNoteBase: async () => false,
     registerNoteEditor: (id: string, editor: unknown) => {
@@ -233,6 +235,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.held = undefined
     storeMock.copyNotebook = undefined
     storeMock.copyMayHaveLanded = false
+    storeMock.obligation = undefined
     storeMock.editors.clear()
     storeMock.holdNoteDraft.mockReset()
     storeMock.noteState.heldTextReopenedNotes = {}
@@ -939,5 +942,52 @@ describe('a note whose notebook this account can no longer edit', () => {
     expect(savesOfNote1()).toHaveLength(2)
     expect(saveState()).toHaveTextContent('Saved')
     expect(screen.queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
+  })
+
+  /** Each save of note-1 says what the store answers it, after `whileSaving` runs as if during the save. */
+  function saveAnswers(answers: { refuse?: true; whileSaving?: () => void }[]) {
+    storeMock.noteState.updateNote.mockImplementation(async (id: string, _patch: unknown, capture?: { onRefused?: (reason?: string) => void; onSaved?: (etag: string) => void }) => {
+      if (id !== 'note-1') return false
+      const answer = answers.shift() ?? {}
+      answer.whileSaving?.()
+      if (answer.refuse) {
+        capture?.onRefused?.()
+        return false
+      }
+      capture?.onSaved?.('r-saved')
+      return true
+    })
+  }
+
+  it('U8: a save refused as unproved for an obligation the take-in released while it ran is sent once more, without it', async () => {
+    loaded([SHARED, OWN])
+    const owed = {}
+    storeMock.obligation = owed
+    // The take-in (adoptReopenedHeldNotes) releases the obligation while the first save runs.
+    saveAnswers([{ refuse: true, whileSaving: () => { storeMock.obligation = undefined } }, {}])
+
+    await openTypeAndSave()
+
+    expect(savesOfNote1()).toHaveLength(2)
+    expect(savesOfNote1()[0]![2]).toMatchObject({ obligation: owed })
+    expect(savesOfNote1()[1]![1]).toEqual({ title: 'Original', content: 'typed by the member' })
+    expect(savesOfNote1()[1]![2]).toMatchObject({ obligation: undefined })
+    expect(saveState()).toHaveTextContent('Saved')
+    expect(screen.queryByText(enMessages.Notes.conflictUnproved)).not.toBeInTheDocument()
+    // Held between the two saves as text that failed, never as refused.
+    expect(storeMock.holdNoteDraft.mock.calls.map(([, held]) => held.failed)).toEqual(['error'])
+  })
+
+  it('U8: control: a save refused as unproved while its obligation is still owed waits for an edit', async () => {
+    loaded([SHARED, OWN])
+    const owed = {}
+    storeMock.obligation = owed
+    saveAnswers([{ refuse: true }])
+
+    await openTypeAndSave()
+
+    expect(savesOfNote1()).toHaveLength(1)
+    expect(within(notice()).getByText(enMessages.Notes.conflictUnproved)).toBeInTheDocument()
+    expect(storeMock.holdNoteDraft.mock.calls.map(([, held]) => held.failed)).toEqual(['unproved'])
   })
 })

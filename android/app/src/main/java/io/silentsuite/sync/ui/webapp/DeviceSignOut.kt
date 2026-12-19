@@ -330,12 +330,13 @@ internal object DeviceSignOut {
         }.getOrNull()
         @Volatile private var cookies: String? = null
 
-        // The question was asked about this profile; one rebound on the row since then refuses (ask again).
+        // The question was asked about this profile; another profile bound to the row since then refuses (ask
+        // again), so a new profile is never left outside the cleanup. No enabled profile binds nothing new.
         override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
             DeviceSignOut.writeMarker(context, marker)
         private fun stillBound() = runCatching {
             DeviceSignOut.onMain { WebCalendar.get().enabledProfile(row) }
-                ?.let { it.name == profile && it.generation == generation } == true
+                ?.let { it.name == profile && it.generation == generation } ?: true
         }.getOrDefault(false)
         override fun markNotesClearing(main: ExactAccountIdentity) = main == row &&
             writeMarker(context, marker.copy(notesClearing = true))

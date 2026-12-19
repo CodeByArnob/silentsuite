@@ -21,7 +21,7 @@ class DeviceSignOutBindingContractTest {
         val write = seams.substringAfter("override fun writeMarker(").substringBefore("override fun markNotesClearing(")
         assertTrue(write.indexOf("stillBound()") in 0 until write.indexOf("DeviceSignOut.writeMarker("))
         assertTrue(write.contains("WebCalendar.get().enabledProfile(row)"))
-        assertTrue(write.contains("it.name == profile && it.generation == generation"))
+        assertTrue(write.contains("it.name == profile && it.generation == generation } ?: true"))
         assertTrue(write.contains(".getOrDefault(false)"))
     }
 }

@@ -79,8 +79,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   beginClosingNoteSave: () => {},
   endClosingNoteSave: () => {},
   getNoteCopyNotebook: () => undefined,
-  // No case here hides the tab or switches notes, so whether a copy may be on the server decides no save.
-  noteCopyMayHaveLanded: () => false,
+  // As the store answers: a copy reopened from the held record (unconfirmed) may be on the server, and
+  // an offline one here sent nothing.
+  noteCopyMayHaveLanded: () => storeMock.held?.copy === 'unconfirmed',
   getNoteCopyInFlight: () => undefined,
   readNewerNoteVersion: async () => ({ kind: 'unknown' }),
 }))

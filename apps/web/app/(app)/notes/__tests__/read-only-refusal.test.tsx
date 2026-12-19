@@ -517,6 +517,39 @@ describe('a note whose notebook this account can no longer edit', () => {
     expect(storeMock.noteState.updateNote).not.toHaveBeenCalled()
   })
 
+  it('U9: failed text whose earlier Save as a copy may be on the server keeps the copy notice on open and sends nothing', async () => {
+    loaded([SHARED, OWN])
+    holdText('error')
+    storeMock.held!.copy = 'offline'
+    // The copy step dropped an attempt that may have landed: none names a notebook now, but the store
+    // still counts the copy as possibly there.
+    storeMock.copyNotebook = undefined
+    storeMock.copyMayHaveLanded = true
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).not.toHaveBeenCalled()
+    expect(notice()).toHaveTextContent(enMessages.Notes.copyFailedOffline)
+  })
+
+  it.each(['offline', 'note-limit'] as const)('U9: failed text whose copy (%s) cannot have been sent saves on open, as a hide would', async (failure) => {
+    loaded([SHARED, OWN])
+    holdText('error')
+    storeMock.held!.copy = failure
+    // An earlier attempt names a notebook, but nothing of it left this page.
+    storeMock.copyNotebook = OWN.id
+    storeMock.copyMayHaveLanded = false
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.noteState.saveNoteCopy).not.toHaveBeenCalled()
+  })
+
   it('U4: typing whose lineage a take-in moved onto the held record\'s base moves on when its running save is accepted', async () => {
     loaded([SHARED, OWN])
     let resolveSave!: (saved: boolean) => void

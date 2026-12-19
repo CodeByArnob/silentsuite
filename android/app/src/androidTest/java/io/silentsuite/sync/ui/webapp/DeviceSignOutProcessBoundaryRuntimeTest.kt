@@ -86,7 +86,7 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         val enabled = try {
             main {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) null else {
-                    assertTrue(WebCalendar.get().enable(row(generation)))
+                    assertTrue("enable $generation; ${state()}", WebCalendar.get().enable(row(generation)))
                     val record = checkNotNull(WebCalendar.get().enabledProfile(row(generation)))
                     ProfileStore.getInstance().getOrCreateProfile(record.name)
                     record
@@ -116,8 +116,18 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     private fun waitUntil(what: String, predicate: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 15_000
         while (SystemClock.uptimeMillis() < deadline && !predicate()) SystemClock.sleep(50)
-        assertTrue("timed out: $what", predicate())
+        assertTrue("timed out: $what; ${state()}", predicate())
     }
+
+    /** Durable state for a failure message: the marker, the rows and the ledger records of this name. */
+    private fun state(): String = runCatching {
+        val rows = manager.getAccountsByType(App.accountType).filter { it.name == name }
+            .map { manager.getUserData(it, AccountSettings.KEY_CREATION_ID) }
+        val read = { WebCalendar.get().records() }
+        val records = (if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) read() else main(read))?.filter { it.owner?.name == name }
+            ?.map { "${it.name}:${it.generation}:${it.state}:${it.owner?.creationId}" }
+        "marker=${DeviceSignOut.readMarker(context)} rows=$rows records=$records"
+    }.getOrElse { "state unreadable: $it" }
 
     @Test fun killAfterMarkerBeforeRemoval() {
         removeRowsQuietly()

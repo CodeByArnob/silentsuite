@@ -129,6 +129,10 @@ run_device_step() {
       "${component}" > "${device_output}/${step}.txt" 2>&1 || command_status=$?
   printf '%s\n' "${command_status}" > "${device_output}/${step}.exit"
   tr -d '\r' < "${device_output}/${step}.txt" | tail -n 5
+  # The step transcripts are not uploaded: print a failure's stack into the job log.
+  if [ "${command_status}" != 0 ] || grep -q 'FAILURES!!!' "${device_output}/${step}.txt"; then
+    tr -d '\r' < "${device_output}/${step}.txt" | grep -A 25 -m 1 'INSTRUMENTATION_STATUS: stack=' || true
+  fi
 }
 
 install_times() {

@@ -456,7 +456,7 @@ describe('foreground calendar sync', () => {
       vi.useFakeTimers()
       if (kind === 'event') {
         act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
-          blockedURI: 'wss://example.test/api/v1/ws/hints/v1/', effectiveDirective: 'connect-src',
+          blockedURI: 'wss://example.test/api/v1/ws/hints/v1/', effectiveDirective: 'connect-src', disposition: 'enforce',
         })))
         sockets[0].onclose!({ code: 1006 })
       }
@@ -471,12 +471,15 @@ describe('foreground calendar sync', () => {
       expect(useExperimentalStore.getState().liveCalendarConnected).toBeNull()
     })
 
-    it('ignores a policy report for another origin', async () => {
+    it.each([
+      ['another origin', 'wss://other.test/', 'enforce'],
+      ['a report-only policy', 'wss://example.test/api/v1/ws/hints/v1/', 'report'],
+    ])('ignores a policy report for %s', async (_name, blockedURI, disposition) => {
       enable()
       await waitFor(() => expect(sockets).toHaveLength(1))
       vi.useFakeTimers()
       act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
-        blockedURI: 'wss://other.test/', effectiveDirective: 'connect-src',
+        blockedURI, effectiveDirective: 'connect-src', disposition,
       })))
       sockets[0].onclose!({ code: 1006 })
       await vi.advanceTimersByTimeAsync(2000)

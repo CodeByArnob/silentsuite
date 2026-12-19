@@ -66,7 +66,8 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
     let delay = 1000
     let opened = 0
     const refused = (event: SecurityPolicyViolationEvent) => {
-      if (event.effectiveDirective !== 'connect-src') return
+      // A report-only policy lets the socket through, so only an enforced block counts.
+      if (event.disposition !== 'enforce' || event.effectiveDirective !== 'connect-src') return
       try {
         if (new URL(event.blockedURI).origin === socketOrigin) block()
       } catch {

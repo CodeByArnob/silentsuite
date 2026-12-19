@@ -432,4 +432,87 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     expect(payload).toEqual(queued.payload)
     expect(getHeldNoteDraft(item.uid)).toBeUndefined()
   })
+
+  describe('T14: whether a Save as a copy of the held text may already be on the server', () => {
+    /** The note's offline edit, held as read-only by replay in its record, with the list showing the notebook read-only. */
+    async function heldReadOnly() {
+      const setup = await openSharedNote()
+      await editOffline(setup.item.uid, setup.base)
+      server.readOnly.add(setup.shared.uid)
+      await replayQueue()
+      await _settleDeletedNotebookReconcileForTests()
+      expect(getHeldNoteDraft(setup.item.uid)).toMatchObject({ failed: 'read-only' })
+      expect(sharedAccess(setup.shared.uid)).toBe(0)
+      expect(await records()).toHaveLength(1)
+      expect(server.writes().map((request) => request.status)).toEqual([403])
+      return setup
+    }
+
+    it('no: the Free note limit refuses the copy here, before anything is prepared or sent', async () => {
+      const { own, item } = await heldReadOnly()
+      const at = new Date(1000)
+      const ownRows = Array.from({ length: 10 }, (_, i) => ({ id: `own-note-${i}`, uid: `own-note-${i}`, title: 'Own', content: '', notebookId: own.uid, created_at: at, updated_at: at, revision: `rev-${i}` }))
+      useNoteStore.setState((state) => ({ notes: [...state.notes, ...ownRows] }) as any)
+      useAuthStore.setState({ hostedPlan: 'free' } as any)
+      try {
+        expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, own.uid)).toEqual({ kind: 'failed', reason: 'note-limit' })
+      } finally {
+        useAuthStore.setState({ hostedPlan: null } as any)
+      }
+      await settleNoteTextForCount()
+
+      expect(server.writes().map((request) => request.status)).toEqual([403])
+      const [{ payload }] = await records()
+      expect(payload.copy).toBeUndefined()
+      expect(noteStore.noteCopyMayHaveLanded(item.uid)).toBe(false)
+    })
+
+    it('yes: the server refuses the copy for the hosted plan after its item went into the held record', async () => {
+      const { own, item } = await heldReadOnly()
+      server.hostedLimited.set(own.uid, 'writes')
+
+      expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, own.uid)).toMatchObject({ kind: 'failed' })
+      await settleNoteTextForCount()
+
+      // The copy's write reached the server and was refused; the record kept the item, so another tab or a reload can send it.
+      expect(server.writes().map((request) => request.status)).toEqual([403, 403])
+      const [{ payload }] = await records()
+      expect(payload.copy).toMatchObject({ uid: expect.any(String) })
+      expect(noteStore.noteCopyMayHaveLanded(item.uid)).toBe(true)
+    })
+
+    it('yes, until the held text is released: an attempt that may have landed, dropped once its notebook is no longer offered', async () => {
+      const { shared, own, item } = await heldReadOnly()
+      // The copy lands in the member's own notebook, but its response is lost.
+      let lose = true
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const response = await server.handle(url, options)
+        if (lose && String(options?.method).toLowerCase() === 'post' && url.includes(own.uid) && url.includes('item/transaction')) {
+          lose = false
+          throw new TypeError('Network request failed')
+        }
+        return response
+      }
+      expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, own.uid)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+      await settleNoteTextForCount()
+      expect(lose).toBe(false)
+      expect(noteStore.noteCopyMayHaveLanded(item.uid)).toBe(true)
+
+      // That notebook is hidden from the list: the next Save as a copy drops the attempt and goes to the
+      // note's own notebook, which is read-only, so nothing is sent.
+      useNotebookStore.setState((state) => ({
+        lists: state.lists.map((list) => (list.id === own.uid ? { ...list, visible: false } : list)),
+      }) as any)
+      const writesBefore = server.writes().length
+      expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)).toEqual({ kind: 'failed', reason: 'read-only' })
+      await settleNoteTextForCount()
+      expect(server.writes()).toHaveLength(writesBefore)
+      expect(noteStore.getNoteCopyNotebook(item.uid)).toBeUndefined()
+      expect(sharedAccess(shared.uid)).toBe(0)
+
+      expect(noteStore.noteCopyMayHaveLanded(item.uid)).toBe(true)
+      noteStore.releaseHeldNoteDraft(item.uid)
+      expect(noteStore.noteCopyMayHaveLanded(item.uid)).toBe(false)
+    })
+  })
 })

@@ -29,7 +29,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, SETUP }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -50,6 +50,7 @@ internal object WebSettingsProtocol {
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount, adoptSession,
+        reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 
@@ -81,6 +82,10 @@ internal object WebSettingsProtocol {
                         (shape == Shape.EXPORT && args.keys == setOf("type") && (type || args["type"] == "zip"))
                 }
                 Shape.EMPTY -> args.isEmpty()
+                // The page's own unsynced count (-1: unknown) and, without a shared session, its own token.
+                Shape.DEVICE_REVIEW -> args["webCount"] is Long && (args.keys == setOf("webCount") ||
+                    args.keys == setOf("webCount", "webToken") &&
+                    ((args["webToken"] as? String)?.toByteArray()?.size ?: -1) in 1..512)
                 Shape.ENABLED -> args.keys == setOf("enabled") && args["enabled"] is Boolean
                 Shape.OWNER -> args.keys == setOf("owner") && (args["owner"] == "native" || args["owner"] == "web")
                 Shape.HANDOFF -> args.keys == setOf("attemptId", "result") &&
@@ -123,7 +128,8 @@ internal object WebSettingsProtocol {
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
             Operation.readPresentation, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
-            Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders -> true
+            Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
+            Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"

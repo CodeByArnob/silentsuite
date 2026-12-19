@@ -91,6 +91,8 @@ export interface AndroidSettingsArgs {
   openDebugInfo: NoArgs
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
+  reviewDeviceSignOut: { webCount: number; webToken?: string }
+  awaitDeviceSync: NoArgs
 }
 
 export type AndroidSettingsOperation = keyof AndroidSettingsArgs

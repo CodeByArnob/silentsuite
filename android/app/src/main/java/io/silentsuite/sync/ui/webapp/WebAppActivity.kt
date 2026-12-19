@@ -232,6 +232,8 @@ class WebAppActivity : BaseActivity() {
         }
         if (WebCalendar.get().enabledProfile(row)?.name != boundProfile || (isHome && !WebHome.canOpen(this, row))) {
             if (!isHome) return closeProfile()
+            // A device sign-out in progress for this row closes the home; its own screen continues.
+            if (DeviceSignOut.readMarker(this)?.row == row) return closeProfile()
             WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
             openNativeDashboard(row, leaveWeb = true)
         }

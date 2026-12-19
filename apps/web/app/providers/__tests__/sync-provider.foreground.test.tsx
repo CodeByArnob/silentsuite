@@ -328,7 +328,7 @@ describe('foreground calendar sync', () => {
         if (reason === 'membership') useEtebaseStore.setState({ collections: { ...useEtebaseStore.getState().collections, calendar: [] } })
         if (reason === 'user') useAuthStore.setState({ user: null })
         if (reason === 'account') useEtebaseStore.setState({ accountFingerprint: 'other' })
-        if (reason === 'managed') useCalendarListStore.getState().updateCalendar('calendar', { birthdayMarker: 'active' })
+        if (reason === 'managed') useCalendarListStore.setState((state) => ({ calendars: state.calendars.map((calendar) => calendar.id === 'calendar' ? { ...calendar, birthdayMarker: 'active' as const } : calendar) }))
       })
       expect(socket.close).toHaveBeenCalledOnce()
       stale({ data: 'changed' })

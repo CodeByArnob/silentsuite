@@ -105,13 +105,13 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         return seeded
     }
 
-    private fun awaitPersistedProfile(profile: String) {
+    private fun awaitPersistedProfile(profile: String, present: Boolean = true) {
         // Test-only read of Chromium WebView's preferences under the app data directory.
         val catalog = File(context.dataDir, "app_webview/pref_store")
-        waitUntil("WebView to persist profile $profile") {
+        waitUntil("WebView to persist profile $profile as ${if (present) "present" else "deleted"}") {
             runCatching {
                 val entries = JSONObject(catalog.readText()).getJSONObject("profile").getJSONArray("list")
-                (0 until entries.length()).any { entries.getJSONObject(it).getString("name") == profile }
+                (0 until entries.length()).any { entries.getJSONObject(it).getString("name") == profile } == present
             }.getOrDefault(false)
         }
     }
@@ -237,6 +237,8 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         waitUntil("the start to finish the cleanup") { DeviceSignOut.readMarker(context) == null }
         // No live ledger record of the marker's profile is left to wipe or reassign.
         assertTrue(profileDeparted("g5"))
+        // This start deleted the profile; the process is killed next, so wait until WebView has written that.
+        if (realProfile("g5")) awaitPersistedProfile(seeded("g5").profile, present = false)
     }
 
     @Test fun laterColdStartSeesProfileGoneAndDropsTheRecord() {

@@ -1309,12 +1309,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
       // save half a name, and closing the sheet fires no blur and drops the name or the question.
       // An empty field without focus is one whose notebook is still being created.
-      // A pick from the header's notebook list left the sidebar before it, so it takes the title.
-      const panelInUse = rowNotebookId !== undefined && !fromList && (
-        document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+      // New note and the header's notebook list left the sidebar before the create, so a name
+      // without focus there was left behind and the title takes over; one typed while the create
+      // ran has the focus, and keeps it like a row's.
+      const fromHeader = rowNotebookId === undefined || fromList
+      const panelInUse = document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
         || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
-          .some((field) => field.value !== '' || field === document.activeElement)
-      )
+          .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
       if (rowNotebookId) {
         showRowNotebook()
         // On a phone the notebooks sheet covers the editor.

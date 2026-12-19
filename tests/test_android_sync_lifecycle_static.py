@@ -584,7 +584,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 40, 34, 219, 99)
+    assert tuple(len(part) for part in api29.values()) == (1, 40, 34, 219, 105)
     assert len(api29["29:account-dashboard"] - requested) == 39
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical

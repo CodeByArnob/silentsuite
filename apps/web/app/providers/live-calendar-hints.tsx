@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
 import { type SyncEngine, decodeMfaResponse as decodeMsgpack } from '@silentsuite/core'
 import { openCalendarScope, useCalendarSession } from '@/app/lib/calendar-session'
 import { isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -36,12 +36,15 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
   const engine = useEtebaseStore(s => admitted(s, uid))
   const online = useSyncStore(s => s.isOnline)
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => false)
+  // The page policy cannot change before a reload, so a blocked socket origin stays blocked for this page.
+  const blocked = useRef(new Set<string>())
 
   useEffect(() => {
     if (!session || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
         typeof WebSocket === 'undefined' || typeof AbortSignal.any !== 'function' || !visible) return
     const token = session.account.authToken
     const { origin, fingerprint } = session
+    const socketOrigin = origin.replace(/^https:/, 'wss:')
     const scope = openCalendarScope(session, {
       write: false,
       enabled: () => session.account.authToken === token &&
@@ -61,6 +64,18 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
     let nextRead = 0
     let delay = 1000
     let opened = 0
+    const refused = (event: SecurityPolicyViolationEvent) => {
+      if (event.effectiveDirective !== 'connect-src') return
+      try {
+        if (new URL(event.blockedURI).origin === socketOrigin) block()
+      } catch {
+        // Reports for inline or eval sources carry no URL.
+      }
+    }
+    function block() {
+      blocked.current.add(socketOrigin)
+      clearTimeout(retry)
+    }
     const current = () => !scope.signal.aborted && startupComplete.current &&
       canRefreshVisibleTab(session.epoch, engine) && engine.canCatchUp() &&
       engine.getStatus() === 'synced' && useSyncStore.getState().syncStatus === 'synced'
@@ -106,7 +121,7 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
     async function connect() {
       try {
         scope.assertCurrent()
-        if (!isVisible()) return
+        if (!isVisible() || blocked.current.has(socketOrigin)) return
         const signal = AbortSignal.any([scope.signal, AbortSignal.timeout(10_000)])
         const response = await fetch(origin + '/api/v1/collection/' + uid + '/item/subscription-ticket/', {
           method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
@@ -123,7 +138,7 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
         scope.assertCurrent()
         if (signal.aborted || !isVisible() || !body || typeof body !== 'object' ||
             !('ticket' in body) || typeof body.ticket !== 'string' || !/^[\w-]{43}=?$/.test(body.ticket)) return
-        const ws = new WebSocket(origin.replace(/^https:/, 'wss:') + '/api/v1/ws/hints/v1/',
+        const ws = new WebSocket(socketOrigin + '/api/v1/ws/hints/v1/',
           [protocol, 'ticket.' + body.ticket.replace(/=$/, '')])
         socket = ws
         handshake = setTimeout(() => ws.close(), 10_000)
@@ -145,12 +160,15 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
           disconnect()
           if (event.code !== 1008) reconnect()
         }
-      } catch {
+      } catch (error) {
         // Never forward transport errors: they can include handshake details.
-        if (!scope.signal.aborted) reconnect()
+        if (error instanceof DOMException && error.name === 'SecurityError') block()
+        else if (!scope.signal.aborted) reconnect()
       }
     }
+    document.addEventListener('securitypolicyviolation', refused)
     scope.signal.addEventListener('abort', () => {
+      document.removeEventListener('securitypolicyviolation', refused)
       clearTimeout(retry)
       disconnect()
     })

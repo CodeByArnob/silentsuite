@@ -442,6 +442,47 @@ describe('foreground calendar sync', () => {
       expect(reconcile).toHaveBeenCalledOnce()
     })
 
+    it.each(['event', 'exception'])('stops requesting tickets once the page policy blocks the socket (%s)', async kind => {
+      if (kind === 'exception') {
+        vi.stubGlobal('WebSocket', class extends Socket {
+          constructor(url: string, protocols: string[]) {
+            super(url, protocols)
+            throw new DOMException('blocked', 'SecurityError')
+          }
+        })
+      }
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      vi.useFakeTimers()
+      if (kind === 'event') {
+        act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
+          blockedURI: 'wss://example.test/api/v1/ws/hints/v1/', effectiveDirective: 'connect-src',
+        })))
+        sockets[0].onclose!({ code: 1006 })
+      }
+      await vi.advanceTimersByTimeAsync(300_000)
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(request).toHaveBeenCalledOnce()
+      expect(sockets).toHaveLength(1)
+      expect(useExperimentalStore.getState().liveCalendarConnected).toBeNull()
+    })
+
+    it('ignores a policy report for another origin', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      vi.useFakeTimers()
+      act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
+        blockedURI: 'wss://other.test/', effectiveDirective: 'connect-src',
+      })))
+      sockets[0].onclose!({ code: 1006 })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
     it.each(['http://example.test', 'https://other@example.test', 'https://example.test/?x', 'https://example.test/proxy'])(
       'never requests tickets at an ineligible endpoint %s', async serverUrl => {
         act(() => useEtebaseStore.setState({ account: { ...useEtebaseStore.getState().account, serverUrl } }))

@@ -97,6 +97,10 @@ An initial anonymous `401 Unauthorized` followed by a successful authenticated r
 
 macOS may limit sync to recent events. Open **Calendar > Settings > Accounts**, select your DAV account, and check the sync range.
 
+### A phone number still starts with `tel:`
+
+Bridge serves simple phone numbers without the `tel:` prefix. Contacts keeps a copy it downloaded earlier until that contact changes. Edit the contact in the SilentSuite web app or on another device, and Contacts downloads the corrected number. An edit in Contacts on this Mac saves its cached copy, prefix included.
+
 ### Contacts says it cannot verify your account name or password
 
 Try **Manual** with the full HTTPS address first. On macOS 27, **Advanced** can omit the port when it connects, even if you filled in **Port**. If you use Advanced, enter the port in both places. For example, for `https://localhost:37358/you@example.com/`, enter the following.

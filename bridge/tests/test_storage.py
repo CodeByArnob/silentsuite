@@ -951,7 +951,8 @@ def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
     collection, _, item = TestFavoriteCardDavRoundTrip._collection(
         mem_db, user, stored, uid="phone", href="phone.vcf",
     )
-    card = vobject.readOne(collection._get("phone.vcf").serialize())
+    served = collection._get("phone.vcf")
+    card = vobject.readOne(served.serialize())
     phones = card.contents["tel"]
     assert card.version.value == "3.0"
     assert phones[0].group == "item1"
@@ -962,6 +963,9 @@ def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
     ]
     assert phones[3].params["VALUE"] == ["uri"]
     assert item.content == stored
+    # A cached copy refreshes on the next ordinary change; a served-only ETag
+    # change made Apple Contacts drop an unsent local edit after a 412.
+    assert served.etag == '"etag-favorite"'
 
 
 class TestVCard4PhotoDowngrade:

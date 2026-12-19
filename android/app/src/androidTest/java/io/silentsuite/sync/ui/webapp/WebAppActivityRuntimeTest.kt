@@ -1300,17 +1300,23 @@ class WebAppActivityRuntimeTest {
 
     @Test
     fun aMissingWebProfileWaitsWithoutRelaunchingThePage() = firstOpenSetup("setup-profile") { f ->
-        onMain { checkNotNull(WebCalendar.get().beginChoice(f.row)) }
+        // Without its consent the web profile is no longer enabled; the web-home choice stays on.
+        val consent = manager.getUserData(f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED)
+        assertTrue(AccountSettings.writeVerified(manager, f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED, null))
         assertNull(onMain { WebCalendar.get().enabledProfile(f.row) })
-        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use { scenario ->
-            assertSetupDialog(failed = true)
-            repeat(2) {
-                scenario.moveToState(Lifecycle.State.CREATED)
-                scenario.moveToState(Lifecycle.State.RESUMED)
+        try {
+            ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use { scenario ->
                 assertSetupDialog(failed = true)
+                repeat(2) {
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    assertSetupDialog(failed = true)
+                }
+                assertEquals(0, f.monitor.hits)
+                assertNothingConfigured(f)
             }
-            assertEquals(0, f.monitor.hits)
-            assertNothingConfigured(f)
+        } finally {
+            check(AccountSettings.writeVerified(manager, f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED, consent))
         }
     }
 

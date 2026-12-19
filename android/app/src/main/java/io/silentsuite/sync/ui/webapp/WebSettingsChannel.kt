@@ -194,8 +194,10 @@ internal class WebSettingsChannel(
                 send(reply, id, error = Error.UNAVAILABLE)
                 return
             }
+            // A saved choice ends the pending setup, so admission is false by the time the reply is
+            // ready. Answer the same verified document anyway; Android then closes the page.
             actions.run(row, request, false, { admitted(document) }) { result, error ->
-                if (admitted(document)) send(reply, id, result, error)
+                if (!closed && committed === document && loads.get() == document.load) send(reply, id, result, error)
             }
             return
         }

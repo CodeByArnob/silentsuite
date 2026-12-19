@@ -931,7 +931,9 @@ async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean>
 /**
  * Text this page let go of because another tab stored text in its record since: whether that record
  * now holds exactly this text again (that tab held it again unchanged). The page then counts the
- * record as holding it once more, and no longer lets go of it. A read that fails proves nothing.
+ * record as holding it once more, and no longer lets go of it. A read that fails proves nothing. A record
+ * that also holds a copy this page's own attempt does not (another tab's Save as a copy) stays that
+ * tab's: this page's writes would store the text without that copy, and a reload would make another.
  */
 async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
   const letGo = letGoText(id, text)
@@ -941,6 +943,10 @@ async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
   if (!isCurrentAccountEpoch(accountEpoch) || records === 'not-ready' || letGoText(id, text) !== letGo) return false
   const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === letGo.record)
   if (!record || !sameText(record.draft, text)) return false
+  if (record.copy) {
+    const own = getNoteCopyAttempt(id)?.stored
+    if (!own || own.uid !== record.copy.uid || own.revision !== record.copy.revision) return false
+  }
   letGoHeldTexts.delete(id)
   const known = getHeldNoteRecord(id)
   if (known?.ref.id === record.ref.id) heldNoteRecords.set(id, { ref: record.ref, collectionUid: known.collectionUid, stored: text, accountEpoch })

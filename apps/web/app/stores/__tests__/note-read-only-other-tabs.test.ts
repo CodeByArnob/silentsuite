@@ -463,6 +463,64 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
   })
 
+  it('T17: a copy another tab stored in the record stays there when this tab saves the same text while read-only: a reload re-sends that copy, not a second one', async () => {
+    const { account, shared, own, item, id, A, B } = await bothTabsHoldReplayedText()
+    const liveCopies = async () => (await account.getCollectionManager().getItemManager(own).list()).data
+      .filter((candidate: any) => !candidate.isDeleted)
+    const storedCopyUid = async () => {
+      const all = await getAll(queueGuard())
+      expect(all).toHaveLength(1)
+      return (await openRecordPayload(all[0], FINGERPRINT))?.copy?.uid ?? null
+    }
+
+    // B saves the text as a copy in the member's own notebook: the copy lands, but its response is lost.
+    let lose = true
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (lose && String(options?.method).toLowerCase() === 'post' && url.includes(own.uid) && url.includes('item/transaction')) {
+        lose = false
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+    expect(await B.notes.useNoteStore.getState().saveNoteCopy(id, B.notes.getHeldNoteDraft(id)!, own.uid)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+    await B.notes.settleNoteTextForCount()
+    await tasks()
+    expect(lose).toBe(false)
+    expect(await liveCopies()).toHaveLength(1)
+    const copyUid = await storedCopyUid()
+    expect(copyUid).toEqual(expect.any(String))
+
+    // A, whose list still shows the notebook read-only, saves the same text, as its editor does when it closes.
+    const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+    const base = A.notes.getHeldNoteDraft(id)!.base
+    let refused: string | undefined
+    let notSent = false
+    expect(await A.notes.useNoteStore.getState().updateNote(id, draft, {
+      base,
+      onRefused: (reason) => { refused = reason ?? 'unproved' },
+      onNotSent: () => { notSent = true },
+    })).toBe(false)
+    if (!notSent) A.notes.holdNoteDraft(id, { draft, base, failed: (refused ?? 'error') as any })
+    await A.notes.settleNoteTextForCount()
+    await tasks()
+
+    // The record still holds B's copy; A's text counts as only in A's page.
+    expect(await storedCopyUid()).toBe(copyUid)
+    expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+
+    // After a reload, the copy retry sends B's stored item again: one copy on the server.
+    await A.close()
+    await B.close()
+    const C = await openTab(account, shared, own, item)
+    await C.notes.reopenHeldNoteText()
+    const held = C.notes.getHeldNoteDraft(id)!
+    expect(held.copy).toBe('unconfirmed')
+    expect((await C.notes.useNoteStore.getState().saveNoteCopy(id, held, own.uid)).kind).toBe('copied')
+    const copies = await liveCopies()
+    expect(copies.map((copy: any) => copy.uid)).toEqual([copyUid])
+  })
+
   it('T17: once one tab\'s editor saved the text, the other tab\'s editor finds it saved and writes nothing', async () => {
     const { account, shared, item, id, A, B } = await bothTabsHoldReplayedText()
     writeAccessBack(shared, A, B)

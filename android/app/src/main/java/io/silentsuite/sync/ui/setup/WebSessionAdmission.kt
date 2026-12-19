@@ -13,8 +13,6 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.HttpClient
-import io.silentsuite.sync.ui.ExactAccountIdentity
-import io.silentsuite.sync.ui.webapp.WebCalendar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -93,10 +91,7 @@ internal class WebSessionAdmission(private val context: Context) {
             AccountCreationCoordinator.Result.NOT_ADDED -> Outcome.Rejected("create")
             AccountCreationCoordinator.Result.QUARANTINED, AccountCreationCoordinator.Result.QUARANTINE_FAILED -> Outcome.Unknown
             AccountCreationCoordinator.Result.CREATED, AccountCreationCoordinator.Result.ACCOUNT_CREATED_QUARANTINED -> {
-                if (!committed(account, creationId)) return Outcome.Unknown
-                // Consent for the home profile; startup recovers an interrupted one for this exact row.
-                runCatching { WebCalendar.get().enable(ExactAccountIdentity(account.type, account.name, creationId)) }
-                Outcome.Committed(account, creationId)
+                if (committed(account, creationId)) Outcome.Committed(account, creationId) else Outcome.Unknown
             }
         }
     }

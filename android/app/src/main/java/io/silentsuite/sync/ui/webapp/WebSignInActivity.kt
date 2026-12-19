@@ -186,6 +186,9 @@ class WebSignInActivity : BaseActivity() {
                     admitting = false
                     when (outcome) {
                         is WebSessionAdmission.Outcome.Committed -> {
+                            // Consent for the home profile; opening the home repairs an interrupted one.
+                            runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
+                                outcome.account.type, outcome.account.name, outcome.creationId)) }
                             send(reply, JSONObject().put("outcome", "committed"))
                             setResult(RESULT_OK, Intent()
                                 .putExtra(EXTRA_ACCOUNT, outcome.account.name)

@@ -210,7 +210,7 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
         }
     }
 
-    fun initialize(account: Account, creationId: String, device: CurrentAccountSignOutCoordinator.DeviceSeams? = null) {
+    internal fun initialize(account: Account, creationId: String, device: CurrentAccountSignOutCoordinator.DeviceSeams? = null) {
         val identity = ExactAccountIdentity(account.type, account.name, creationId)
         if (exactAccount == identity) return
         check(exactAccount == null) { "Sign-out owner cannot change exact account" }

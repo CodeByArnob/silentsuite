@@ -11,7 +11,7 @@
 # process that made it: a slot minted in one process is refused in the next. Its steps have their
 # own test class, output and exact inventory, run before the registry's, and end with a cleanup step.
 #
-# An interrupted device sign-out of the web home follows, with its own class, output and inventory: each
+# An interrupted device sign-out of the web home runs first, with its own class, output and inventory: each
 # step ends its process, and the next real app start must ask again or finish only the cleanup.
 #
 # Last, the app upgrade migrations get their own in-place reinstall of the same APK: an older app

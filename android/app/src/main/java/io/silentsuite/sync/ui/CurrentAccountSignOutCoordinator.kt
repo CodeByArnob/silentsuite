@@ -256,7 +256,7 @@ internal class CurrentAccountSignOutCoordinator(
         transition(CurrentAccountSignOutState.Removing)
         if (device != null) {
             // D0: the marker before anything else. Nothing has changed when it cannot be written.
-            step({ runCatching { device.writeMarker(captured.main) }.getOrDefault(false) }) { written ->
+            step({ runCatching { device!!.writeMarker(captured.main) }.getOrDefault(false) }) { written ->
                 if (!written) failRemoval() else cancelAndRemove(captured, confirmed, now, deviceKeys)
             }
             return
@@ -286,11 +286,11 @@ internal class CurrentAccountSignOutCoordinator(
             if (device != null) {
                 // D2: the phone's copies first, before anything is cleared. A key the user was not shown, or an
                 // inventory that can no longer be read after a known one was confirmed, asks again.
-                val keys = runCatching { device.nativeKeys(captured.main) }.getOrNull()
+                val keys = runCatching { device!!.nativeKeys(captured.main) }.getOrNull()
                 val covered = deviceKeys == null && unknownConsent(captured.main) ||
                     keys != null && deviceKeys != null && deviceKeys.containsAll(keys)
                 if (!covered) return@step DeviceStep.CHANGES
-                if (!runCatching { device.markNotesClearing(captured.main) }.getOrDefault(false)) return@step DeviceStep.MARKER
+                if (!runCatching { device!!.markNotesClearing(captured.main) }.getOrDefault(false)) return@step DeviceStep.MARKER
             }
             val outcome = runCatching { seams.discardPendingNotes(captured.main, confirmed) }.getOrNull()
             var removalThrew = false
@@ -315,7 +315,8 @@ internal class CurrentAccountSignOutCoordinator(
                 DeviceStep.MARKER -> failRemoval()
                 else -> {
                     @Suppress("UNCHECKED_CAST")
-                    val (outcome, removalThrew) = result as Pair<PendingNotesStore.DiscardOutcome?, Boolean>
+                    val discarded = result as Pair<PendingNotesStore.DiscardOutcome?, Boolean>
+                    val (outcome, removalThrew) = discarded
                     cleared(captured, outcome, removalThrew, now.anything)
                 }
             }
@@ -370,7 +371,7 @@ internal class CurrentAccountSignOutCoordinator(
         if (removed && runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
             mainRemovalConfirmed = true
             // D4: sessions end only after the exact row is gone.
-            if (device != null) step({ runCatching { device.endSessions(captured.main) }.getOrDefault(false) }) { ended ->
+            if (device != null) step({ runCatching { device!!.endSessions(captured.main) }.getOrDefault(false) }) { ended ->
                 sessionsUnverified = !ended
                 cleanup(captured)
             } else cleanup(captured)
@@ -399,7 +400,7 @@ internal class CurrentAccountSignOutCoordinator(
         if (device != null) {
             // D5 and the reminder schedule, then the account's own cleanup (D6).
             step({
-                runCatching { device.departProfile(captured.main).also { if (it) device.disableReminders(captured.main) } }
+                runCatching { device!!.departProfile(captured.main).also { if (it) device!!.disableReminders(captured.main) } }
                     .getOrDefault(false)
             }) { departed -> if (departed) essentialCleanup(captured) else failCleanup() }
             return
@@ -421,7 +422,7 @@ internal class CurrentAccountSignOutCoordinator(
             seams.removeAndVerifyChildren(captured) { success ->
                 if (state !is CurrentAccountSignOutState.CleaningUp) return@removeAndVerifyChildren
                 if (!success) failCleanup()
-                else if (device != null) step({ runCatching { device.deleteMarker(captured.main) } }) {
+                else if (device != null) step({ runCatching { device!!.deleteMarker(captured.main) } }) {
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified))
                     close()
                 } else {

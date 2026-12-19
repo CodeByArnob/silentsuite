@@ -33,7 +33,8 @@ import org.junit.runner.RunWith
  * An interrupted device sign-out, across real app processes: run-registry-process-boundary.sh calls each method
  * in its own `am instrument` process after the app process is terminated, so each reader sees only what the
  * writer made durable, and the real Application start (DeviceSignOut.finishIfRowGone) runs in between.
- * The marker's web profile is a real ledger record and WebView profile where the WebView supports profiles;
+ * In steps 9 to 11 the marker's web profile is a real ledger record and WebView profile where the WebView supports
+ * profiles;
  * the question itself is covered by DeviceSignOutRuntimeTest, so the "next start" steps check only durable state.
  */
 @RunWith(AndroidJUnit4::class)
@@ -137,31 +138,22 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
 
     @Test fun killAfterRemovalBeforeProfileWipe() {
         removeRowsQuietly()
-        assertTrue(DeviceSignOut.writeMarker(context, addRowWithProfile("g1")))
+        addRow("g1")
+        assertTrue(DeviceSignOut.writeMarker(context, marker("g1")))
         assertTrue(manager.removeAccountExplicitly(Account(name, App.accountType)))
     }
 
     @Test fun nextStartFinishesCleanupOnlyForTheExactGeneration() {
         waitUntil("the start to finish the cleanup") { DeviceSignOut.readMarker(context) == null }
         assertFalse(rowPresent("g1"))
-        if (realProfile("g1")) waitUntil("the g1 profile to be deleted") { profileDeparted("g1") }
-        // Set up the next step: the marker of an old generation while a same-name row of another one, with its
-        // own real profile, exists.
-        addRowWithProfile("g2")
-        assertTrue(DeviceSignOut.writeMarker(context, seeded("g1")))
+        // Set up the next step: the marker of an old generation while a same-name row of another one exists.
+        addRow("g2")
+        assertTrue(DeviceSignOut.writeMarker(context, marker("g1")))
     }
 
     @Test fun sameNameReplacementAfterKillIsNeverTouched() {
         waitUntil("the old generation's marker to go") { DeviceSignOut.readMarker(context) == null }
         assertTrue(rowPresent("g2"))
-        if (realProfile("g2")) main {
-            // The replacement's profile is not deleted (a cold start without the bundle may only keep it) and its
-            // WebView storage stays.
-            val record = WebCalendar.get().records()!!.single { it.name == seeded("g2").profile }
-            assertEquals(row("g2"), record.owner)
-            assertTrue(record.state != WebCalendarProfileState.DELETE)
-            assertTrue(seeded("g2").profile in ProfileStore.getInstance().allProfileNames)
-        }
         removeRowsQuietly()
     }
 

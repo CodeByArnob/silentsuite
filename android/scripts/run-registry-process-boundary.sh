@@ -32,16 +32,19 @@ notes_output="app/build/outputs/androidTest-results/notes-removal-process-bounda
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
 web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
+device_class="io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
+device_output="app/build/outputs/androidTest-results/device-sign-out-process-boundary"
 
 command -v timeout >/dev/null 2>&1
-rm -rf -- "${output}" "${notes_output}" "${upgrade_output}"
-mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}"
+rm -rf -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
+mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
 
 # The inventories are written on every exit path, so an early failure is recorded, not absent.
 write_inventory() {
   status=$?
   trap - EXIT
   python3 "${script_dir}/check-notes-removal-process-boundary.py" "${notes_output}" "${api_level}" || status=1
+  python3 "${script_dir}/check-device-sign-out-process-boundary.py" "${device_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-app-upgrade-boundary.py" "${upgrade_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-registry-process-boundary.py" "${output}" "${api_level}" || status=1
   exit "${status}"
@@ -112,6 +115,19 @@ run_upgrade_step() {
   tr -d '\r' < "${upgrade_output}/${step}.txt" | tail -n 5
 }
 
+# A device sign-out step: its own terminated app process, recorded for its own checker. A failure fails the
+# lane through the inventory and never stops the steps after it.
+run_device_step() {
+  local step="$1" method="$2" command_status=0
+  terminate_app_process || command_status=$?
+  timeout --signal=TERM --kill-after=10s 300s \
+    adb shell am instrument -w -r \
+      -e class "${device_class}#${method}" \
+      "${component}" > "${device_output}/${step}.txt" 2>&1 || command_status=$?
+  printf '%s\n' "${command_status}" > "${device_output}/${step}.exit"
+  tr -d '\r' < "${device_output}/${step}.txt" | tail -n 5
+}
+
 install_times() {
   adb shell dumpsys package "${package}" | tr -d '\r' | grep -E '^\s*(firstInstallTime|lastUpdateTime)=' | sed 's/^\s*//'
 }
@@ -143,6 +159,18 @@ PY
 
 # The profile writer leaves an unanswered choice and a separate confirmed deletion.
 # The following processes run the real Application startup sweeper.
+# An interrupted device sign-out asks again or finishes only its cleanup, across real app starts.
+run_device_step step01 killAfterMarkerBeforeRemoval
+run_device_step step02 nextStartAsksAgainWithUnknownWebPartAndRemovesNothingWithoutATap
+run_device_step step03 killAfterRemovalBeforeProfileWipe
+run_device_step step04 nextStartFinishesCleanupOnlyForTheExactGeneration
+run_device_step step05 sameNameReplacementAfterKillIsNeverTouched
+run_device_step step06 authenticatorAllowanceInOneProcessNeverRevokesFromAnother
+run_device_step step07 killAfterNotesClearBeforeRemoval
+run_device_step step08 nextStartShowsClearedNotesNoticeAndAsksAgain
+run_device_step step09 killAfterProfileDeleteBeforeCleanup
+run_device_step step10 nextStartFinishesCleanupWithoutWipingAgain
+run_device_step step11 laterColdStartSeesProfileGoneAndDropsTheRecord
 run_checked_step "${web_calendar_class}" recordsAnOpenChoiceAndAConfirmedDeletionBeforeProcessDeath
 run_checked_step "${web_calendar_class}" nextStartupKeepsUnconfirmedDataAndDeletesTheConfirmedProfile
 run_checked_step "${web_calendar_class}" laterStartupConfirmsTheProfileIsGoneAndClearsTheDeletionRecord

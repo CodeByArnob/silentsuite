@@ -110,6 +110,12 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     /** "<method> <path>?<query>" of every request, in order. */
     val requests: MutableList<String> = CopyOnWriteArrayList()
 
+    /** Tokens a logout ended, in order. */
+    val loggedOut: MutableList<String> = CopyOnWriteArrayList()
+
+    /** Off by default: many tests share one fake token across accounts. */
+    @Volatile var enforceLogout = false
+
     inner class Hold internal constructor(
         private val predicate: (String, String) -> Boolean,
         internal val swallowInterrupt: Boolean,
@@ -307,6 +313,14 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
             if (script.code == null) throw IOException("the fake Etebase server dropped the connection")
             return respond(request, script.code, TestMsgPack.encode(linkedMapOf("code" to "scripted", "detail" to "a scripted answer")))
         }
+        // Logout ends the caller's token. With [enforceLogout], a later request with it gets 401, as on the server.
+        val token = request.header("Authorization")?.removePrefix("Token ")
+        if (request.method == "POST" && path == "authentication/logout/") {
+            if (token != null) loggedOut += token
+            return respond(request, 204, ByteArray(0))
+        }
+        if (enforceLogout && token != null && token in loggedOut)
+            return respond(request, 401, TestMsgPack.encode(linkedMapOf("code" to "not_authenticated", "detail" to "Invalid token")))
         val routed = script?.answerFor ?: path
         val (code, payload) = synchronized(lock) { route(request.method, routed, request.url, body) }
         if (hold != null && hold.answerFirst) park(hold, line)

@@ -96,10 +96,14 @@ export default function LoginPage() {
 
   // Inside the Android app this view belongs to one Android account.
   const [androidAccount, setAndroidAccount] = useState<string | null>(null)
+  // The Android sign-in screen: the new Android account always keeps its session, so the
+  // remember choice would have no effect there. It is replaced by a plain statement.
+  const [androidSetup, setAndroidSetup] = useState(false)
   useEffect(() => {
     const bound = androidBoundAccount()
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
+    setAndroidSetup(androidSetupBridge() !== null)
   }, [setValue])
 
   // An account made by the Android web sign-in already holds the session: its empty web home
@@ -261,7 +265,11 @@ export default function LoginPage() {
           )}
         </div>
 
-        {!serverUrl.trim() && (
+        {androidSetup && (
+          <p className="text-xs text-[rgb(var(--muted))]">{t('setupStaysSignedIn')}</p>
+        )}
+
+        {!serverUrl.trim() && !androidSetup && (
           <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/40 p-3 text-sm text-[rgb(var(--foreground))]/80">
             <input
               type="checkbox"

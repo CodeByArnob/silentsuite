@@ -20,6 +20,7 @@
   "Login": {
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
+    "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",
     "account": "Melde dich als {account} an. Dieses Konto ist in der App ausgewählt.",

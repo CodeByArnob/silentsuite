@@ -930,6 +930,13 @@ class CollectionDeleteNotAllowed(PermissionError):
 
 _GENERATED_ONLY_TOKEN_MARK = "birthdays-generated."
 
+# Rendered content UIDs by collection row, reused only while an item's stored bytes and the
+# collection envelope are unchanged, so any write (ledgered or not) forces a fresh read. This
+# keeps a bulk import of single PUTs from decrypting the whole collection once per item. The
+# process can decrypt every item anyway; this stays in memory and is never logged or written.
+_RENDERED_UIDS = {}
+_RENDERED_UIDS_LOCK = threading.Lock()
+
 
 def _is_generated_item(item):
     """Whether a cached item is a generated birthday; an item that cannot be read is not."""
@@ -1288,6 +1295,41 @@ class Collection(BaseCollection):
         return (item for _href, item in self._readable_items(self._list()))
 
     def has_uid(self, uid):
+        if self.external is not None:
+            return self._has_uid_listed(uid)
+        cache_col = CollectionEntity.get_by_id(self.collection.cache_col.id)
+        scope = (hashlib.sha256(cache_col.eb_col).digest(), self.generated_only)
+        with _RENDERED_UIDS_LOCK:
+            cached_scope, known = _RENDERED_UIDS.get(cache_col.id, (None, {}))
+        if cached_scope != scope:
+            known = {}
+        rows = (
+            ItemEntity.select(ItemEntity.id, ItemEntity.eb_item, HrefMapper.href)
+            .join(HrefMapper, pw.JOIN.LEFT_OUTER, on=(HrefMapper.content == ItemEntity.id))
+            .where((ItemEntity.collection == cache_col) & (ItemEntity.deleted == False))  # noqa: E712
+            .tuples()
+        )
+        current = {}
+        for item_id, eb_item, href in rows.iterator():
+            digest = hashlib.sha256(eb_item).digest()
+            entry = known.get(item_id)
+            if entry is None or entry[0] != digest:
+                if item_id in current or not is_safe_dav_href(href):
+                    # Mappings the full listing would repair first keep the old path.
+                    return self._has_uid_listed(uid)
+                try:
+                    item = self._get(href)
+                except UnreadableDavItemError:
+                    item = None
+                if item is not None and item.etesync_item.cache_item.id != item_id:
+                    return self._has_uid_listed(uid)
+                entry = (digest, None if item is None else item.uid)
+            current[item_id] = entry
+        with _RENDERED_UIDS_LOCK:
+            _RENDERED_UIDS[cache_col.id] = (scope, current)
+        return any(rendered_uid == uid for _digest, rendered_uid in current.values())
+
+    def _has_uid_listed(self, uid):
         for item in self.get_all():
             if item.uid == uid:
                 return True

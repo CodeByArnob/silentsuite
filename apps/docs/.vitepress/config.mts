@@ -100,6 +100,15 @@ export default defineConfig({
           ],
         },
         {
+          text: 'Home Server Apps',
+          items: [
+            { text: 'Umbrel', link: '/self-hosting/umbrel' },
+            { text: 'CasaOS and ZimaOS', link: '/self-hosting/casaos' },
+            { text: 'Dokploy', link: '/self-hosting/dokploy' },
+            { text: 'YunoHost', link: '/self-hosting/yunohost' },
+          ],
+        },
+        {
           text: 'Operations',
           items: [
             { text: 'Updating', link: '/self-hosting/updating' },

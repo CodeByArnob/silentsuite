@@ -89,10 +89,13 @@ class DeviceSignOutRuntimeTest {
         return child
     }
 
+    /** A contact edited on the phone and not uploaded yet: the provider row is marked dirty. */
     private fun dirtyContact(book: Account): Long = ContentUris.parseId(context.contentResolver.insert(
-        ContactsContract.RawContacts.CONTENT_URI, ContentValues().apply {
+        ContactsContract.RawContacts.CONTENT_URI.buildUpon()
+            .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build(), ContentValues().apply {
             put(ContactsContract.RawContacts.ACCOUNT_NAME, book.name)
             put(ContactsContract.RawContacts.ACCOUNT_TYPE, book.type)
+            put(ContactsContract.RawContacts.DIRTY, 1)
         })!!)
 
     private fun asAdapter(uri: Uri, account: Account) = uri.buildUpon()

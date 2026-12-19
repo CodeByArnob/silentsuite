@@ -42,7 +42,7 @@ internal class SessionHandoff(private val now: () -> Long) {
         const val MAX_SESSION_CHARS = 16 * 1024
         private val KEYS = setOf("v", "op", "attempt", "username", "fingerprint", "session")
         private val NONCE = Regex("[A-Za-z0-9_-]{43}")
-        private val FINGERPRINT = Regex("[0-9 ]{1,128}")
+        private val FINGERPRINT = Regex("[0-9 \\n]{1,160}")
         private val SESSION = Regex("[A-Za-z0-9_\\-+/=]+")
 
         /** Validates a decoded message with exactly the expected, bounded fields. */

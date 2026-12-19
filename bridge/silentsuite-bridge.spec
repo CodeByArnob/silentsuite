@@ -240,8 +240,6 @@ a = Analysis(
         "msgpack",
         "msgpack._cmsgpack",
         "peewee",
-        "playhouse",
-        "playhouse.sqlite_ext",
         "appdirs",
 
         # jaraco namespace packages — required by pkg_resources at runtime

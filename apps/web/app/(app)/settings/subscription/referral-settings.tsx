@@ -2,10 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { fetchReferralSummary, type ReferralSummary } from '@/app/lib/hosted-referrals'
+import { fetchReferralSummary, readReferralExperiment, type ReferralSummary } from '@/app/lib/hosted-referrals'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
-export function ReferralSettings({ account, epoch }: { account: string; epoch: number }) {
+/** Off by default: shown only after the Settings › Experimental switch, and Billing is not asked until then. */
+export function ReferralSettings(props: { account: string; epoch: number }) {
+  const [enabled, setEnabled] = useState(false)
+  useEffect(() => {
+    // Turning the switch off in another tab hides an open card too.
+    const read = () => setEnabled(readReferralExperiment())
+    read()
+    window.addEventListener('storage', read)
+    return () => window.removeEventListener('storage', read)
+  }, [])
+  return enabled ? <ReferralCard {...props} /> : null
+}
+
+function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
   const [summary, setSummary] = useState<ReferralSummary | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -16,7 +29,7 @@ export function ReferralSettings({ account, epoch }: { account: string; epoch: n
   useEffect(() => {
     mounted.current = true
     let cancelled = false
-    const fetcher = createAuthenticatedPaymentFetch(account, epoch)
+    const fetcher = createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment)
     void fetchReferralSummary(fetcher, false).then(result => {
       if (!cancelled && getAccountEpoch() === epoch && useAuthStore.getState().user?.id === account) setSummary(result)
     }).catch(() => {})
@@ -26,12 +39,12 @@ export function ReferralSettings({ account, epoch }: { account: string; epoch: n
   if (!summary || (!summary.eligible && !summary.pendingCount && !summary.earnedCount)) return null
 
   async function createCode() {
-    if (!ownsPage() || creating.current) return
+    if (!ownsPage() || creating.current || !readReferralExperiment()) return
     creating.current = true
     setBusy(true)
     setMessage('')
     try {
-      const result = await fetchReferralSummary(createAuthenticatedPaymentFetch(account, epoch), true)
+      const result = await fetchReferralSummary(createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment), true)
       if (!ownsPage()) return
       if (!result || (result.eligible && !result.code)) throw new Error()
       setSummary(result)

@@ -264,6 +264,10 @@ constructor(internal val context: Context, internal val account: Account) {
                 else -> null
             }
 
+        /** The web-home choice as a creation field, written before ACCOUNT_CREATED by the web sign-in. */
+        internal fun webHomeChoiceField(creationId: String, enabled: Boolean): Pair<String, String> =
+            KEY_WEB_HOME to "$creationId:${if (enabled) "web" else "android"}"
+
         internal fun writeWebHomeChoice(
             manager: AccountManager, account: Account, creationId: String, enabled: Boolean,
         ): Boolean = synchronized(io.silentsuite.sync.ui.setup.AccountCreationRegistry.ROW_LOCK) {

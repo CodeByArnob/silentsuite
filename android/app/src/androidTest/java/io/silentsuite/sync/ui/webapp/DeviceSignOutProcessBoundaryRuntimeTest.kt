@@ -10,13 +10,18 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.content.ContentResolver
+import android.content.Context
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,11 +33,15 @@ import org.junit.runner.RunWith
  * An interrupted device sign-out, across real app processes: run-registry-process-boundary.sh calls each method
  * in its own `am instrument` process after the app process is terminated, so each reader sees only what the
  * writer made durable, and the real Application start (DeviceSignOut.finishIfRowGone) runs in between.
+ * The marker's web profile is a real ledger record and WebView profile where the WebView supports profiles;
+ * the question itself is covered by DeviceSignOutRuntimeTest, so the "next start" steps check only durable state.
  */
 @RunWith(AndroidJUnit4::class)
 class DeviceSignOutProcessBoundaryRuntimeTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val manager = AccountManager.get(context)
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val fixture = context.getSharedPreferences("device-signout-boundary-fixture", Context.MODE_PRIVATE)
     private val name = "device-signout-boundary@example.invalid"
     private fun row(generation: String) = ExactAccountIdentity(App.accountType, name, generation)
     private fun marker(generation: String, notesClearing: Boolean = false) =
@@ -41,8 +50,14 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     private fun addRow(generation: String, session: String? = null) {
         val account = Account(name, App.accountType)
         assertTrue(manager.addAccountExplicitly(account, null, null))
+        for (adapter in ContentResolver.getSyncAdapterTypes().filter { it.accountType == account.type }) {
+            ContentResolver.setSyncAutomatically(account, adapter.authority, false)
+            ContentResolver.setIsSyncable(account, adapter.authority, 0)
+        }
+        assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_SETTINGS_VERSION,
+            AccountSettings.CURRENT_VERSION.toString()))
         assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-        manager.setUserData(account, AccountSettings.KEY_URI, "https://example.invalid/")
+        manager.setUserData(account, AccountSettings.KEY_URI, "https://server.silentsuite.io/")
         if (session != null) manager.setUserData(account, AccountSettings.KEY_ETEBASE_SESSION, session)
     }
 
@@ -53,6 +68,49 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     private fun removeRowsQuietly() {
         for (account in manager.getAccountsByType(App.accountType).filter { it.name == name })
             manager.removeAccountExplicitly(account)
+    }
+
+    private fun <T> main(work: () -> T): T {
+        val result = AtomicReference<Result<T>>()
+        instrumentation.runOnMainSync { result.set(runCatching(work)) }
+        return result.get().getOrThrow()
+    }
+
+    /**
+     * Adds the row and enables its real web profile (ledger record and WebView profile), and returns the marker
+     * naming it. On a WebView without profiles the marker keeps a placeholder name and only its fate is checked.
+     */
+    private fun addRowWithProfile(generation: String): DeviceSignOut.Marker {
+        addRow(generation)
+        WebAppActivity.assetsOverride = instrumentation.context.assets
+        val enabled = try {
+            main {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) null else {
+                    assertTrue(WebCalendar.get().enable(row(generation)))
+                    val record = checkNotNull(WebCalendar.get().enabledProfile(row(generation)))
+                    ProfileStore.getInstance().getOrCreateProfile(record.name)
+                    record
+                }
+            }
+        } finally {
+            WebAppActivity.assetsOverride = null
+        }
+        val seeded = enabled?.let { DeviceSignOut.Marker(row(generation), it.name, it.generation) } ?: marker(generation)
+        check(fixture.edit().putString(generation, seeded.profile).putLong("$generation-generation", seeded.generation)
+            .putBoolean("$generation-real", enabled != null).commit())
+        return seeded
+    }
+
+    private fun seeded(generation: String) = DeviceSignOut.Marker(row(generation),
+        checkNotNull(fixture.getString(generation, null)), fixture.getLong("$generation-generation", -1))
+
+    private fun realProfile(generation: String) = fixture.getBoolean("$generation-real", false)
+
+    /** No live (active or kept) ledger record of the seeded profile is left. */
+    private fun profileDeparted(generation: String): Boolean = main {
+        WebCalendar.get().records()!!.none {
+            it.name == seeded(generation).profile && it.state != WebCalendarProfileState.DELETE
+        }
     }
 
     private fun waitUntil(what: String, predicate: () -> Boolean) {
@@ -67,7 +125,7 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         assertTrue(DeviceSignOut.writeMarker(context, marker("g1")))
     }
 
-    @Test fun nextStartAsksAgainWithUnknownWebPartAndRemovesNothingWithoutATap() {
+    @Test fun nextStartKeepsRowAndMarkerAndForgetsTheWebPart() {
         // The row is still there, so the start removed nothing; the question is asked again, with the page's
         // part unknown (the review lived only in the earlier process).
         assertTrue(rowPresent("g1"))
@@ -79,22 +137,31 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
 
     @Test fun killAfterRemovalBeforeProfileWipe() {
         removeRowsQuietly()
-        addRow("g1")
-        assertTrue(DeviceSignOut.writeMarker(context, marker("g1")))
+        assertTrue(DeviceSignOut.writeMarker(context, addRowWithProfile("g1")))
         assertTrue(manager.removeAccountExplicitly(Account(name, App.accountType)))
     }
 
     @Test fun nextStartFinishesCleanupOnlyForTheExactGeneration() {
         waitUntil("the start to finish the cleanup") { DeviceSignOut.readMarker(context) == null }
         assertFalse(rowPresent("g1"))
-        // Set up the next step: the marker of an old generation while a same-name row of another one exists.
-        addRow("g2")
-        assertTrue(DeviceSignOut.writeMarker(context, marker("g1")))
+        if (realProfile("g1")) waitUntil("the g1 profile to be deleted") { profileDeparted("g1") }
+        // Set up the next step: the marker of an old generation while a same-name row of another one, with its
+        // own real profile, exists.
+        addRowWithProfile("g2")
+        assertTrue(DeviceSignOut.writeMarker(context, seeded("g1")))
     }
 
     @Test fun sameNameReplacementAfterKillIsNeverTouched() {
         waitUntil("the old generation's marker to go") { DeviceSignOut.readMarker(context) == null }
         assertTrue(rowPresent("g2"))
+        if (realProfile("g2")) main {
+            // The replacement's profile is not deleted (a cold start without the bundle may only keep it) and its
+            // WebView storage stays.
+            val record = WebCalendar.get().records()!!.single { it.name == seeded("g2").profile }
+            assertEquals(row("g2"), record.owner)
+            assertTrue(record.state != WebCalendarProfileState.DELETE)
+            assertTrue(seeded("g2").profile in ProfileStore.getInstance().allProfileNames)
+        }
         removeRowsQuietly()
     }
 
@@ -114,7 +181,7 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         assertTrue(DeviceSignOut.writeMarker(context, marker("g4", notesClearing = true)))
     }
 
-    @Test fun nextStartShowsClearedNotesNoticeAndAsksAgain() {
+    @Test fun nextStartKeepsTheRowAndTheNotesClearingMarker() {
         assertTrue(rowPresent("g4"))
         // The marker says the Notes clear may have run, so the question says Notes may be gone.
         assertEquals(true, DeviceSignOut.readMarker(context)?.notesClearing)
@@ -124,20 +191,26 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
 
     @Test fun killAfterProfileDeleteBeforeCleanup() {
         removeRowsQuietly()
-        addRow("g5")
-        assertTrue(DeviceSignOut.writeMarker(context, marker("g5")))
+        val marker = addRowWithProfile("g5")
+        assertTrue(DeviceSignOut.writeMarker(context, marker))
         assertTrue(manager.removeAccountExplicitly(Account(name, App.accountType)))
+        // The profile step (D5) completes; the process ends before the marker is deleted.
+        assertTrue(DeviceSignOut.departProfile(context, marker))
+        if (realProfile("g5")) assertTrue(profileDeparted("g5"))
+        assertEquals(marker, DeviceSignOut.readMarker(context))
     }
 
     @Test fun nextStartFinishesCleanupWithoutWipingAgain() {
         waitUntil("the start to finish the cleanup") { DeviceSignOut.readMarker(context) == null }
-        // No ledger record of the marker's profile is left to wipe or reassign.
-        assertTrue(WebCalendar.get().records()!!.none { it.name == marker("g5").profile })
+        // No live ledger record of the marker's profile is left to wipe or reassign.
+        assertTrue(profileDeparted("g5"))
     }
 
     @Test fun laterColdStartSeesProfileGoneAndDropsTheRecord() {
         assertNull(DeviceSignOut.readMarker(context))
-        assertTrue(WebCalendar.get().records()!!.none { it.name == marker("g5").profile })
+        val profile = seeded("g5").profile
+        waitUntil("the deletion record to be dropped") { main { WebCalendar.get().records()!!.none { it.name == profile } } }
+        if (realProfile("g5")) assertFalse(main { profile in ProfileStore.getInstance().allProfileNames })
         assertFalse(rowPresent("g5"))
     }
 }

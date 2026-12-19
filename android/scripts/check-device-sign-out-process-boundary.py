@@ -12,13 +12,13 @@ import sys
 TEST_CLASS = "io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
 EXPECTED_STEPS = (
     ("step01", "killAfterMarkerBeforeRemoval"),
-    ("step02", "nextStartAsksAgainWithUnknownWebPartAndRemovesNothingWithoutATap"),
+    ("step02", "nextStartKeepsRowAndMarkerAndForgetsTheWebPart"),
     ("step03", "killAfterRemovalBeforeProfileWipe"),
     ("step04", "nextStartFinishesCleanupOnlyForTheExactGeneration"),
     ("step05", "sameNameReplacementAfterKillIsNeverTouched"),
     ("step06", "authenticatorAllowanceInOneProcessNeverRevokesFromAnother"),
     ("step07", "killAfterNotesClearBeforeRemoval"),
-    ("step08", "nextStartShowsClearedNotesNoticeAndAsksAgain"),
+    ("step08", "nextStartKeepsTheRowAndTheNotesClearingMarker"),
     ("step09", "killAfterProfileDeleteBeforeCleanup"),
     ("step10", "nextStartFinishesCleanupWithoutWipingAgain"),
     ("step11", "laterColdStartSeesProfileGoneAndDropsTheRecord"),

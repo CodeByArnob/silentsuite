@@ -21,7 +21,9 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import java.io.File
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -95,10 +97,23 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         } finally {
             WebAppActivity.assetsOverride = null
         }
+        // The process is killed after this step: wait until WebView has written the profile to its catalog.
+        enabled?.let { awaitPersistedProfile(it.name) }
         val seeded = enabled?.let { DeviceSignOut.Marker(row(generation), it.name, it.generation) } ?: marker(generation)
         check(fixture.edit().putString(generation, seeded.profile).putLong("$generation-generation", seeded.generation)
             .putBoolean("$generation-real", enabled != null).commit())
         return seeded
+    }
+
+    private fun awaitPersistedProfile(profile: String) {
+        // Test-only read of Chromium WebView's preferences under the app data directory.
+        val catalog = File(context.dataDir, "app_webview/pref_store")
+        waitUntil("WebView to persist profile $profile") {
+            runCatching {
+                val entries = JSONObject(catalog.readText()).getJSONObject("profile").getJSONArray("list")
+                (0 until entries.length()).any { entries.getJSONObject(it).getString("name") == profile }
+            }.getOrDefault(false)
+        }
     }
 
     private fun seeded(generation: String) = DeviceSignOut.Marker(row(generation),
@@ -173,6 +188,14 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
             assertTrue(seeded("g2").profile in ProfileStore.getInstance().allProfileNames)
         }
         removeRowsQuietly()
+        // The removed replacement's profile is now kept data under the same name, which would rightly block a new
+        // profile for that name in the later steps: delete it as the user's review would.
+        if (realProfile("g2")) main {
+            val calendar = WebCalendar.get()
+            calendar.reconcileRows()
+            calendar.records()!!.filter { it.owner == row("g2") && it.state == WebCalendarProfileState.KEPT }
+                .forEach { assertTrue(calendar.deleteKept(it.offer())) }
+        }
     }
 
     @Test fun authenticatorAllowanceInOneProcessNeverRevokesFromAnother() {

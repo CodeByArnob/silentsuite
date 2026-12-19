@@ -279,11 +279,12 @@ export async function checkBirthdayStateFromSession(): Promise<BirthdayCalendarS
     if (!sameOrigin(origin) || !inventory.complete) return 'unknown'
     publishBirthdayQualifying({ epoch: origin.epoch, fingerprint: origin.fingerprint, isCurrent: () => sameOrigin(origin) }, origin.username, inventory)
     const calendars = inventory.collections.filter((collection) => collection.kind === 'calendar')
-    if (calendars.some((calendar) => isOwnActive(calendar, origin.username))) return 'on'
-    // A calendar whose marker or members could not be read might be this account's own.
+    // A calendar whose marker or members could not be read might be this account's own. Checked
+    // before 'on' because turning off refuses this same listing, so an 'on' switch could not be used.
     const unsure = calendars.some((calendar) => calendar.content === null
       || (calendar.accessLevel === 'admin' && !calendar.membersComplete && parseBirthdayMarker(calendar.content) === 'active'))
-    return unsure ? 'unknown' : 'off'
+    if (unsure) return 'unknown'
+    return calendars.some((calendar) => isOwnActive(calendar, origin.username)) ? 'on' : 'off'
   } catch {
     return 'unknown'
   }

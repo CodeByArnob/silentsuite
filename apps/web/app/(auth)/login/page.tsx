@@ -1,7 +1,7 @@
 'use client'
 
 import { isIOSStore } from '@/app/lib/ios-store'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -74,7 +74,7 @@ export default function LoginPage() {
     handleSubmit,
     setError,
     setValue,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema) as any,
     mode: 'onBlur',
@@ -135,10 +135,16 @@ export default function LoginPage() {
     }
   }
 
+  // One Android handoff at a time: a second submission's begin would be refused while the
+  // first is admitted, and the first attempt would read that refusal and end its own session.
+  const setupInFlight = useRef(false)
+
   const onSubmit = async (data: LoginFormData) => {
     // The Android sign-in screen: sign in once here and hand the session to the new account.
     const setup = androidSetupBridge()
     if (setup) {
+      if (setupInFlight.current) return
+      setupInFlight.current = true
       try {
         const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
         const result = await etebaseLogIn(data.email.trim(), data.password)
@@ -152,6 +158,8 @@ export default function LoginPage() {
       } catch {
         // A cancelled 2FA step or wrong password: nothing was handed over.
         setError('password', { message: t('setupSignInFailed') })
+      } finally {
+        setupInFlight.current = false
       }
       return
     }
@@ -281,7 +289,7 @@ export default function LoginPage() {
           </label>
         )}
 
-        <Button type="submit" disabled={isLoading} className="w-full">
+        <Button type="submit" disabled={isLoading || (androidSetup && isSubmitting)} className="w-full">
           {isLoading ? t('loggingIn') : t('login')}
         </Button>
 

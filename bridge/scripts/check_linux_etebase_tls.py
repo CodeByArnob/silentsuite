@@ -119,8 +119,9 @@ def make_leaf(directory: Path, ca: x509.Certificate, ca_key, host: str, label: s
     return cert_path, key_path
 
 
-# Error texts of a failed certificate or host name check from native-tls/OpenSSL.
-VERIFY_ERROR = re.compile(r"certificate verify failed|unable to get local issuer|hostname mismatch|certificate", re.I)
+# What native-tls/OpenSSL reports for both an untrusted chain and a host name
+# mismatch (OpenSSL checks the name during chain verification).
+VERIFY_ERROR = re.compile(r"SSL routines:tls_post_process_server_certificate:certificate verify failed")
 
 
 class _IsEtebase(http.server.BaseHTTPRequestHandler):

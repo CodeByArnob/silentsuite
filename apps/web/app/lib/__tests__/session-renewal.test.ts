@@ -28,8 +28,8 @@ vi.mock('@/app/lib/secure-storage', () => ({
 vi.mock('@/app/lib/session-scope', () => ({ getSessionScope: () => 'device', getDeviceOwner: () => 'owner-1' }))
 vi.mock('@/app/lib/desktop-bundle', () => ({ isDesktopBundle: false }))
 
-import { beginPendingSignOut, establishLogoutGeneration, readLogoutGeneration } from '@/app/lib/account-epoch'
-import { adoptStoredSession, fetchWithSessionRenewal, installSessionRenewal, onSessionRotated, renewSavedSession, renewSyncSession, sessionRotationCount } from '../session-renewal'
+import { beginPendingSignOut, bumpAccountEpoch, establishLogoutGeneration, readLogoutGeneration, writeLogoutGeneration } from '@/app/lib/account-epoch'
+import { adoptStoredSession, bindSessionAccount, fetchWithSessionRenewal, installSessionRenewal, onSessionRotated, renewSavedSession, renewSyncSession, sessionRotationCount } from '../session-renewal'
 
 const server = 'https://sync.example.invalid'
 const account = (token = 'old-token', grant: string | null = 'g'.repeat(43), fp = 'fp-1'): Fake => ({ serverUrl: server, authToken: token, refreshToken: grant, fp })
@@ -66,6 +66,45 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const renew = (a: Fake, token = 'old-token') => renewSyncSession(a as never, token)
+
+/** This tab signs out and the same account signs in again, with a new session. */
+function signOutAndBackIn() {
+  bumpAccountEpoch()
+  establishLogoutGeneration(writeLogoutGeneration())
+  bumpAccountEpoch()
+  store.saved = save(account('next-sign-in', 'h'.repeat(43)))
+}
+
+describe('binding to the sign-in', () => {
+  it('keeps the 401 of a request refused after sign-out and a new sign-in of the same account', async () => {
+    const mine = account()
+    bindSessionAccount(mine as never)
+    signOutAndBackIn()
+    await expect(renew(mine)).resolves.toBeNull()
+    expect(mine.authToken).toBe('old-token')
+    expect(refreshSession).not.toHaveBeenCalled()
+  })
+
+  it('still adopts a rotation by another holder within the same sign-in', async () => {
+    const mine = account()
+    bindSessionAccount(mine as never)
+    store.saved = save(account('renewed-elsewhere', 'h'.repeat(43)))
+    await expect(renew(mine)).resolves.toBe('renewed-elsewhere')
+  })
+
+  it('does not re-send a direct request whose 401 arrives after sign-out and a new sign-in', async () => {
+    let answer!: (response: Response) => void
+    const send = vi.fn((token: string) => token === 'old-token'
+      ? new Promise<Response>((resolve) => { answer = resolve })
+      : Promise.resolve(new Response(null, { status: 200 })))
+    const pending = fetchWithSessionRenewal(account() as never, send)
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    signOutAndBackIn()
+    answer(new Response(null, { status: 401 }))
+    expect((await pending).status).toBe(401)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('renewSyncSession', () => {
   it('refreshes with the stored grant, commits the new pair and updates the calling and live account', async () => {
@@ -108,6 +147,20 @@ describe('renewSyncSession', () => {
     beginPendingSignOut()
     await expect(renew(account())).resolves.toBeNull()
     expect(refreshSession).not.toHaveBeenCalled()
+  })
+
+  it('never sends a grant over plain http to another host; loopback http and https renew', async () => {
+    const remote = { ...account(), serverUrl: 'http://sync.example.invalid' }
+    store.saved = save(remote)
+    await expect(renew(remote)).resolves.toBeNull()
+    expect(refreshSession).not.toHaveBeenCalled()
+    expect(JSON.parse(store.saved!)).toMatchObject({ refreshToken: 'g'.repeat(43) })
+
+    refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+    const loopback = { ...account(), serverUrl: 'http://localhost:3735' }
+    store.saved = save(loopback)
+    await expect(renew(loopback)).resolves.toBe('new-token')
+    expect(refreshSession).toHaveBeenCalledWith('http://localhost:3735', 'g'.repeat(43), expect.anything())
   })
 
   it('keeps the old grant-less session on manual sign-in', async () => {

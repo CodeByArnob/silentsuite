@@ -18,7 +18,6 @@ import {
   resetBirthdayMarkers,
   selectManagedBirthdayCalendarIds,
   publishBirthdayQualifying,
-  selectQualifyingBirthdayCalendarIds,
   useBirthdayMarkerStore,
   type QualifyingInventory,
 } from './markers'
@@ -214,21 +213,9 @@ export function managedBirthdayCalendarIds(): readonly string[] {
     useBirthdayMarkerStore.getState().snapshot, getAccountEpoch(), useEtebaseStore.getState().accountFingerprint)
 }
 
-/** Kept for existing callers: same as managedBirthdayCalendarIds. */
-export function birthdayActiveCalendarIds(): string[] {
-  return [...managedBirthdayCalendarIds()]
-}
-
 /** Whether a calendar is a managed Birthdays calendar for the current account. */
 export function isManagedBirthdayCalendar(calendarId: string | null | undefined): boolean {
   return Boolean(calendarId) && managedBirthdayCalendarIds().includes(calendarId!)
-}
-
-/** React hook: this account's verified qualifying Birthdays calendars (generation is on). */
-export function useQualifyingBirthdayCalendarIds(): readonly string[] {
-  const snapshot = useBirthdayMarkerStore((state) => state.snapshot)
-  const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
-  return selectQualifyingBirthdayCalendarIds(snapshot, getAccountEpoch(), fingerprint)
 }
 
 /** React hook for the UI: re-renders when this account's managed calendars change. */

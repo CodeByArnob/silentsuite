@@ -536,7 +536,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         for key in api36
     )
     assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 397, 399)
-    assert tuple(len(api36[key]) for key in api36) == (34, 34, 7, 219, 99)
+    assert tuple(len(api36[key]) for key in api36) == (34, 34, 7, 219, 105)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",

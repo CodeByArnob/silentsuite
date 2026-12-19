@@ -89,7 +89,7 @@ expected = {
     "36:account-dashboard": 34,
     "36:first-run-setup": 34,
     "36:launcher-recovery": 7,
-    "36:sibling-routes": 99,
+    "36:sibling-routes": 105,
     "36:status-routes": 219,
 }[mode]
 if len(selected) != expected:

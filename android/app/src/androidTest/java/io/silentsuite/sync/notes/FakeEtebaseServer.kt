@@ -297,6 +297,16 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         val request = chain.request()
         if (request.url.host != host) throw IOException("the fake Etebase server has no route to ${request.url.host}")
         val path = request.url.encodedPath.removePrefix("/api/v1/")
+        // Logout ends the caller's token. It is answered first: a sign-out in the background (an account a test
+        // removed) never shows in [requests] or takes a hold meant for a sync. With [enforceLogout], a later
+        // request with that token gets 401, as on the server.
+        val token = request.header("Authorization")?.removePrefix("Token ")
+        if (request.method == "POST" && path == "authentication/logout/") {
+            if (token != null) loggedOut += token
+            return respond(request, 204, ByteArray(0))
+        }
+        if (enforceLogout && token != null && token in loggedOut)
+            return respond(request, 401, TestMsgPack.encode(linkedMapOf("code" to "not_authenticated", "detail" to "Invalid token")))
         val line = "${request.method} $path" + (request.url.encodedQuery?.let { "?$it" } ?: "")
         requests += line
         // Requests of different accounts arrive on different threads.
@@ -313,14 +323,6 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
             if (script.code == null) throw IOException("the fake Etebase server dropped the connection")
             return respond(request, script.code, TestMsgPack.encode(linkedMapOf("code" to "scripted", "detail" to "a scripted answer")))
         }
-        // Logout ends the caller's token. With [enforceLogout], a later request with it gets 401, as on the server.
-        val token = request.header("Authorization")?.removePrefix("Token ")
-        if (request.method == "POST" && path == "authentication/logout/") {
-            if (token != null) loggedOut += token
-            return respond(request, 204, ByteArray(0))
-        }
-        if (enforceLogout && token != null && token in loggedOut)
-            return respond(request, 401, TestMsgPack.encode(linkedMapOf("code" to "not_authenticated", "detail" to "Invalid token")))
         val routed = script?.answerFor ?: path
         val (code, payload) = synchronized(lock) { route(request.method, routed, request.url, body) }
         if (hold != null && hold.answerFirst) park(hold, line)

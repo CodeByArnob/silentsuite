@@ -90,7 +90,7 @@ def runtime_fingerprints(data: bytes) -> set[str]:
 
 # Bundled runtime files whose provenance is checked, by file name.
 _RUNTIME_NAME = re.compile(
-    r"^(?:_ssl\..*(?:pyd|so)|lib(?:ssl|crypto)[-.].*|python3\d+\.dll|libpython3\.\d+.*\.(?:so|dylib).*|Python)$"
+    r"^(?:_ssl\..*(?:pyd|so)|lib(?:ssl|crypto)[-.].*|python3(?:\d+|t)?\.dll|libpython3\.\d+.*\.(?:so|dylib).*|Python)$"
 )
 
 
@@ -243,6 +243,12 @@ def main() -> None:
         check_linux_glibc(Path(binary), archive)
     if sys.platform == "win32" and not any(Path(name).name.lower() == "python3.dll" for name in archive.toc):
         sys.exit("ERROR: python3.dll (needed by the abi3 etebase extension) is not bundled")
+    if (
+        sys.platform == "win32"
+        and sys.version_info >= (3, 15)
+        and not any(Path(name).name.lower() == "python3t.dll" for name in archive.toc)
+    ):
+        sys.exit("ERROR: python3t.dll (needed by abi3t extensions such as cryptography's) is not bundled")
     check_python_runtime(archive, args.python)
     print("frozen etebase extension check passed")
 

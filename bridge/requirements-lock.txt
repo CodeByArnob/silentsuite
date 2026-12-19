@@ -808,12 +808,10 @@ typing-extensions==4.16.0 \
 tzdata==2026.6 \
     --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
     --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
-    # via
-    #   python-dateutil
-    #   vobject
-vobject==0.9.12 \
-    --hash=sha256:47c043daae3bf7a11170ab8c2e5a5f96379fd44fa6dc9a3ecf36e69fb853592e \
-    --hash=sha256:60f5f173521cf755449e30d2bbcddfaaf6424d40e6d70ce37e2d0d00147b694e
+    # via python-dateutil
+vobject==0.9.10 \
+    --hash=sha256:1ad91a6a27091fbcb109ba7cfc04982400aef739792afb603f0cb59098ec9836 \
+    --hash=sha256:9942251e9e2c02e0a0df5fc38c4cc0a08648ec656cb80248bf8bb68f53bf83ed
     # via
     #   silentsuite-bridge (pyproject.toml)
     #   radicale

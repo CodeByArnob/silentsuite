@@ -113,6 +113,16 @@ def find_radicale_data():
 etebase_binaries, etebase_datas = find_etebase_binaries()
 radicale_datas = find_radicale_data()
 
+# From Python 3.15, Windows wheels may use the abi3t stable ABI (cryptography
+# does), whose extensions load python3t.dll. CPython ships it next to python3.dll,
+# but PyInstaller 6.22 does not find it there, so the frozen binary would fail to
+# import them. scripts/check_frozen_etebase.py checks it is bundled.
+runtime_binaries = []
+if sys.platform == "win32":
+    stable_abi_t = Path(sys.base_prefix) / "python3t.dll"
+    if stable_abi_t.is_file():
+        runtime_binaries.append((str(stable_abi_t), "."))
+
 # Tray/PIL excluded — requires Xlib/display, incompatible with headless CI.
 # tray.py handles ImportError gracefully at runtime.
 
@@ -126,7 +136,7 @@ a = Analysis(
     pathex=[
         "src",
     ],
-    binaries=etebase_binaries,
+    binaries=[*etebase_binaries, *runtime_binaries],
     datas=[
         *etebase_datas,
         *radicale_datas,

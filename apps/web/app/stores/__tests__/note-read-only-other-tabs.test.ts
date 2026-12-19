@@ -1158,6 +1158,34 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
   })
 
+  it('T17: a late Discard of a replaced record heard after newer text and then the replaced text again lets go of the replaced text too', async () => {
+    const { id, A, B, record } = await bothTabsHoldReplayedText()
+    // A's first write finds the record gone and makes a new one; B's message is not heard yet.
+    deleteThenTellAfterWrite(A, B, id, record)
+    const held = A.notes.getHeldNoteDraft(id)!
+    await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    // A types the replaced text again: the new record still remembers which record it replaced.
+    await readOnlySave(A, id, held.draft, held.base)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    const writesBefore = server.writes().length
+
+    // The record's Discard is heard only now: it held this text, so the text is let go of.
+    B.notes.heldNoteRecordDiscarded(id, record.id)
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+    // A save of that text, as A's editor sends it, sends nothing to the shared notebook.
+    expect(await editorSaves(A, id, held.draft, held.base)).toEqual({ saved: false, told: ['not sent, checked: false'] })
+    await tasks()
+    await A.notes.settleNoteTextForCount()
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await records()).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
   it('T17: a late Discard of a replaced record that held older text leaves this tab\'s newer text to be sent', async () => {
     const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
     deleteThenTellAfterWrite(A, B, id, record)

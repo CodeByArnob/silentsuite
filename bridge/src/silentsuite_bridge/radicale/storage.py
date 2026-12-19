@@ -482,6 +482,9 @@ class SyncThread(threading.Thread):
                         stage = "collection_sync"
                         collections = {"calendars": 0, "contacts": 0, "tasks": 0}
                         for col in etesync.list():
+                            # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+                            if birthdays.is_retired_birthdays_collection(col.col):
+                                continue
                             if col.col_type == "etebase.vevent":
                                 collections["calendars"] += 1
                             elif col.col_type == "etebase.vcard":

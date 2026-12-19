@@ -5121,6 +5121,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (entry.collectionType === 'calendar' && [entry.collectionUid, entry.targetCollectionUid, entry.itemUid, entry.tempId].some(isConnectedId)) {
       throw new ReplayNotConfirmedError('Connected calendars require an encrypted provider operation.')
     }
+    // Only the Birthdays setting writes to a Birthdays calendar, also for edits queued by an older build.
+    // Such an edit is left for Retry or Discard rather than sent or kept pending; a delete still goes out.
+    if (entry.collectionType === 'calendar' && entry.type !== 'delete') {
+      if (!isBirthdayProjectionReady(useBirthdayMarkerStore.getState().snapshot, guard.accountEpoch, guard.accountFingerprint)) {
+        throw new ReplayNotConfirmedError('Waiting for collection discovery')
+      }
+      if ([entry.collectionUid, entry.targetCollectionUid].some(uid =>
+        uid && isMarkedBirthdayCalendar(uid, guard.accountEpoch, guard.accountFingerprint))) {
+        await checkpoint({ status: 'failed' })
+        throw new ReplayNotConfirmedError('The Birthdays calendar is managed in Settings')
+      }
+    }
 
     if (entry.type !== 'delete' && useAuthStore.getState().hostedPlan === 'free'
       && (collectionPaused(entry.collectionUid) || collectionPaused(entry.targetCollectionUid))) {

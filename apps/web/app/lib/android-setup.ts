@@ -1,5 +1,6 @@
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 
 /**
  * The Android web sign-in. The app installs this bridge only in its sign-in screen, so its
@@ -81,5 +82,25 @@ async function endSession(savedSession: string): Promise<void> {
     await account.logout()
   } catch {
     // Best effort: an unused token expires on the server after 30 days.
+  }
+}
+
+/**
+ * For the web home of an account made by the web sign-in: the account's own session, once,
+ * when this view has none. Null everywhere else, including accounts with a separate web session.
+ */
+export async function adoptAndroidSession(): Promise<{ savedSession: string; accountFingerprint: string } | null> {
+  if (!isAndroidBundle || androidSetupBridge()) return null
+  const client = connectAndroidSettings()
+  if (!client) return null
+  try {
+    const { session } = await client.request({ operation: 'adoptSession', args: {} })
+    const { restoreSession, getAccountFingerprint } = await import('@silentsuite/core')
+    const accountFingerprint = getAccountFingerprint(await restoreSession(ETEBASE_SERVER_URL, session))
+    return accountFingerprint ? { savedSession: session, accountFingerprint } : null
+  } catch {
+    return null
+  } finally {
+    client.close()
   }
 }

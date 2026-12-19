@@ -67,3 +67,10 @@ describe('android setup handoff', () => {
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(input.savedSession)
   })
 })
+
+describe('adopting the account session in the web home', () => {
+  it('returns nothing without the Settings channel', async () => {
+    const { adoptAndroidSession } = await import('@/app/lib/android-setup')
+    await expect(adoptAndroidSession()).resolves.toBeNull()
+  })
+})

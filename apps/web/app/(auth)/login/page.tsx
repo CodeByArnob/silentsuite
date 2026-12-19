@@ -18,7 +18,7 @@ import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
-import { androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
+import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
 
 type LoginFormData = { email: string; password: string }
 
@@ -101,6 +101,21 @@ export default function LoginPage() {
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
   }, [setValue])
+
+  // An account made by the Android web sign-in already holds the session: its empty web home
+  // takes a copy once instead of asking for the password again.
+  useEffect(() => {
+    // Wait for the startup restore: a remembered session always wins.
+    if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
+    const bound = androidBoundAccount()
+    if (!bound) return
+    let cancelled = false
+    void adoptAndroidSession().then((adopted) => {
+      const state = useAuthStore.getState()
+      if (adopted && !cancelled && !state.isAuthenticated && !state.isLoading) return login(bound, '', undefined, true, adopted)
+    })
+    return () => { cancelled = true }
+  }, [isAuthenticated, isUnlock, isLoading, login])
 
   // The automatic restore gave up on a transient refresh problem: offer the
   // same restore again, as the app runs it at startup. The form stays usable.

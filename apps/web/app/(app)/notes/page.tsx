@@ -259,7 +259,9 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
             <span className="min-w-0 truncate text-sm font-medium text-[rgb(var(--foreground))]">
               {note.title.trim() || t('untitled')}
             </span>
-            <time dateTime={isValidDate(note.updated_at) ? note.updated_at.toISOString() : undefined} className="shrink-0 text-[11px] text-[rgb(var(--muted))]">
+            {/* leading-4 fixes the line height, so a browser minimum font size cannot make the row
+                taller than the 3.75rem size the list assumes for rows it has not shown yet. */}
+            <time dateTime={isValidDate(note.updated_at) ? note.updated_at.toISOString() : undefined} className="shrink-0 text-[11px] leading-4 text-[rgb(var(--muted))]">
               {dateLabel}
             </time>
           </div>

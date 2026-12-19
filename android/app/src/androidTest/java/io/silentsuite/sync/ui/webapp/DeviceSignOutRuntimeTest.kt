@@ -275,8 +275,7 @@ class DeviceSignOutRuntimeTest {
                 .header("Authorization", "Token shared-token").post(ByteArray(0).toRequestBody()).build()).execute().close()
             DepartingSession.Outcome.ENDED
         }
-        assertEquals(CurrentAccountSignOutState.Complete(null, sessionsUnverified = false),
-            (signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).copy(replacement = null))
+        assertFalse((signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
         assertEquals(false, presentAtRevoke)
         assertEquals(listOf("shared-token"), fake.loggedOut)
         val after = http.newCall(Request.Builder().url("${fake.baseUrl}api/v1/collection/list_multi/")

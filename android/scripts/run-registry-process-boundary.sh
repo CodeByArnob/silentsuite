@@ -11,6 +11,9 @@
 # process that made it: a slot minted in one process is refused in the next. Its steps have their
 # own test class, output and exact inventory, run before the registry's, and end with a cleanup step.
 #
+# An interrupted device sign-out of the web home follows, with its own class, output and inventory: each
+# step ends its process, and the next real app start must ask again or finish only the cleanup.
+#
 # Last, the app upgrade migrations get their own in-place reinstall of the same APK: an older app
 # version is stored, the APK is installed over the existing data, and the first app process after it
 # must find the migration done (own class, output and inventory). They run after the registry steps
@@ -157,8 +160,6 @@ PY
   fi
 }
 
-# The profile writer leaves an unanswered choice and a separate confirmed deletion.
-# The following processes run the real Application startup sweeper.
 # An interrupted device sign-out asks again or finishes only its cleanup, across real app starts.
 run_device_step step01 killAfterMarkerBeforeRemoval
 run_device_step step02 nextStartAsksAgainWithUnknownWebPartAndRemovesNothingWithoutATap
@@ -171,6 +172,9 @@ run_device_step step08 nextStartShowsClearedNotesNoticeAndAsksAgain
 run_device_step step09 killAfterProfileDeleteBeforeCleanup
 run_device_step step10 nextStartFinishesCleanupWithoutWipingAgain
 run_device_step step11 laterColdStartSeesProfileGoneAndDropsTheRecord
+
+# The profile writer leaves an unanswered choice and a separate confirmed deletion.
+# The following processes run the real Application startup sweeper.
 run_checked_step "${web_calendar_class}" recordsAnOpenChoiceAndAConfirmedDeletionBeforeProcessDeath
 run_checked_step "${web_calendar_class}" nextStartupKeepsUnconfirmedDataAndDeletesTheConfirmedProfile
 run_checked_step "${web_calendar_class}" laterStartupConfirmsTheProfileIsGoneAndClearsTheDeletionRecord

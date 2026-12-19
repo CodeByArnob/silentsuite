@@ -431,9 +431,9 @@ internal class NotePushStep(
      * Whether the server's copy of [snapshot]'s note, fetched once after its upload was refused, shows that upload did not
      * land: the note is there, not deleted, at another revision. A copy at the upload's revision or deleted, and a fetch
      * that fails, do not show it. As on the conflict's fetch, a 401 ends the step, and so does a connection error or a
-     * temporary server error, which records the [refusal] on the entry and reports temporary trouble for the run: its
-     * refusal is answered in a later run, where its revision still counts as sent. The run is checked again after the
-     * fetch, before the caller writes.
+     * temporary server error, which records a plain [refusal] (else a temporary failure) on the entry and reports
+     * temporary trouble for the run: its refusal is answered in a later run, where its revision still counts as sent.
+     * The run is checked again after the fetch, before the caller writes.
      */
     private fun shownNotLanded(snapshot: PendingEntry, refusal: FailureKind): Boolean {
         ensureCurrent()
@@ -442,9 +442,10 @@ internal class NotePushStep(
         } catch (e: Exception) {
             if (classified(e) == FailureKind.AUTHENTICATION) throw EndPass(Ended.NEEDS_AUTHENTICATION)
             if (NotePushPolicy.endsPushStep(e)) {
-                // The refusal stays on record: a failed fetch does not undo the server's answer, so the next rejection
-                // is the second in a row (NotePushPolicy.heldReasonFor). The run still reports temporary trouble.
-                fail(snapshot, refusal)
+                // A plain rejection stays on record: a failed fetch does not undo the server's answer, so the next
+                // rejection is the second in a row (NotePushPolicy.heldReasonFor). Read-only and lost-access answers
+                // keep the temporary record they had before. The run still reports temporary trouble.
+                fail(snapshot, if (refusal == FailureKind.REJECTED) refusal else FailureKind.TRANSIENT)
                 endStep(snapshot.noteUid, FailureKind.TRANSIENT)
             }
             return false

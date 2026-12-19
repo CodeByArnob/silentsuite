@@ -160,7 +160,8 @@ beforeEach(() => {
   wide = true
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: wide,
+    // A max-width query is the one-pane layout: it matches on a phone, not on a wide screen.
+    matches: query.includes('max-width') ? !wide : wide,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -307,6 +308,16 @@ describe('the notebook list of the split button', () => {
     expect(focused()).toBe(option(/Personal/))
     // A popover, not modal.
     expect(dialog()).not.toHaveAttribute('aria-modal')
+  })
+
+  it('draws the default notebook star in the app amber pair, as the sidebar row does', () => {
+    renderApp()
+    fireEvent.click(opener())
+
+    const star = option(/Personal/).querySelector('svg.fill-current')
+    expect(star).toHaveClass('text-amber-800', 'dark:text-amber-400')
+    expect(star).not.toHaveClass('text-amber-700')
+    expect(option(/Work/).querySelector('svg.fill-current')).toBeNull()
   })
 
   it('creates one note in the chosen notebook, changes no default, and leaves the title focused', async () => {

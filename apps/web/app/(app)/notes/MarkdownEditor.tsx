@@ -14,11 +14,13 @@ import {
 } from '@codemirror/state'
 import {
   EditorView,
+  ViewPlugin,
   drawSelection,
   keymap,
   placeholder as placeholderExtension,
   runScopeHandlers,
   type KeyBinding,
+  type ViewUpdate,
 } from '@codemirror/view'
 import {
   defaultKeymap,
@@ -110,6 +112,33 @@ const editorTheme = EditorView.theme({
     // The find fields and the go-to-line field (Mod-Alt-g), which sits in a .cm-dialog.
     '.cm-panel.cm-search .cm-textfield, .cm-dialog .cm-textfield': { fontSize: '1rem' },
   },
+  // From md up, a line of text stops at about 73 characters of average English text
+  // instead of growing with the window (173 at 1920 px). .cm-content itself gets the
+  // width limit, not extra padding: CodeMirror sizes the selection paint and its
+  // height estimates for off-screen lines from this box. The column is left-aligned
+  // like the title above it, and the scroller keeps the full width, so its scrollbar
+  // stays at the pane edge. The em is .cm-content's own size, so a touch screen's
+  // 16px text keeps the same count; the 0.75rem padding each side sits inside the box.
+  // The area beside the text would belong to the scroller, which CodeMirror does not
+  // listen to (Firefox even focuses the scroller there), so an empty ::after carries
+  // the content box to the scroller's edge: a click, drag, drop or right click there
+  // reaches the editor as one on the text. Its width is the room beside the column
+  // inside the scroller's client box, which stripWidthVar measures: a classic
+  // scrollbar is already out of that box, an overlay one takes none, and the strip
+  // must not add scrollable overflow, or a drag past the edge would scroll the text
+  // out of view. (A CSS length such as 100cqw does not do: Chromium counts a classic
+  // scrollbar in it and WebKit does not.) Before the first measure there is no strip.
+  '@media (min-width: 768px)': {
+    '.cm-content': { maxWidth: 'calc(36em + 1.5rem)', position: 'relative' },
+    '.cm-content::after': {
+      content: '""',
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      left: '100%',
+      width: 'var(--cm-strip-width, 0px)',
+    },
+  },
   // Below md the bottom nav can cover the foot of the editor. At the end of a
   // note, caretAboveNav can only lift the caret if the text can scroll that
   // far, so it gets the nav's height (4rem holds it) and the safe-area inset
@@ -132,11 +161,15 @@ const liftAboveNav = {
     const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
     if (!caret) return nothing
     const page = view.dom.closest('main')
+    // A bar pinned to the top of the page (NoteBar) covers that much of it.
+    const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
+    const barHeight = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0
     return {
       // 5px clear of the nav, the margin CodeMirror itself leaves.
       covered: caret.bottom + 5 - nav.top,
-      // The page moves no further than the editor's top, so the find panel there stays on screen.
-      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top) : 0,
+      // The page moves no further than the editor's top, so the find panel there stays on screen,
+      // and no further than the bottom of the pinned bar, so the panel is not under it.
+      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top - barHeight) : 0,
     }
   },
   write({ covered, pageRoom }: { covered: number; pageRoom: number }, view: EditorView) {
@@ -154,6 +187,45 @@ const liftAboveNav = {
 }
 
 /**
+ * The room beside the text column in CSS px: the scroller's client box (it leaves out a classic scrollbar and
+ * includes nothing for an overlay one) less the content box. One px less, because clientWidth is rounded and
+ * a strip even slightly too wide would let a drag past the edge scroll sideways.
+ */
+const stripWidthMeasure = {
+  key: 'strip-width',
+  read(view: EditorView): number {
+    return Math.max(0, Math.floor(view.scrollDOM.clientWidth - view.contentDOM.getBoundingClientRect().width) - 1)
+  },
+  write(width: number, view: EditorView) {
+    const value = `${width}px`
+    if (view.scrollDOM.style.getPropertyValue('--cm-strip-width') !== value) {
+      view.scrollDOM.style.setProperty('--cm-strip-width', value)
+    }
+  },
+}
+
+/**
+ * Publishes the width of the strip beside the text as --cm-strip-width (see the theme). It measures at the
+ * start, when the document changes (a scrollbar appears when a note outgrows the pane) and when the scroller
+ * or the text is resized, which a window resize or a browser zoom does.
+ */
+const stripWidthVar = ViewPlugin.fromClass(class {
+  private readonly observer: ResizeObserver | null
+  constructor(private readonly view: EditorView) {
+    view.requestMeasure(stripWidthMeasure)
+    this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => view.requestMeasure(stripWidthMeasure))
+    this.observer?.observe(view.scrollDOM)
+    this.observer?.observe(view.contentDOM)
+  }
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.geometryChanged) this.view.requestMeasure(stripWidthMeasure)
+  }
+  destroy() {
+    this.observer?.disconnect()
+  }
+})
+
+/**
  * Keeps the caret above the bottom nav when typing, moving and pasting.
  * CodeMirror brings the caret into view itself, but below md the flex boxes
  * around the editor are shorter than it; CodeMirror takes them for scroll
@@ -165,6 +237,65 @@ const liftAboveNav = {
 const caretAboveNav = EditorView.scrollHandler.of((view) => {
   view.requestMeasure(liftAboveNav)
   return false
+})
+
+/**
+ * With the on-screen keyboard up, brings the caret into the part of the screen left above it, and
+ * below a bar pinned at the top (see NoteBar). Chrome for Android does this itself only while the
+ * page has room to scroll, so on a small phone a caret in the middle of a note stayed behind the
+ * keyboard for several lines. Scrolling an element into view is what pans the visual viewport; a
+ * scroll of the window does not. Nothing happens without a keyboard, while zoomed, or with the
+ * caret already in view.
+ */
+export function revealCaretAboveKeyboard(view: EditorView) {
+  const viewport = window.visualViewport
+  if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
+  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
+  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
+  const layoutHeight = view.dom.ownerDocument.documentElement.clientHeight || window.innerHeight
+  if (layoutHeight - viewport.height <= 1) return
+  const { head, assoc } = view.state.selection.main
+  const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
+  // A selector list returns the first match in document order, which can be a secondary cursor.
+  const cursor = view.dom.querySelector<HTMLElement>('.cm-cursor-primary') ?? view.dom.querySelector<HTMLElement>('.cm-cursor')
+  if (!caret || !cursor) return
+  // The pinned bar covers the top of what can be seen; Back and the title must not hide the caret.
+  const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
+  const pinned = bar && getComputedStyle(bar).position === 'sticky' ? bar : null
+  const barHeight = pinned ? pinned.offsetHeight : 0
+  // Where the bar really ends: below the app's header when the page is not panned up to it.
+  const coveredTo = pinned ? Math.max(viewport.offsetTop, pinned.getBoundingClientRect().bottom) : viewport.offsetTop
+  const clearTop = coveredTo + 4
+  const clearBottom = viewport.offsetTop + viewport.height - 8
+  if (caret.top >= clearTop && caret.bottom <= clearBottom) return
+  cursor.style.scrollMarginTop = `${barHeight + 8}px`
+  cursor.style.scrollMarginBottom = '12px'
+  cursor.scrollIntoView({ block: 'nearest' })
+}
+
+const caretAboveKeyboard = ViewPlugin.fromClass(class {
+  private frame = 0
+  private readonly onViewportResize = () => this.schedule()
+
+  constructor(private readonly view: EditorView) {
+    // The keyboard opening resizes the visual viewport with the caret already placed.
+    window.visualViewport?.addEventListener('resize', this.onViewportResize)
+  }
+
+  update(update: ViewUpdate) {
+    if (update.selectionSet || update.docChanged || update.focusChanged) this.schedule()
+  }
+
+  private schedule() {
+    cancelAnimationFrame(this.frame)
+    // After CodeMirror has measured and moved its cursor layer in this frame.
+    this.frame = requestAnimationFrame(() => revealCaretAboveKeyboard(this.view))
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.frame)
+    window.visualViewport?.removeEventListener('resize', this.onViewportResize)
+  }
 })
 
 const markdownHighlight = HighlightStyle.define([
@@ -834,6 +965,8 @@ export function MarkdownEditor({
           syntaxHighlighting(markdownHighlight),
           editorTheme,
           caretAboveNav,
+          caretAboveKeyboard,
+          stripWidthVar,
           compartments.label.of(EditorView.contentAttributes.of({ 'aria-label': initial.ariaLabel })),
           compartments.placeholder.of(placeholderFor(initial.placeholder)),
           compartments.readOnly.of(readOnlyExtension(initial.readOnly)),

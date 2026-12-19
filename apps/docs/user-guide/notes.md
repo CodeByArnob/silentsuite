@@ -14,7 +14,7 @@ Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes
 
 The setting is remembered for your account in this browser only, so turn it on in each browser where you want Notes. While it is off, the Notes page shows **Notes is experimental** with an **Open Experimental settings** link.
 
-If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. No notebook is created when you sign in.
+If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in.
 
 Turning Notes off hides it again. It does not delete notes or stop them from syncing.
 
@@ -83,7 +83,16 @@ The right part opens a list of the notebooks you can write to (**New note in**),
 
 Select a note in the list to open it. The list shows the most recently edited notes first, and each row shows when its note was last edited.
 
+On a phone, an open note takes the whole screen, with these parts:
+
+- **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
+- **New note** sits at the right end of the row with the notebook menu, as a "+" and the button for its notebook, while a note is open. Its name is still **New note** for a screen reader.
+
+The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape or Enter, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. Enter adds no line break to a title, and a line break you paste becomes a space.
+
 The editor highlights Markdown as you type and continues lists and quotes when you press Enter. Tab and Shift+Tab indent and outdent the current line or the selected lines. The undo history survives switching to the preview and back. It starts again when the editor takes in a newer version of the note's text saved somewhere else, so undo cannot bring back the text that version replaced. Press Ctrl+F (Cmd+F on macOS) to find or replace text inside the note.
+
+In a window about 768 pixels wide or wider, the editor and the preview keep a line of text to about 73 characters and align it to the left, so a wide window does not stretch lines across the screen. Phone layouts keep the full width.
 
 Ctrl+B and Ctrl+I (Cmd+B and Cmd+I on macOS) put `**` or `*` around the selected text to make it bold or italic. With nothing selected, they insert the pair and place the cursor between them. Press the same key again to take the markup off: from the selected text, from the bold or italic text the cursor is in, or from an empty pair at the cursor. Ctrl+K (Cmd+K on macOS) turns the selected text into a link, `[text](url)`, and selects `url` so you can type the address over it. Square brackets in the text, outside code and images, get a backslash so the link stays intact. If the selected text is a web address starting with `http://` or `https://`, or a `mailto:` link, it becomes the link's address instead, and the cursor goes between the brackets for the link text. With nothing selected, Ctrl+K inserts `[](url)` with the cursor between the brackets. Spaces at either end of the selection, list, task, quote and heading markers at the start of the line, and a heading's closing `#` marks stay outside the markup. In a table, the markup stays inside one cell, so the `|` between cells stays outside. These keys change nothing when the selected text spans more than one line or more than one table cell, on the row of dashes under a table's header or outside a row's outer `|`, on a heading with no text, a heading underline or a code fence line, or where a backslash would escape the markup and make it show as plain characters. Ctrl+Z (Cmd+Z on macOS) undoes. Ctrl+Shift+Z and Ctrl+Y both redo, also with Caps Lock on; on macOS, Cmd+Shift+Z redoes.
 
@@ -99,9 +108,9 @@ Images and other files cannot be added to a note yet. In these cases the note do
 
 Text files dropped on their own go in where you drop them. When you paste an image or a file that comes with text, such as its name or web address, the text goes in, as with any paste of text. Dragging an image from a web page works the same way in browsers that send its address as text, such as Firefox.
 
-Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note**, the label or phone button that names the selected notebooks, and the lists those buttons open, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar and the notebook menu are not marked this way.
+Browser spellcheck and writing suggestions are turned off in the title and the body, and autocorrect is turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the title, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note**, the label or phone button that names the selected notebooks, and the lists those buttons open, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar and the notebook menu are not marked this way.
 
-Notes in a read-only notebook open read-only and have no **Delete** button. If a notebook becomes read-only for you while you edit, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
+Notes in a read-only notebook open read-only and have no **Delete note** item in the note's menu. If a notebook becomes read-only for you while you edit, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
 ## Move a Note
 
@@ -280,7 +289,9 @@ The owner of a shared notebook can make it read-only for you while you edit one 
 
 ## Preview Markdown
 
-Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** and **Delete** show as icons only.
+Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** shows as an icon only. On a phone with a note open, **Preview** sits in the bar at the top, to the right of the title, and **Note actions** ("...") sits beside it. On a computer, both are in the row with the notebook menu.
+
+The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box.
 
 The preview supports standard Markdown, such as headings, lists, links, code blocks, and quotes, plus tables, task lists (`- [ ]` and `- [x]`), and strikethrough (`~~text~~`). Task list checkboxes are read-only in the preview; to check or clear one, change the `[ ]` or `[x]` in the text.
 
@@ -321,7 +332,7 @@ Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Stra
 ## Delete a Note
 
 1. Open the note.
-2. Select **Delete** in the row below the title.
+2. Select **Note actions** ("..."), then **Delete note…**. The menu is at the right of the bar at the top on a phone and in the row with the notebook menu on a computer.
 3. Confirm with **Delete note**.
 
 The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list; no message says why. The server keeps the note's earlier versions, encrypted; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
@@ -335,15 +346,16 @@ In the web app, you can link a note to one or more contacts. The note then lists
 To link contacts:
 
 1. Open the note.
-2. Select **Link contacts**, below the row with **Preview** and **Delete**.
+2. Select **Note actions** ("..."), then **Link contacts…**.
 3. Check the contacts to link. **Search contacts** narrows the list. The list shows contacts in address books that are not hidden, except those already linked to the note.
 4. Select the button that counts the contacts you checked, such as **Link 2 contacts**.
 
-Linked contacts appear next to **Link contacts**. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
+Linked contacts appear under the title, only when the note has some. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
 
 - Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share a notebook or address book with do not see them. You can also link notes and contacts that others shared with you, including read-only ones.
 - Links are in the web app only, while Notes is turned on in this browser. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
-- Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts** is turned off and the **X** buttons are hidden.
+- Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts…** is turned off in the menu and the **X** buttons are hidden.
+- On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. In the iOS app, which has no plans page, it is turned off and says "Link notes to contacts with Premium." A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
 - A note does not show links to contacts in hidden address books.
 - If links cannot be loaded, the note shows **Could not load links.** with a **Reload links** button.
 - Exports leave links out: the Markdown files and the `.vcf` file do not mention them.
@@ -362,7 +374,9 @@ What happens to a note's links:
 
 Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). If you can no longer edit the note's notebook by then, the edit is refused when you reconnect, and your text stays in this browser (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
 
-While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
+While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. If this browser held the edit because the server answered each try with an error, or another tab typed more on the waiting edit, the editor then shows the note as this browser last read it from the server; your text stays in the held edit, or in the other tab's edit that includes it. If the note changed somewhere else, the editor keeps your text until this browser reads the newer version. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
+
+When the browser is online but the server cannot be reached, for example during a server outage, a save waits the same way and the label says **Saved on this device. Waiting to sync.** The open tab sends the edit at its next check for changes after the server answers again, about every 30 seconds, or when you choose **Sync now**. It tries this way automatically up to three times. Each try sends all of your account's waiting changes in this browser, in order, and stops at the first one that cannot reach the server. Each new change in Notes that the tab queues or keeps in this browser while the browser is online allows three tries again: a save, new note, delete or move waiting to be sent. The kept text of a save that was refused or failed is held and sends nothing itself, so it allows tries again only while another note edit waits to be sent. So do **Retry** on any held Notes change in the banner and more typing on a held note edit, which adds to it. More typing on a change already waiting or kept, such as a note whose edit already waits, does not. The count belongs to that tab, and so does **Sync now** sending the waiting changes: in that tab it sends them, also after the automatic tries, until no change in Notes is left waiting to be sent. A reload sends the waiting changes once and starts the count at none, and after it **Sync now** does not send them until another such change in Notes allows tries again. If the server answered each try with an error, the edit is kept on this device instead, and the banner offers **Retry** and **Discard**.
 
 The **Saved offline, will sync when connected** message at the bottom of the page is not shown for changes to the note open in the editor, whose label says what happened to them. It still appears for other changes saved offline, such as a deleted note.
 

@@ -17,7 +17,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The real bundled sign-in page under its real Content-Security-Policy: libsodium loads its
+ * The bundled sign-in page under the Content-Security-Policy the bundle contract generates (the
+ * test bundle carries that exact policy; web CI checks the contract keeps data:): libsodium loads its
  * WebAssembly from a data: URL, so connect-src must keep data: and the page must be allowed to
  * compile it. The page also sees the setup bridge, and only in this screen.
  */
@@ -35,6 +36,11 @@ class WebSignInBundleRuntimeTest {
 
     @Test
     fun theBundledSignInPageCanStartLibsodiumAndSeesTheSetupBridge() {
+        WebAppActivity.assetsOverride = instrumentation.context.assets
+        try { probe() } finally { WebAppActivity.assetsOverride = null }
+    }
+
+    private fun probe() {
         ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {

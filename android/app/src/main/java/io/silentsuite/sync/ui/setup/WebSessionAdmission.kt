@@ -41,14 +41,16 @@ internal class WebSessionAdmission(private val context: Context) {
         val base = SessionDestinationGuard.canonicalBase(Constants.etebaseServiceUrl) ?: return Outcome.Rejected("server")
         var authorization: String? = null
         val checked = HttpClient.Builder(context).build().use { http ->
-            val client = http.okHttpClient.newBuilder()
-                .followRedirects(false).followSslRedirects(false)
-                .addInterceptor(SessionDestinationGuard(base))
+            val client = http.okHttpClient.newBuilder().apply {
                 // The SDK keeps its token to itself; the identity check below reuses the one it sends.
-                .addInterceptor { chain ->
+                // First, so it sees every request the SDK makes.
+                interceptors().add(0, okhttp3.Interceptor { chain ->
                     chain.request().header("Authorization")?.let { if (authorization == null) authorization = it }
                     chain.proceed(chain.request())
-                }
+                })
+            }
+                .followRedirects(false).followSslRedirects(false)
+                .addInterceptor(SessionDestinationGuard(base))
                 .build()
             val account = try {
                 com.etebase.client.Account.restore(Client.create(client, base.toString()), message.session, null)

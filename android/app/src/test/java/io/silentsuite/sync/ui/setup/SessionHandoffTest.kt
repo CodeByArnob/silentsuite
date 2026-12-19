@@ -19,8 +19,9 @@ class SessionHandoffTest {
     @Test
     fun acceptsOneMessageForTheOpenAttempt() {
         val nonce = handoff.begin()
-        val message = assertNotNull(SessionHandoff.parse(fields(nonce)))!!
-        assertEquals(message, handoff.claim(message))
+        val message = SessionHandoff.parse(fields(nonce))
+        assertNotNull(message)
+        assertEquals(message, handoff.claim(message!!))
         assertNull("duplicate", handoff.claim(message))
     }
 

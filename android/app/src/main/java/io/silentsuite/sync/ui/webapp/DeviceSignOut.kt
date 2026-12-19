@@ -26,6 +26,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.DepartingSession
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
@@ -290,8 +291,14 @@ internal object DeviceSignOut {
             ProfileStep.DONE, ProfileStep.LEAVE -> true
             ProfileStep.DELETE_KEPT -> {
                 val record = calendar.records()?.single { it.name == marker.profile && it.generation == marker.generation }
-                record != null && calendar.deleteKept(record.offer()) &&
-                    decide(calendar.records(), marker) == ProfileStep.DONE && wipeProfile(marker.profile)
+                val deleted = record != null && calendar.deleteKept(record.offer()) &&
+                    decide(calendar.records(), marker) == ProfileStep.DONE
+                // The early wipe is best effort and never gates the marker: the DELETE record already makes the
+                // next start delete the whole profile directory, and a retry would find DONE and not wipe again,
+                // so keeping the marker would only hold back the rest of the cleanup (reminders, cache, active row).
+                if (deleted && !wipeProfile(marker.profile))
+                    Logger.log.warning("Could not wipe a departed web profile now; it is deleted at the next start")
+                deleted
             }
         }
     }
@@ -304,7 +311,10 @@ internal object DeviceSignOut {
         profile.cookieManager.flush()
         profile.webStorage.deleteAllData()
         true
-    }.getOrDefault(false)
+    }.getOrElse { e ->
+        Logger.log.warning("Web profile wipe failed: ${e.javaClass.name}")
+        false
+    }
 
     /** Billing session cookies of [profile], read before its wipe; main thread. */
     fun billingCookies(profile: String): String? = runCatching {

@@ -320,7 +320,7 @@ class NoteEditorContractTest {
         assertEquals("one and other", 2, sent.split("<item quantity=").size - 1)
         for (item in sent.split("</item>").filter { it.contains("<item") }) {
             assertTrue("it says the note may already be deleted: $item", item.contains("may already be deleted"))
-            assertTrue("it says where to check: $item", item.contains("Check them.") || item.contains("Check its notebook."))
+            assertTrue("it says where to check: $item", item.contains("Check where they were.") || item.contains("Check its notebook."))
             assertFalse("it never says the note was not deleted: $item", item.contains("not deleted"))
         }
     }

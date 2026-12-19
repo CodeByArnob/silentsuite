@@ -346,7 +346,8 @@ class LocalCalendar private constructor(
      * are never uploaded and the server keeps every item, so nothing is lost. Returns how many were removed.
      *
      * A locally changed row whose file name [restores] stays: the same sync puts the server's birthday back
-     * over the change, so another app that rewrites a birthday's UID does not remove it from the phone. Any
+     * over the change, so another app that changes a birthday's UID to another value does not remove it from
+     * the phone. One whose UID another app cleared is still deleted later in the sync. Any
      * other changed row is still removed here, since restoring it would fail without its server copy.
      */
     @Throws(CalendarStorageException::class)

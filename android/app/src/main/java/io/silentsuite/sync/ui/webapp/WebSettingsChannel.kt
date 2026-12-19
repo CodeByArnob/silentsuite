@@ -184,7 +184,10 @@ internal class WebSettingsChannel(
 
     private fun refresh() {
         val document = committed ?: return
-        if (admitted(document))
+        // The start page too: its one session adoption is refused until the document is verified and the
+        // Activity resumed (for example after the notification permission prompt), so it asks again on focus.
+        if (admitted(document) || (!closed && resumed && loads.get() == document.load &&
+                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow()))
             view.evaluateJavascript("window.dispatchEvent(new Event('focus'))", null)
     }
 

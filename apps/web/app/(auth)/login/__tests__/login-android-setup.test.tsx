@@ -1,7 +1,7 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { handOffSession } from '@/app/lib/android-setup'
+import { adoptAndroidSession, handOffSession } from '@/app/lib/android-setup'
 
 const bridge = vi.hoisted(() => ({ present: false }))
 const authState = {
@@ -24,9 +24,10 @@ vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: Object.assign((selector?: (s: typeof authState) => unknown) =>
     selector ? selector(authState) : authState, { getState: () => authState }),
 }))
+const bound = vi.hoisted(() => ({ account: null as string | null }))
 vi.mock('@/app/lib/android-bundle', () => ({
   isAndroidBundle: true,
-  androidBoundAccount: () => null,
+  androidBoundAccount: () => bound.account,
   isLoginAllowedForAndroidAccount: () => true,
 }))
 const logIn = vi.hoisted(() => ({ waiting: [] as Array<() => void>, release() { this.waiting.splice(0).forEach((go) => go()) } }))
@@ -45,7 +46,10 @@ import LoginPage from '../page'
 
 beforeEach(() => {
   bridge.present = false
+  bound.account = null
   vi.mocked(handOffSession).mockClear()
+  vi.mocked(adoptAndroidSession).mockReset().mockResolvedValue(null)
+  authState.login.mockClear()
 })
 
 describe('Android sign-in screen', () => {
@@ -76,5 +80,31 @@ describe('Android sign-in screen', () => {
     await waitFor(() => expect(handOffSession).toHaveBeenCalledTimes(1))
     await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(handOffSession).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Android web home adoption', () => {
+  it('asks again when Android signals focus after refusing the first request', async () => {
+    bound.account = 'user@example.com'
+    const adopted = { savedSession: 'shared', accountFingerprint: 'fp' }
+    vi.mocked(adoptAndroidSession).mockResolvedValueOnce(null).mockResolvedValue(adopted)
+    renderWithIntl(<LoginPage />)
+    await waitFor(() => expect(adoptAndroidSession).toHaveBeenCalledTimes(1))
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(authState.login).toHaveBeenCalledWith('user@example.com', '', undefined, true, adopted))
+    expect(authState.login).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops the timed retries after a few refusals', async () => {
+    vi.useFakeTimers()
+    try {
+      bound.account = 'user@example.com'
+      renderWithIntl(<LoginPage />)
+      for (let i = 0; i < 10; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(adoptAndroidSession).toHaveBeenCalledTimes(5)
+      expect(authState.login).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

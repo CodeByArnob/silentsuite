@@ -54,9 +54,12 @@ function DesktopLoginNotice() {
   )
 }
 
+const ADOPT_TRIES = 5
+const ADOPT_RETRY_MS = 1_000
+
 export default function LoginPage() {
   const t = useTranslations('Login')
-  const loginSchema = z.object({
+const loginSchema = z.object({
     email: z.string().email(t('invalidEmail')),
     password: z.string().min(1, t('requiredPassword')),
   })
@@ -113,12 +116,32 @@ export default function LoginPage() {
     if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
     const bound = androidBoundAccount()
     if (!bound) return
+    // Android answers only once its page check has passed and the app is in front (a permission
+    // prompt pauses it). It sends focus when that changes; a few timed tries cover the rest.
+    // Android hands the session over at most once per page load, so retries never mint a second one.
     let cancelled = false
-    void adoptAndroidSession().then((adopted) => {
-      const state = useAuthStore.getState()
-      if (adopted && !cancelled && !state.isAuthenticated && !state.isLoading) return login(bound, '', undefined, true, adopted)
-    })
-    return () => { cancelled = true }
+    let running = false
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const attempt = () => {
+      if (cancelled || running) return
+      running = true
+      clearTimeout(timer)
+      void adoptAndroidSession().then((adopted) => {
+        running = false
+        const state = useAuthStore.getState()
+        if (cancelled || state.isAuthenticated || state.isLoading) return
+        if (adopted) return login(bound, '', undefined, true, adopted)
+        if (++tries < ADOPT_TRIES) timer = setTimeout(attempt, ADOPT_RETRY_MS)
+      })
+    }
+    attempt()
+    window.addEventListener('focus', attempt)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      window.removeEventListener('focus', attempt)
+    }
   }, [isAuthenticated, isUnlock, isLoading, login])
 
   // The automatic restore gave up on a transient refresh problem: offer the

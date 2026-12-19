@@ -92,6 +92,9 @@ function rowOf(collection: any, item: any, content: string) {
 
 const openTabs: (() => Promise<void>)[] = []
 
+// What navigator.onLine says in every tab.
+let online = true
+
 /** A tab: a fresh module graph signed in to the same account, showing the server's row in a writable shared notebook. */
 async function openTab(account: any, shared: any, own: any, cachedItem: any) {
   vi.resetModules()
@@ -190,13 +193,15 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     await deleteDatabase('silentsuite-kept-changes')
     server = new SharingServer()
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
-    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+    online = true
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => online })
     channels = installBroadcastChannels()
     locks = installNamedLocks()
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
+    online = true
     for (const close of openTabs.splice(0)) await close()
     EtebaseRequest.default = originalRequest
     if (onLineDescriptor) Object.defineProperty(globalThis.navigator, 'onLine', onLineDescriptor)
@@ -519,6 +524,89 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect((await C.notes.useNoteStore.getState().saveNoteCopy(id, held, own.uid)).kind).toBe('copied')
     const copies = await liveCopies()
     expect(copies.map((copy: any) => copy.uid)).toEqual([copyUid])
+  })
+
+  /**
+   * What an editor opening on the note's held text does (page.tsx, the effect that saves held text on
+   * open): text held after a failed save is sent again from the held record's base; refused text, a
+   * running copy and text whose copy may be on the server wait for an edit (read-only-refusal.test.tsx,
+   * U4 and U7). Resolves whether it was sent and saved.
+   */
+  async function editorOpens(tab: Tab, id: string): Promise<boolean> {
+    const held = tab.notes.getHeldNoteDraft(id)!
+    if (tab.notes.isNoteRefusal(held.failed) || held.copy === 'running') return false
+    if (held.copy && tab.notes.noteCopyMayHaveLanded(id)) return false
+    return editorResends(tab, id)
+  }
+
+  it('T17: a copy that may be on the server in a notebook no longer offered keeps its text from saving on open after a reload, once the record no longer carries that copy', async () => {
+    const { account, shared, own, item, id, A, B } = await bothTabsHoldReplayedText()
+    const liveCopies = async () => (await account.getCollectionManager().getItemManager(own).list()).data
+      .filter((candidate: any) => !candidate.isDeleted)
+    const storedCopyUids = async () => Promise.all((await getAll(queueGuard()))
+      .map(async (record) => (await openRecordPayload(record, FINGERPRINT))?.copy?.uid ?? null))
+    const hideOwn = (tab: Tab) => tab.notebooks.useNotebookStore.setState((state: any) => ({
+      lists: state.lists.map((list: any) => (list.id === own.uid ? { ...list, visible: false } : list)),
+    }) as any)
+
+    // A saves the text as a copy in the member's own notebook: the copy lands, but its response is lost.
+    let lose = true
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (lose && String(options?.method).toLowerCase() === 'post' && url.includes(own.uid) && url.includes('item/transaction')) {
+        lose = false
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+    expect(await A.notes.useNoteStore.getState().saveNoteCopy(id, A.notes.getHeldNoteDraft(id)!, own.uid)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+    await A.notes.settleNoteTextForCount()
+    await tasks()
+    expect(lose).toBe(false)
+    const copies = await liveCopies()
+    expect(copies).toHaveLength(1)
+    expect(await serverText(account, own, copies[0].uid)).toBe(DRAFT_BODY)
+    expect(await storedCopyUids()).toEqual([copies[0].uid])
+
+    // The user hides that notebook and lists a third one, the only one the editor now offers for a
+    // copy. Offline, A saves the text as a copy there: nothing is sent.
+    const third = await account.getCollectionManager().create('etebase.md.note', { name: 'Third notebook read-only tabs', mtime: 1 }, '')
+    third.encryptedCollection.__markSaved()
+    server.seed(third, [])
+    A.etebase.useEtebaseStore.setState((state: any) => ({ collections: { ...state.collections, notes: [...state.collections.notes, third] } }) as any)
+    hideOwn(A)
+    A.notebooks.useNotebookStore.setState((state: any) => ({
+      lists: [...state.lists, { id: third.uid, name: 'Third notebook read-only tabs', color: '#fff', visible: true, accessLevel: 2 }],
+    }) as any)
+    const writesBeforeOffline = server.writes().length
+    online = false
+    expect(await A.notes.useNoteStore.getState().saveNoteCopy(id, A.notes.getHeldNoteDraft(id)!, third.uid)).toEqual({ kind: 'failed', reason: 'offline' })
+    await A.notes.settleNoteTextForCount()
+    await tasks()
+    online = true
+    expect(server.writes()).toHaveLength(writesBeforeOffline)
+    // Precondition: A still knows the copy may be on the server, and its record no longer carries it.
+    expect(A.notes.noteCopyMayHaveLanded(id)).toBe(true)
+    expect(await storedCopyUids()).toEqual([null])
+
+    // A reload, with that notebook still hidden, and write access back.
+    await A.close()
+    await B.close()
+    const C = await openTab(account, shared, own, item)
+    hideOwn(C)
+    await C.notes.reopenHeldNoteText()
+    expect(C.notes.getHeldNoteDraft(id)?.draft).toEqual({ title: DRAFT_TITLE, content: DRAFT_BODY })
+    server.readOnly.delete(shared.uid)
+    const writesBefore = server.writes().length
+
+    const sent = await editorOpens(C, id)
+
+    // Nothing is sent to the shared notebook: the text waits for an edit, and stays only in the copy and in the record.
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+    expect(C.notes.isNoteRefusal(C.notes.getHeldNoteDraft(id)?.failed)).toBe(true)
+    expect((await liveCopies()).map((copy: any) => copy.uid)).toEqual([copies[0].uid])
   })
 
   it('T17: once one tab\'s editor saved the text, the other tab\'s editor finds it saved and writes nothing', async () => {

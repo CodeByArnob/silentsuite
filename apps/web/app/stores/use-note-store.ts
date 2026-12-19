@@ -442,8 +442,11 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     // elsewhere, and once it reopens in a notebook that is no longer listed, or listed read-only,
     // the editor says so and offers a copy; with write access back, it saves. Text this page let go of
     // (letGoHeldTexts) that goes into a record again (a session end, a failed Save as a copy) is held as
-    // text the page could not confirm: it reopens as a refusal, which no editor saves on its own.
-    const reason = held.failed === 'changed' || held.failed === 'unproved' || letGoText(id, held.draft) ? 'base-changed' : 'retry-exhausted'
+    // text the page could not confirm: it reopens as a refusal, which no editor saves on its own. So is
+    // text whose copy runNoteCopy dropped while it may be on the server (noteCopiesOutOfView): the
+    // record no longer carries that copy, so a reload would not know of it.
+    const reason = held.failed === 'changed' || held.failed === 'unproved' || letGoText(id, held.draft)
+      || noteCopiesOutOfView.get(id) === accountEpoch ? 'base-changed' : 'retry-exhausted'
     const ref = await writeHeldNoteRecord(id, collectionUid, held.draft, held.base, getNoteCopyAttempt(id)?.stored, known?.ref, reason)
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
     if (ref === 'blocked' || ref === 'other-tab') {

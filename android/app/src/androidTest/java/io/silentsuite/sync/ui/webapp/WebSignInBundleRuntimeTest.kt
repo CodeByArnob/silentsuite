@@ -21,6 +21,11 @@ import java.util.concurrent.TimeUnit
  * test bundle carries that exact policy; web CI checks the contract keeps data:): libsodium loads its
  * WebAssembly from a data: URL, so connect-src must keep data: and the page must be allowed to
  * compile it. The page also sees the setup bridge, and only in this screen.
+ *
+ * Password sign-in derives the key with Argon2 at 256 MiB, so the page must also be able to grow
+ * one WebAssembly memory past that. Some 32-bit WebView renderers stop near 128 MiB, and then the
+ * web sign-in fails before any server request. The fixture carries no Argon2 itself; growing the
+ * memory checks the step that fails there. Kept in this method so the runtime ledger is unchanged.
  */
 @RunWith(AndroidJUnit4::class)
 class WebSignInBundleRuntimeTest {
@@ -61,7 +66,11 @@ class WebSignInBundleRuntimeTest {
                 (async () => {
                   const wasm = await (await fetch('data:application/wasm;base64,AGFzbQEAAAA=')).arrayBuffer();
                   const module = await WebAssembly.compile(wasm);
-                  window.__probe = typeof silentSuiteAndroidSetup + ':' + (module instanceof WebAssembly.Module);
+                  // 4352 pages of 64 KiB: Argon2's 256 MiB plus room for its own data.
+                  const memory = new WebAssembly.Memory({ initial: 1, maximum: 4352 });
+                  memory.grow(4351);
+                  const grown = memory.buffer.byteLength >= 256 * 1024 * 1024;
+                  window.__probe = typeof silentSuiteAndroidSetup + ':' + (module instanceof WebAssembly.Module) + ':' + grown;
                 })().catch((e) => { window.__probe = 'error:' + e.name; });
             """.trimIndent())
             var probe = "\"pending\""
@@ -69,7 +78,7 @@ class WebSignInBundleRuntimeTest {
                 Thread.sleep(200)
                 probe = evaluate(web, "window.__probe")
             }
-            assertEquals("\"object:true\"", probe)
+            assertEquals("\"object:true:true\"", probe)
         }
     }
 }

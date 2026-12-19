@@ -248,8 +248,12 @@ internal object DeviceSignOut {
         return ended
     }
 
+    /** Tests answer from a fake server. */
+    @VisibleForTesting
+    internal var client: () -> okhttp3.OkHttpClient = { HttpClient.sharedClient }
+
     private fun post(request: Request): Boolean = runCatching {
-        HttpClient.sharedClient.newBuilder().callTimeout(WEB_LOGOUT_MS, TimeUnit.MILLISECONDS).followRedirects(false)
+        client().newBuilder().callTimeout(WEB_LOGOUT_MS, TimeUnit.MILLISECONDS).followRedirects(false)
             .build().newCall(request).execute().use { it.isSuccessful || it.code == 401 }
     }.getOrDefault(false)
 

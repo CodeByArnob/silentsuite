@@ -15,14 +15,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.msgpack.core.MessagePack
+import java.io.File
 import java.io.IOException
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -67,7 +71,8 @@ class SessionRenewalTest {
         override val lockKey = "test-" + UUID.randomUUID()
         override fun read() = if (pending) null else session?.let { s -> SessionBlob.token(s)?.let { SessionPair(s, it, grant) } }
         override fun writeGrant(value: String?) = true.also { grant = value }
-        override fun writeSession(value: String) = true.also { session = value }
+        var afterSessionWrite: () -> Unit = {}
+        override fun writeSession(value: String) = true.also { session = value; afterSessionWrite() }
     }
 
     /** Answers like the server: [answer] gets (path, Authorization). */
@@ -280,5 +285,115 @@ class SessionRenewalTest {
             assertTrue(urls[0].endsWith("/login_challenge/"))
             assertTrue(urls[1].endsWith("/login/?refreshable=true"))
         }
+    }
+
+    @Test
+    fun aSignOutRightAfterTheCommitFindsTheNewGrantToLogOut() {
+        val store = Store(blob(t1), SessionGrant.encode(t1, g1))
+        val original = store.session!!
+        var seenGrant: String? = null
+        var rotationKnown = false
+        var signOut: Thread? = null
+        // A sign-out that asks for the pair while the new session is being stored waits for the whole commit.
+        store.afterSessionWrite = {
+            signOut = thread {
+                synchronized(SessionRenewal.pairLock(store.lockKey)) {
+                    seenGrant = store.grant
+                    rotationKnown = SessionRenewal.sameSession(original, store.session)
+                    store.pending = true
+                }
+            }
+        }
+        call(client(store, rotating()), t1).use { assertEquals(200, it.code) }
+        signOut!!.join(5_000)
+        assertEquals(SessionGrant.encode(t2, g2), seenGrant)
+        assertTrue(rotationKnown)
+    }
+
+    @Test
+    fun anOrphanedRotationIsLoggedOutWithNoRenewalOrPairLockHeld() {
+        // Thread A holds another monitor (a plan check) and waits for the renewal lock; thread B's
+        // orphan logout needs that monitor. With the logout inside the renewal lock both would hang.
+        val store = Store(blob(t1), SessionGrant.encode(t1, g1))
+        val monitor = Any()
+        val refreshing = CountDownLatch(1)
+        val aHoldsMonitor = CountDownLatch(1)
+        val held = CopyOnWriteArrayList<Boolean>()
+        val results = CopyOnWriteArrayList<String?>()
+        val b = thread(isDaemon = true) {
+            results += SessionRenewal.renew(store, t1,
+                refresh = {
+                    refreshing.countDown()
+                    aHoldsMonitor.await(5, TimeUnit.SECONDS)
+                    Thread.sleep(200)  // A is now blocked on the renewal lock
+                    store.pending = true  // sign-out started meanwhile: the rotation is discarded
+                    SessionRenewal.Refresh.Rotated(t2, g2)
+                },
+                logout = { token ->
+                    held += Thread.holdsLock(SessionRenewal.renewalLock(store.lockKey)) ||
+                        Thread.holdsLock(SessionRenewal.pairLock(store.lockKey))
+                    assertEquals(t2, token)
+                    synchronized(monitor) {}
+                })
+        }
+        val a = thread(isDaemon = true) {
+            refreshing.await(5, TimeUnit.SECONDS)
+            synchronized(monitor) {
+                aHoldsMonitor.countDown()
+                results += SessionRenewal.renew(store, t1, refresh = { error("no renewal after sign-out") }, logout = {})
+            }
+        }
+        a.join(5_000); b.join(5_000)
+        assertFalse("renewal and its orphan logout deadlocked", a.isAlive || b.isAlive)
+        assertEquals(listOf(false), held)
+        assertEquals(listOf<String?>(null, null), results)
+    }
+
+    @Test
+    fun aSessionLogoutPassesHostedPlanObservationWithoutWaitingForThePlan() {
+        val plan = HostedPlan()
+        // The server answers after the plan's interceptor, as the network does.
+        val http = plan.observe(OkHttpClient()).newBuilder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(204).message("x")
+                .body(ByteArray(0).toResponseBody(null)).build()
+        }.build()
+        val planBusy = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        thread(isDaemon = true) { synchronized(plan) { planBusy.countDown(); release.await(10, TimeUnit.SECONDS) } }
+        planBusy.await(5, TimeUnit.SECONDS)
+        val codes = CopyOnWriteArrayList<Int>()
+        val logout = thread(isDaemon = true) {
+            val api = "https://server.silentsuite.io/api/v1/".toHttpUrl()
+            http.newCall(SessionRenewal.logoutRequest(api, "Token $t2")).execute().use { codes += it.code }
+        }
+        logout.join(5_000)
+        release.countDown()
+        assertEquals(listOf(204), codes)
+    }
+
+    @Test
+    fun aRunPinnedToOneGenerationGetsNoRenewalForAReplacedRow() {
+        assertEquals("gen-1", SessionRenewal.pinned("gen-1", "gen-1"))
+        assertNull("same-name row added since the run started", SessionRenewal.pinned("gen-2", "gen-1"))
+        assertNull(SessionRenewal.pinned("gen-1", null))
+        assertNull(SessionRenewal.pinned(null, "gen-1"))
+        assertNull(SessionRenewal.pinned("", ""))
+        // The runs that captured their token from an earlier SDK call pin the generation they ran for.
+        val main = File("src/main/java/io/silentsuite/sync")
+        assertTrue(main.resolve("syncadapter/CalendarSyncManager.kt").readText()
+            .contains("SessionRenewal.client(context, settings, httpClient.okHttpClient, accountCreationId)"))
+        assertTrue(main.resolve("externalcaldav/HostedCalendarSync.kt").readText()
+            .contains("SessionRenewal.client(context, settings, http.okHttpClient, generation)"))
+    }
+
+    @Test
+    fun signOutLogsOutWithTheGrantOrElseWithTheAccessToken() {
+        assertEquals("Refresh $g1", SessionRenewal.logoutAuthorization(SessionGrant.encode(t1, g1), t1))
+        // Signed in before renewal existed, or after a password change: no grant is stored.
+        assertEquals("Token $t1", SessionRenewal.logoutAuthorization(null, t1))
+        // A grant for another token is never sent.
+        assertEquals("Token $t1", SessionRenewal.logoutAuthorization(SessionGrant.encode(t2, g1), t1))
+        assertNull(SessionRenewal.logoutAuthorization(SessionGrant.encode(t1, g1), null))
+        assertNull(SessionRenewal.logoutAuthorization(null, "not-a-token"))
     }
 }

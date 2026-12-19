@@ -65,6 +65,8 @@ class NotesRemovalNoticeTest {
         assertEquals(2, Regex("""AndroidCompat\.removeAccount\(""").findAll(signOut).count())
         assertTrue(signOut.contains("AndroidCompat.removeAccount(manager, child!!) { confirmed ->"))
         val recovery = File("src/main/java/io/silentsuite/sync/ui/setup/PostLoginSetupViewModel.kt").readText()
-        assertTrue(recovery.contains("NotesRemovalNotice.clearAfter(appContext, done)"))
+        assertTrue(recovery.contains("val cleared = NotesRemovalNotice.clearAfter(appContext) { removed ->\n" +
+            "                                if (!removed) SessionRenewal.signOutAbandoned(account.name, creationId)\n" +
+            "                                done(removed)\n"))
     }
 }

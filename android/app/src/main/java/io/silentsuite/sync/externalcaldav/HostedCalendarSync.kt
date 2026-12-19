@@ -137,7 +137,7 @@ internal object HostedCalendarSync {
             // The SDK exposes no token getter. Use a bounded authenticated request even
             // for accounts with no native calendars and never persist the captured token.
             sdk.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
-            val api = HostedDavHttp(SessionRenewal.client(context, settings, http.okHttpClient), origin,
+            val api = HostedDavHttp(SessionRenewal.client(context, settings, http.okHttpClient, generation), origin,
                 requireNotNull(capture.tokenFor(origin)))
             val drafts = HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager,
                 cache.replicaDirectory(principal.toString(), generation)) { uid ->

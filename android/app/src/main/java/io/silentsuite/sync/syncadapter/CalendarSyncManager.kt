@@ -128,7 +128,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         val token = sessionToken.tokenFor(origin) ?: return
         val calendar = cachedCollection.col.uid
         SchedulingBusyAdd.afterUpload(calendar, uploaded.map { it.second },
-            SchedulingControlHttp(SessionRenewal.client(context, settings, httpClient.okHttpClient), origin, token),
+            SchedulingControlHttp(SessionRenewal.client(context, settings, httpClient.okHttpClient, accountCreationId), origin, token),
             currentToken = { colMgr.fetch(calendar).stoken },
             overwritten = { itemMgr.fetchUpdates(uploaded.map { it.first }.toTypedArray(), null).data.isNotEmpty() })
     }

@@ -36,7 +36,7 @@ internal object SessionRenewal {
     private val signOutPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Serializes renewals of one account across threads. Held over the refresh request. */
-    private fun renewalLock(name: String): Any = renewalLocks.getOrPut(name) { Any() }
+    internal fun renewalLock(name: String): Any = renewalLocks.getOrPut(name) { Any() }
 
     /**
      * Held briefly by everything that reads-then-writes or clears an account's session and grant:
@@ -65,44 +65,51 @@ internal object SessionRenewal {
      * [refresh] throws [IOException] for anything but a clear answer; that propagates as a network
      * failure and keeps the grant. [logout] is a best-effort server logout of a discarded token.
      */
-    fun renew(store: SessionStore, failed: String, refresh: (String) -> Refresh, logout: (String) -> Unit): String? =
-        synchronized(renewalLock(store.lockKey)) {
-            val seen = synchronized(pairLock(store.lockKey)) { store.read() } ?: return null
-            // Same row and generation: another holder renewed, or the same user signed in again.
-            if (seen.token != failed) return seen.token
-            val grant = seen.grant ?: return null
-            when (val result = refresh(grant)) {
-                is Refresh.Refused -> {
-                    synchronized(pairLock(store.lockKey)) {
-                        val now = store.read()
-                        if (now != null && now.session == seen.session && now.storedGrant == seen.storedGrant)
-                            store.writeGrant(null)
-                    }
-                    null
+    fun renew(store: SessionStore, failed: String, refresh: (String) -> Refresh, logout: (String) -> Unit): String? {
+        val (token, orphan) = synchronized(renewalLock(store.lockKey)) { renewLocked(store, failed, refresh) }
+        // Outside the renewal lock: the logout passes the client's other interceptors, which may wait
+        // on a monitor held by a thread that is itself waiting for this renewal lock.
+        orphan?.let(logout)
+        return token
+    }
+
+    /** The token to re-send with, and a token the server rotated to that was not stored. */
+    private fun renewLocked(store: SessionStore, failed: String, refresh: (String) -> Refresh): Pair<String?, String?> {
+        val seen = synchronized(pairLock(store.lockKey)) { store.read() } ?: return null to null
+        // Same row and generation: another holder renewed, or the same user signed in again.
+        if (seen.token != failed) return seen.token to null
+        val grant = seen.grant ?: return null to null
+        return when (val result = refresh(grant)) {
+            is Refresh.Refused -> {
+                synchronized(pairLock(store.lockKey)) {
+                    val now = store.read()
+                    if (now != null && now.session == seen.session && now.storedGrant == seen.storedGrant)
+                        store.writeGrant(null)
                 }
-                is Refresh.Rotated -> {
-                    val session = SessionBlob.withToken(seen.session, failed, result.token)
-                    val committed = session != null && synchronized(pairLock(store.lockKey)) {
-                        val now = store.read()
-                        // Compare-and-swap: a sign-in, sign-out or password change since the read wins.
-                        now != null && now.session == seen.session && now.storedGrant == seen.storedGrant &&
-                            // Grant cleared first, so a torn write never pairs a grant with another session.
-                            store.writeGrant(null) && store.writeSession(session)
+                null to null
+            }
+            is Refresh.Rotated -> {
+                val session = SessionBlob.withToken(seen.session, failed, result.token)
+                // One critical section for the whole pair: a sign-out right after it finds the new
+                // grant and logs it out, and guards accept the rotation as soon as the session changes.
+                val committed = session != null && synchronized(pairLock(store.lockKey)) {
+                    val now = store.read()
+                    // Compare-and-swap: a sign-in, sign-out or password change since the read wins.
+                    val stored = now != null && now.session == seen.session && now.storedGrant == seen.storedGrant &&
+                        // Grant cleared first, so a torn write never pairs a grant with another session.
+                        store.writeGrant(null) && store.writeSession(session)
+                    if (stored) {
+                        recordRotation(seen.session, session)
+                        // Without the new grant the next expiry falls back to signing in again.
+                        store.writeGrant(SessionGrant.encode(result.token, result.grant))
                     }
-                    if (!committed || session == null) {
-                        // The server already rotated: end the orphaned session instead of storing it.
-                        logout(result.token)
-                        return null
-                    }
-                    recordRotation(seen.session, session)
-                    // Without the new grant the next expiry falls back to signing in again.
-                    synchronized(pairLock(store.lockKey)) {
-                        if (store.read()?.session == session) store.writeGrant(SessionGrant.encode(result.token, result.grant))
-                    }
-                    result.token
+                    stored
                 }
+                // The server already rotated: end the orphaned session instead of storing it.
+                if (committed) result.token to null else null to result.token
             }
         }
+    }
 
     private val rotations = object : LinkedHashMap<String, String>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
@@ -133,16 +140,24 @@ internal object SessionRenewal {
     /**
      * Installs renewal outermost on an account's client, so interceptors added earlier (such as
      * [io.silentsuite.sync.syncadapter.SessionTokenCapture]) see the token actually sent. An account
-     * without a generation id keeps today's behavior.
+     * without a generation id keeps today's behavior. A run that captured its token for one generation
+     * passes it as [generation], so a row replaced since then gets no renewal from that run.
      */
-    fun client(context: Context, settings: AccountSettings, http: OkHttpClient): OkHttpClient {
+    fun client(
+        context: Context, settings: AccountSettings, http: OkHttpClient,
+        generation: String? = settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID),
+    ): OkHttpClient {
         if (http.interceptors.any { it is SessionRenewalInterceptor }) return http
-        val creationId = settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID)
-            ?.takeIf { it.isNotBlank() } ?: return http
+        val creationId = pinned(settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID),
+            generation) ?: return http
         val api = apiBase(settings.accountManager.getUserData(settings.account, AccountSettings.KEY_URI)) ?: return http
         val renewal = SessionRenewalInterceptor(api, AccountSessionStore(context, settings.account, creationId))
         return http.newBuilder().apply { interceptors().add(0, renewal) }.build()
     }
+
+    /** The row's current generation when it is the one [generation] names; null means no renewal. */
+    internal fun pinned(current: String?, generation: String?): String? =
+        current?.takeIf { it.isNotBlank() && it == generation }
 
     /** The SDK's API root: the server URL joined with `api/v1/`, as the SDK does. */
     fun apiBase(serverUrl: String?): HttpUrl? = serverUrl?.toHttpUrlOrNull()?.resolve("api/v1/")
@@ -150,29 +165,36 @@ internal object SessionRenewal {
     /**
      * Sign-out and removal: marks the generation so no renewal starts, clears the grant locally from
      * the latest stored pair, then makes one best-effort, short server logout with it so a copy of
-     * the grant dies too. Failure never blocks the local sign-out.
+     * the grant dies too. A session without a usable grant (signed in before renewal, or after a
+     * password change) is logged out with its access token instead. Failure never blocks the local
+     * sign-out.
      */
     fun endSession(context: Context, account: Account, creationId: String) {
         val manager = AccountManager.get(context)
-        val (api, grant) = synchronized(pairLock(account.name)) {
+        val (api, authorization) = synchronized(pairLock(account.name)) {
             signOutPending.add(marker(account.name, creationId))
             if (manager.getUserData(account, AccountSettings.KEY_CREATION_ID) != creationId) return
-            val stored = manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH) ?: return
+            val stored = manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH)
             val token = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.let(SessionBlob::token)
-            AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, null)
-            apiBase(manager.getUserData(account, AccountSettings.KEY_URI)) to SessionGrant.decode(stored, token)
+            if (stored != null) AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, null)
+            apiBase(manager.getUserData(account, AccountSettings.KEY_URI)) to logoutAuthorization(stored, token)
         }
-        if (api == null || grant == null) return
+        if (api == null || authorization == null) return
         val app = context.applicationContext
         thread(name = "session-logout") {
             runCatching {
                 HttpClient.Builder(app).build().use { http ->
                     http.okHttpClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
-                        .newCall(logoutRequest(api, "Refresh $grant")).execute().close()
+                        .newCall(logoutRequest(api, authorization)).execute().close()
                 }
             }
         }
     }
+
+    /** The grant when it belongs to [token], else the access token itself; null when neither is usable. */
+    internal fun logoutAuthorization(storedGrant: String?, token: String?): String? =
+        SessionGrant.decode(storedGrant, token)?.let { "Refresh $it" }
+            ?: token?.takeIf { SessionGrant.validToken(it) }?.let { "Token $it" }
 
     fun logoutRequest(api: HttpUrl, authorization: String): Request = Request.Builder()
         .url(requireNotNull(api.resolve("authentication/logout/")))

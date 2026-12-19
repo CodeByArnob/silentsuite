@@ -65,6 +65,18 @@ internal object DeviceSignOut {
     internal const val HOSTED_BILLING_URL = "https://api.silentsuite.io/auth/session"
 
     fun putReview(review: Review) { reviews[review.row] = review }
+
+    /**
+     * The one entry to the device sign-out question, main thread. [webCount] null: the page's changes are unknown.
+     * Only the tap on that native question can remove anything.
+     */
+    fun open(context: android.content.Context, review: Review): Boolean {
+        putReview(review)
+        return runCatching {
+            context.startActivity(io.silentsuite.sync.ui.AccountActivity.webSettingsIntent(context, review.row,
+                io.silentsuite.sync.ui.AccountActivity.WebSettingsDestination.DEVICE_SIGN_OUT))
+        }.isSuccess
+    }
     fun review(row: ExactAccountIdentity): Review? = reviews[row]
     fun dropReview(row: ExactAccountIdentity) { reviews.remove(row) }
 

@@ -683,8 +683,9 @@ internal class WebSettingsActions(
                 // the tap on that native screen can. The old entry has no count, so its count is unknown.
                 WebSettingsProtocol.Operation.reviewRemoveAccount, WebSettingsProtocol.Operation.reviewDeviceSignOut -> {
                     val count = (request.args["webCount"] as? Long)?.takeIf { it in 0L..1_000_000L }
-                    DeviceSignOut.putReview(DeviceSignOut.Review(row, profile, count, request.args["webToken"] as? String))
-                    done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.DEVICE_SIGN_OUT)))
+                    val opened = DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile, count, request.args["webToken"] as? String))
+                    if (opened) openingNativeScreen = true
+                    done(opened)
                 }
                 WebSettingsProtocol.Operation.awaitDeviceSync -> activity.lifecycleScope.launch {
                     withContext(Dispatchers.IO) { DeviceSignOut.awaitSyncs(activity, row) }

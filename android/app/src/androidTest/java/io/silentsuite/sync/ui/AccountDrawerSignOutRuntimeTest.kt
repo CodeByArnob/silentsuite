@@ -324,9 +324,17 @@ class AccountDrawerSignOutRuntimeTest {
             target.manager.setUserData(target.account, AccountSettings.KEY_ETEBASE_SESSION, "other-session")
             io.silentsuite.sync.DepartingSession.revoker = { session, _ -> seen += session; io.silentsuite.sync.DepartingSession.Outcome.ENDED }
             val removed = CountDownLatch(1)
-            AndroidCompat.removeAccount(target.manager, target.account, "not-this-generation") { removed.countDown() }
+            var confirmed: Boolean? = null
+            AndroidCompat.removeAccount(target.manager, target.account, "not-this-generation") {
+                confirmed = it
+                removed.countDown()
+            }
             assertTrue(removed.await(10, TimeUnit.SECONDS))
             SystemClock.sleep(500)
+            assertEquals("a removal of another generation was reported as done", false, confirmed)
+            assertTrue("the live generation was removed by a stale caller",
+                target.account in target.manager.getAccountsByType(target.account.type))
+            assertEquals(target.creationId, target.manager.getUserData(target.account, AccountSettings.KEY_CREATION_ID))
             assertTrue("a session read under another generation was revoked", seen.isEmpty())
         } finally {
             io.silentsuite.sync.DepartingSession.revoker = previous

@@ -68,8 +68,18 @@ object DepartingSession {
     /**
      * Explicit removal (no authenticator): reads the session on this thread right before the removal and revokes
      * it only when the removal answered true and that exact generation is gone.
+     *
+     * With [expectedCreationId], a row that now carries another generation (or whose generation cannot be read)
+     * is not removed: the caller reviewed a different row, and a same-name replacement must keep its local data.
+     * A row without any creation ID is still removed, because recovery removes rows whose creation stopped before
+     * the ID was written (GuardedRecoveryRemoval.sameGeneration has already checked them); a legacy row without
+     * a session is removed too. Only a different, readable generation or an unreadable one refuses.
      */
     fun removeExplicitly(manager: AccountManager, account: Account, expectedCreationId: String?): Boolean {
+        if (expectedCreationId != null) {
+            val live = runCatching { manager.getUserData(account, AccountSettings.KEY_CREATION_ID) ?: "" }
+            if (live.isFailure || live.getOrThrow().let { it.isNotBlank() && it != expectedCreationId }) return false
+        }
         val captured = runCatching { capture(manager, account, expectedCreationId) }.getOrNull()
         val removed = manager.removeAccountExplicitly(account)
         if (removed && captured != null && runCatching { absent(manager, captured.identity) }.getOrDefault(false))

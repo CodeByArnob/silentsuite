@@ -1515,9 +1515,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .then(function(done) {
                         return readBirthdays(box).then(function(state) {
                             // Same rule as the web app: a re-read that fails after a confirmed
-                            // change is no error, and an unconfirmed change is shown as one.
+                            // change is no error. Any other state that differs from the one asked
+                            // for is shown as one, so the box never flips back without a reason.
                             if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
-                            if (st && !done && state !== wanted) {
+                            if (st && state !== wanted && !(done && state === 'unknown')) {
                                 st.textContent = 'Could not turn it ' + wanted + '. Try again.';
                             }
                         });

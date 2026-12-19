@@ -185,6 +185,10 @@ BIRTHDAYS_BOX_SCENARIOS = [
      "expect": {"checked": True, "disabled": True, "message": True}},
     {"id": "off-done-reads-off", "call": "setBirthdaysCalendar", "checked": False, "replies": [_POST_DONE, _STATE_OFF],
      "expect": {"checked": False, "disabled": False, "message": False}},
+    {"id": "on-done-reads-off", "call": "setBirthdaysCalendar", "checked": True, "replies": [_POST_DONE, _STATE_OFF],
+     "expect": {"checked": False, "disabled": False, "message": True}},
+    {"id": "off-done-reads-on", "call": "setBirthdaysCalendar", "checked": False, "replies": [_POST_DONE, _STATE_ON],
+     "expect": {"checked": True, "disabled": False, "message": True}},
     {"id": "off-pending-reads-on", "call": "setBirthdaysCalendar", "checked": False,
      "replies": [{"status": 200, "body": {"ok": False, "status": "pending"}}, _STATE_ON],
      "expect": {"checked": True, "disabled": False, "message": True}},
@@ -282,8 +286,8 @@ def test_rendered_birthdays_checkbox_always_shows_the_state_read_back(tmp_path, 
     """C5: after any turn on/off outcome (done, pending, skipped, failed, lost response) the box
     shows the state read back from the server; pending never means on by itself; unknown leaves
     the box disabled with its last known tick (the asked state only after a confirmed change); a
-    short status line appears only when the change was not confirmed and the re-read state
-    differs from the one asked for; nothing asks for confirmation and nothing reports success."""
+    short status line appears whenever the re-read state differs from the one asked for, except
+    for unknown after a confirmed change; nothing asks for confirmation and nothing reports success."""
     import silentsuite_bridge.web as web_module
 
     _reset_status()

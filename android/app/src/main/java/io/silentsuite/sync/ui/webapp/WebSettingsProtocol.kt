@@ -49,7 +49,7 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount,
+        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount, adoptSession,
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 

@@ -932,10 +932,20 @@ _GENERATED_ONLY_TOKEN_MARK = "birthdays-generated."
 
 # Rendered content UIDs by collection row, reused only while an item's stored bytes and the
 # collection envelope are unchanged, so any write (ledgered or not) forces a fresh read. This
-# keeps a bulk import of single PUTs from decrypting the whole collection once per item. The
-# process can decrypt every item anyway; this stays in memory and is never logged or written.
+# keeps a bulk import of single PUTs from decrypting the whole collection once per item. It
+# stays in memory and is never logged or written. Signing out clears it, and deleting a
+# collection drops that collection's entry, so no plaintext UID outlives the account's access.
 _RENDERED_UIDS = {}
 _RENDERED_UIDS_LOCK = threading.Lock()
+
+
+def forget_rendered_uids(collection_id=None):
+    """Drop cached UIDs for one collection row, or for every collection when none is given."""
+    with _RENDERED_UIDS_LOCK:
+        if collection_id is None:
+            _RENDERED_UIDS.clear()
+        else:
+            _RENDERED_UIDS.pop(collection_id, None)
 
 
 def _is_generated_item(item):
@@ -1314,7 +1324,7 @@ class Collection(BaseCollection):
             digest = hashlib.sha256(eb_item).digest()
             entry = known.get(item_id)
             if entry is None or entry[0] != digest:
-                if item_id in current or not is_safe_dav_href(href):
+                if not is_safe_dav_href(href):
                     # Mappings the full listing would repair first keep the old path.
                     return self._has_uid_listed(uid)
                 try:
@@ -1561,6 +1571,7 @@ class Collection(BaseCollection):
                 # a push that fails on every sync. Refuse it before anything changes.
                 raise CollectionDeleteNotAllowed("only a collection admin can delete the collection")
             self.collection.delete()
+            forget_rendered_uids(self.collection.cache_col.id)
             log_sync_event("sync", "Deleted collection")
             return
 

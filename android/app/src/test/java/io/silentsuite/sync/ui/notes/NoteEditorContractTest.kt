@@ -307,8 +307,21 @@ class NoteEditorContractTest {
         assertEquals("one and other", 2, sent.split("<item quantity=").size - 1)
         for (item in sent.split("</item>").filter { it.contains("<item") }) {
             assertTrue("it says the note may already be deleted: $item", item.contains("may already be deleted"))
-            assertTrue("it says where to check: $item", item.contains("Check their notebooks.") || item.contains("Check its notebook."))
+            assertTrue("it says where to check: $item", item.contains("Check them.") || item.contains("Check its notebook."))
             assertFalse("it never says the note was not deleted: $item", item.contains("not deleted"))
+        }
+    }
+
+    @Test fun `the read-only delete notices count notes and never guess how many notebooks they came from`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val plurals = read("src/main/res/$file/plurals.xml")
+            for (name in listOf("notes_deletes_not_done_read_only", "notes_deletes_not_done_read_only_sent")) {
+                val other = plurals.substringAfter("<plurals name=\"$name\">").substringBefore("</plurals>")
+                    .substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file $name has an other form", other.startsWith("%d "))
+                assertFalse("$file $name names no notebook: $other", other.contains(notebook, ignoreCase = true))
+            }
         }
     }
 

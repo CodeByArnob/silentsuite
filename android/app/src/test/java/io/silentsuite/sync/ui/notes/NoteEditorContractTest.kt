@@ -299,6 +299,19 @@ class NoteEditorContractTest {
         assertTrue(confirmed.contains("identity != ExactAccountIdentity(account.type, account.name, creationId)"))
     }
 
+    @Test fun `the notices about moved notes count notes and never guess how many notebooks they came from or went to`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val moves = read("src/main/res/$file/plurals.xml").split("<plurals name=\"notes_moves_not_done").drop(1)
+            assertEquals("$file has all eight moved-notes notices", 8, moves.size)
+            for (block in moves) {
+                val other = block.substringBefore("</plurals>").substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file has an other form: $block", other.startsWith("%d "))
+                assertFalse("$file names no notebook: $other", other.contains(notebook, ignoreCase = true))
+            }
+        }
+    }
+
     @Test fun `the notebook list says a sent delete stopped by a read-only notebook may already be deleted`() {
         val list = read("src/main/java/io/silentsuite/sync/ui/notes/NotebookListFragment.kt")
         assertTrue(list.contains("NotePushPolicy.DeleteNotDone.READ_ONLY_DELETE_SENT -> R.plurals.notes_deletes_not_done_read_only_sent"))

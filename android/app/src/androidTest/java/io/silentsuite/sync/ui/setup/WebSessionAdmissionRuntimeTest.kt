@@ -5,6 +5,9 @@ package io.silentsuite.sync.ui.setup
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.util.Base64
+import android.util.Log
+import com.etebase.client.Client
+import com.etebase.client.Utils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.silentsuite.sync.AccountSettings
@@ -97,12 +100,27 @@ class WebSessionAdmissionRuntimeTest {
         assertEquals(SharedSessionRows.MARKER, manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED))
         assertEquals(true, AccountSettings.webHomeChoice(manager, account, creationId))
         assertEquals(creationId, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
+        assertEquals(PostLoginSetupState.ACCOUNT_CREATED,
+            AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)))
         assertTrue("session stored", !manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION).isNullOrEmpty())
         assertTrue("committed row", SharedSessionRows.committed(SharedSessionRows.Evidence(
             creationId, creationId,
             AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)),
             manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
             AccountSettings.webHomeChoice(manager, account, creationId))))
+    }
+
+    /**
+     * Android's own save of the handed-over session keeps the account. Its synthetic bytes are
+     * logged so web CI can restore and decrypt the same save with the JS SDK (native-session.json).
+     */
+    @Test
+    fun aNativeSaveOfTheHandedSessionKeepsTheAccount() {
+        val restored = com.etebase.client.Account.restore(Client.create(seed, server.baseUrl), first.getString("saved"), null)
+        val saved = restored.save(null)
+        val again = com.etebase.client.Account.restore(Client.create(seed, server.baseUrl), saved, null)
+        assertEquals(first.getString("fingerprint"), Utils.prettyFingerprint(again.invitationManager.pubkey))
+        saved.chunked(1000).forEachIndexed { index, part -> Log.i("NativeSessionVector", "$index ${saved.length} $part") }
     }
 
     @Test

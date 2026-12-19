@@ -39,7 +39,7 @@ tests = sorted(
     for class_name, methods in ledger["classes"].items()
     for method in methods
 )
-if len(tests) != 396 or len(set(tests)) != 396:
+if len(tests) != 398 or len(set(tests)) != 398:
     raise SystemExit(f"bad canonical runtime ledger size: {len(tests)}")
 
 mixed = [tuple(pair) for pair in ledger["shards"]["29:mixed"]]
@@ -85,9 +85,9 @@ expected = {
     "29:mixed": 1,
     "29:requested": 1,
     "29:account-dashboard": 39,
-    "35:all": 396,
+    "35:all": 398,
     "36:account-dashboard": 34,
-    "36:first-run-setup": 37,
+    "36:first-run-setup": 39,
     "36:launcher-recovery": 7,
     "36:sibling-routes": 99,
     "36:status-routes": 219,

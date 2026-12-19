@@ -863,6 +863,39 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect(sent).toBe(false)
   })
 
+  it('T17: a Discard this tab was never told of, then an offline Save as a copy before the user comes back: the new record holds the text as unconfirmed, and the editor sends nothing', async () => {
+    const { account, shared, own, item, id, A, record } = await bothTabsHoldReplayedText()
+    // Another tab's Discard whose message never came: the record is gone.
+    expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
+
+    // Before any check on coming back, A saves the text as a copy while offline: nothing is sent, and
+    // the text is held again.
+    online = false
+    expect(await A.notes.useNoteStore.getState().saveNoteCopy(id, A.notes.getHeldNoteDraft(id)!, own.uid)).toEqual({ kind: 'failed', reason: 'offline' })
+    await A.notes.settleNoteTextForCount()
+    await tasks()
+    online = true
+    // Precondition: its write found the record gone and made a new one.
+    const recreated = await records()
+    expect(recreated).toEqual([{ id: expect.any(String), rev: expect.any(Number), held: expect.any(String), body: DRAFT_BODY }])
+    expect(recreated[0]!.id).not.toBe(record.id)
+
+    // The user comes back to A, and write access is back.
+    harness.comeBack()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await tasks()
+    writeAccessBack(shared, A)
+    const writesBefore = server.writes().length
+
+    const sent = await editorResends(A, id)
+
+    expect(server.writes().slice(writesBefore)).toEqual([])
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
+    expect(sent).toBe(false)
+    // The new record holds the text as unconfirmed: a reload reopens it as a refusal.
+    expect(await records()).toEqual([{ id: recreated[0]!.id, rev: expect.any(Number), held: 'base-changed', body: DRAFT_BODY }])
+  })
+
   it('T17: a Discard of a record holding another tab\'s text leaves this tab\'s newer text to be sent', async () => {
     const { account, shared, item, id, A, B, record } = await bothTabsHoldReplayedText()
     // A types more; its text goes into the record, and B is told.
@@ -1095,6 +1128,7 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
   it('T17: a late Discard of a replaced record heard after a second write of the same text lets go of it too', async () => {
     const { id, A, B, record } = await bothTabsHoldReplayedText()
     const write = A.etebase.writeHeldNoteRecord
+    let toldAfterSecondWrite = false
     vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
       // B deletes the record before A's first write reaches it, so that write makes a new record.
       expect(await casStub(record.id, record.rev!, 'delete', queueGuard())).toBe(true)
@@ -1102,16 +1136,22 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
       expect(written && typeof written === 'object' && written.id !== record.id).toBe(true)
       return written
     }).mockImplementationOnce(async (...args) => {
-      // A writes the same text to its new record again; B's message comes only after that.
+      // A writes the same text to its new record again (the first write found the record that held it
+      // gone, so it lets go of the text and writes it again as unconfirmed); B's message comes only after that.
       const written = await write(...args)
+      expect(written && typeof written === 'object' && written.id !== record.id).toBe(true)
       B.notes.heldNoteRecordDiscarded(id, record.id)
+      toldAfterSecondWrite = true
       return written
     })
     const held = A.notes.getHeldNoteDraft(id)!
     await readOnlySave(A, id, held.draft, held.base)
     await tasks()
     await A.notes.settleNoteTextForCount()
-    await readOnlySave(A, id, held.draft, held.base)
+    expect(toldAfterSecondWrite).toBe(true)
+    // A save of the same text, as A's editor sends it, sends nothing (its list shows the notebook
+    // read-only, so nothing is read either) and is not held again.
+    expect(await editorSaves(A, id, held.draft, held.base)).toEqual({ saved: false, told: ['not sent, checked: false'] })
     await tasks()
     await A.notes.settleNoteTextForCount()
 

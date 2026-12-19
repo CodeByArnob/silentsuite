@@ -470,15 +470,18 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     // Another tab stored its text there at a later revision while this write ran.
     const overtaken = heldRecordWrittenSince(id, ref)
     if (overtaken) letGoOfHeldText(id, held.draft, ref.id)
-    // A Discard let go of this text while the write ran, after its reason was chosen: the record is
-    // written again, as text this page could not confirm (that write cannot come back here). Until it
-    // is, the text counts as only in this page.
-    const rewrite = !overtaken && reason === 'retry-exhausted' && letGoText(id, held.draft) !== undefined
     // The known record was gone when this write ran, so it made a new one: a Discard of the old one heard
     // later is a Discard of the text it held, or, when the page did not know, of the text it may have held,
     // this text; never of another tab's (forgetDiscardedHeldRecord). Later writes to the new record keep it.
     const replacedText = known && known.ref.id !== ref.id ? known.stored ?? (known.otherTab ? null : held.draft) : null
     const replaced = known && replacedText ? { id: known.ref.id, text: replacedText } : known?.ref.id === ref.id ? known.replaced : undefined
+    // That Discard may never be heard (no BroadcastChannel, a tab closed before it told): when the gone
+    // record held this text, or may have, it is let go of now, as being told of the Discard would.
+    if (!overtaken && replacedText && sameText(replacedText, held.draft)) letGoOfHeldText(id, held.draft)
+    // A Discard let go of this text while the write ran, after its reason was chosen, or the record that
+    // held it was gone: the record is written again, as text this page could not confirm (that write
+    // cannot come back here). Until it is, the text counts as only in this page.
+    const rewrite = !overtaken && reason === 'retry-exhausted' && letGoText(id, held.draft) !== undefined
     heldNoteRecords.set(id, {
       ref,
       collectionUid,

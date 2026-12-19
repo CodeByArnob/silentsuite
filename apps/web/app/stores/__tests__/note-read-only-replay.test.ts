@@ -61,6 +61,7 @@ import {
   makeSavedContact,
   makeSavedNote,
   queueGuard,
+  respond,
   serverText,
 } from './web744-sdk-fixture'
 import { SharingServer, openRecordPayload } from './read-only-sharing-server'
@@ -428,6 +429,38 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     const reads = server.requests.filter((request) => request.method === 'get' && request.path.endsWith(`collection/${shared.uid}`))
     expect(server.writes().map((request) => request.status)).toEqual(limit === 'writes' ? [403] : [])
     expect(reads.at(-1)?.status).toBe(limit === 'writes' ? 200 : 403)
+  })
+
+  it('T12: a notebook read after the 403 that is refused as a revoked token is reaches the queue runner as that refusal, as a write\'s own 401 does (#1267)', async () => {
+    const { shared, item, base } = await openSharedNote()
+    const queued = await editOffline(item.uid, base)
+    server.readOnly.add(shared.uid)
+    let writeRefused = false
+    server.onRefusedWrite = async () => { writeRefused = true }
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.replace(/\/$/, '')
+      if (writeRefused && method === 'get' && path.endsWith(`collection/${shared.uid}`)) return respond(401, { detail: 'Invalid token.' })
+      return server.handle(url, options)
+    }
+    // What the replay throws reaches the sync store, which ends the session on a 401 (use-sync-store.ts replay).
+    const thrown: unknown[] = []
+    const guard = queueGuard()
+    await replay(async (entry, checkpoint) => {
+      try {
+        return await useEtebaseStore.getState().replayQueuedMutation(entry, guard, checkpoint)
+      } catch (err) {
+        thrown.push(err)
+        throw err
+      }
+    }, guard)
+
+    expect(server.writes().map((request) => request.status)).toEqual([403])
+    expect(thrown).toEqual([expect.objectContaining({ name: 'UnauthorizedError' })])
+    // Not held as read-only: the queued edit stays as it was.
+    const [{ record, payload }] = await records()
+    expect([record.id, record.held ?? null, payload]).toEqual([queued.record.id, null, queued.payload])
+    expect(getHeldNoteDraft(item.uid)).toBeUndefined()
   })
 
   it('T13: control: a record that moved on before the refused edit is held is not rewritten', async () => {

@@ -1700,6 +1700,7 @@ async function updateNoteAtCapturedBase(
         access = await notebookAccessAfterRefusedWrite(core, account, collection.uid, assertGuard, accountEpoch)
       } catch (readErr) {
         if (!isCurrentAccountEpoch(accountEpoch) || readErr instanceof AccountBoundaryChangedError) return false
+        if (isSyncSessionRefusal(readErr) && await endSessionOnSyncRefusal(readErr)) return false
       }
       if (access === 'deleted') {
         notebookDeletedOnServer(collection.uid, accountEpoch)
@@ -2022,6 +2023,9 @@ async function notebookAccessAfterRefusedWrite(
   } catch (err) {
     if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
     assertGuard()
+    // A refused session token (401) says nothing about the notebook: it reaches the caller, which
+    // ends the session as for the write's own 401 (#1267).
+    if (isSyncSessionRefusal(err)) throw err
     return sdkErrorNamed(err, 'NotFoundError') ? 'deleted' : 'unknown'
   }
   assertGuard()

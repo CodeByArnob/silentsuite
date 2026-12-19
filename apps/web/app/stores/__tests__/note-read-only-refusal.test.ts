@@ -7,6 +7,9 @@ import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
+// Ending the session needs the auth store's sign-in state; here it only records that it was asked to.
+const refusalMock = vi.hoisted(() => ({ endSessionOnSyncRefusal: vi.fn(async () => true) }))
+vi.mock('@/app/lib/sync-session-refusal', async (importOriginal) => ({ ...await importOriginal<object>(), ...refusalMock }))
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
 }))
@@ -20,7 +23,7 @@ import {
 import { holdNoteDraft, resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
-import { EtebaseRequest, FINGERPRINT, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, serverText } from './web744-sdk-fixture'
+import { EtebaseRequest, FINGERPRINT, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, respond, serverText } from './web744-sdk-fixture'
 import { SharingServer, openRecordPayload } from './read-only-sharing-server'
 
 // The owner of a shared notebook makes it read-only for this member while the member's save is on
@@ -51,6 +54,7 @@ describe('a note save refused because this account can no longer edit its notebo
     resetNoteLifecycle()
     await _resetDeletedNotebooksForTests()
     toastMock.showErrorToast.mockReset()
+    refusalMock.endSessionOnSyncRefusal.mockClear()
     server = new SharingServer()
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
     online = true
@@ -254,6 +258,36 @@ describe('a note save refused because this account can no longer edit its notebo
     expect(refusedWith).toBeNull()
     expect(toastMock.showErrorToast).toHaveBeenCalledWith(TRY_AGAIN)
     expect(await counts()).toEqual({ pending: 0, held: 1 })
+    expect(isNotebookKnownDeleted(shared.uid)).toBe(false)
+  })
+
+  it('T3: ends the session, keeping the text with no message to try again, when the fresh read after the 403 is refused as a revoked token is (#1267)', async () => {
+    const { account, shared, item, base } = await openSharedNote()
+    server.writeDenied.add(shared.uid)
+    let writeRefused = false
+    server.onRefusedWrite = async () => { writeRefused = true }
+    // After the refused write, the notebook's read is refused as a revoked session token is.
+    let refusedReads = 0
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.replace(/\/$/, '')
+      if (writeRefused && method === 'get' && path.endsWith(`collection/${shared.uid}`)) {
+        refusedReads++
+        return respond(401, { detail: 'Invalid token.' })
+      }
+      return server.handle(url, options)
+    }
+
+    const { saved, refusedWith } = await editorSave(item.uid, base)
+
+    expect(server.writes().map((request) => request.status)).toEqual([403])
+    expect(refusedReads).toBe(1)
+    expect([saved, refusedWith]).toEqual([false, null])
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    expect(refusalMock.endSessionOnSyncRefusal).toHaveBeenCalledWith(expect.objectContaining({ name: 'UnauthorizedError' }))
+    // The text is kept in its record; nothing is queued to replay.
+    expect(await counts()).toEqual({ pending: 0, held: 1 })
+    expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
     expect(isNotebookKnownDeleted(shared.uid)).toBe(false)
   })
 

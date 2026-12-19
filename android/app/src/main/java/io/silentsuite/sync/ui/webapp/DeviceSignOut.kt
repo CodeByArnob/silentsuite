@@ -27,6 +27,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
@@ -127,9 +128,22 @@ internal object DeviceSignOut {
      * deleted rows of every calendar, task list and address book the row owns, in every sync mode (a paused type
      * keeps its copies), recurring exceptions included. Null when any provider that exists cannot be read.
      */
+    /**
+     * The types the review counts: only those whose mode lets Android hold a copy, or whose pause has not finished.
+     * A web-only type has no Android copy to lose (and its provider may not even be readable, for example a task
+     * app whose permission was never granted). Unreadable modes count every type.
+     */
+    @VisibleForTesting
+    internal fun countedTypes(snapshot: SystemSyncPolicy.Snapshot?): Set<SystemSyncPolicy.Type> =
+        SystemSyncPolicy.Type.values().filterTo(mutableSetOf()) { type ->
+            val effective = snapshot?.takeIf { it.readable }?.types?.get(type)
+            effective == null || effective.mode.allowsAndroid || effective.waiting
+        }
+
     fun nativeKeys(context: Context, row: ExactAccountIdentity): Set<String>? = runCatching {
         val resolver = context.contentResolver
         val account = Account(row.name, row.type)
+        val counted = countedTypes(runCatching { SystemSyncPolicy(context).read(account, row.creationId) }.getOrNull())
         val keys = mutableSetOf<String>()
         fun collect(prefix: String, uri: Uri, selection: String, args: Array<String>?) {
             resolver.query(uri, arrayOf("_id"), selection, args, null)!!.use { cursor ->
@@ -141,7 +155,7 @@ internal object DeviceSignOut {
                 .appendQueryParameter(paramName, owner.name).appendQueryParameter(paramType, owner.type).build()
 
         val calendars = mutableListOf<Long>()
-        resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID),
+        if (SystemSyncPolicy.Type.CALENDAR in counted) resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID),
             "${CalendarContract.Calendars.ACCOUNT_NAME}=? AND ${CalendarContract.Calendars.ACCOUNT_TYPE}=?",
             arrayOf(row.name, row.type), null)!!.use { while (it.moveToNext()) calendars += it.getLong(0) }
         for (calendar in calendars)
@@ -150,6 +164,7 @@ internal object DeviceSignOut {
                 arrayOf(calendar.toString()))
         val manager = AccountManager.get(context)
         for (child in manager.getAccountsByType(App.addressBookAccountType)) {
+            if (SystemSyncPolicy.Type.CONTACTS !in counted) break
             if (manager.getUserData(child, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_NAME) != row.name ||
                 manager.getUserData(child, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_TYPE) != row.type) continue
             collect("con", asAdapter(ContactsContract.RawContacts.CONTENT_URI, child,
@@ -160,6 +175,7 @@ internal object DeviceSignOut {
                 "${ContactsContract.Groups.DIRTY}!=0 OR ${ContactsContract.Groups.DELETED}!=0", null)
         }
         for (provider in TaskProvider.ProviderName.values()) {
+            if (SystemSyncPolicy.Type.TASKS !in counted) break
             // A task app that is not installed holds no copy.
             if (context.packageManager.resolveContentProvider(provider.authority, 0) == null) continue
             collect("task:${provider.authority}",

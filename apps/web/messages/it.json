@@ -555,6 +555,7 @@
     "birthdaysCalendar": "Calendario dei compleanni",
     "birthdaysUnavailable": "Lo stato del calendario dei compleanni non è disponibile.",
     "widgets": "Widget della schermata iniziale",
+    "backgroundRefresh": "Aggiornamento in background",
     "widgetsUnavailable": "Per usare i widget servono la sincronizzazione del calendario con Android e l’autorizzazione ad accedere al calendario.",
     "account": "Account",
     "switchAccount": "Cambia account Android",

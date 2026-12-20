@@ -54,15 +54,19 @@ internal object EngineHost {
     fun webActivityCreated() {
         webActivities++
         active?.finish(SyncProbePolicy.HostCode.CANCELLED.code)
+        RefreshHost.cancelRun()
     }
+
+    val webActivityCount: Int get() = webActivities
 
     /** The system stopped the job; the log keeps a "cancelled" line. */
     fun cancelRun() { active?.finish(SyncProbePolicy.HostCode.CANCELLED.code) }
 
     fun webActivityDestroyed() { if (webActivities > 0) webActivities-- }
 
-    /** The bundle paths a visible view may load: never the probe document. */
-    fun visiblePaths(bundle: WebAppBundle): Set<String> = bundle.paths.filterNotTo(HashSet()) { it.startsWith(PROBE_PATH) }
+    /** The bundle paths a visible view may load: never the probe or refresh document. */
+    fun visiblePaths(bundle: WebAppBundle): Set<String> =
+        bundle.paths.filterNotTo(HashSet()) { it.startsWith(PROBE_PATH) || it.startsWith(RefreshHost.PATH) }
 
     /** Sign-out or the switch going off: stop and leave no log behind. Any thread. */
     fun forget(context: Context) {
@@ -73,6 +77,8 @@ internal object EngineHost {
         active?.finish(SyncProbePolicy.HostCode.CANCELLED.code, keepLog = false)
         admission.revoke()
         SyncProbeLog(logFile(context)).delete()
+        // Background refresh keeps its switch; its run and log go the same way.
+        RefreshHost.cancel(context, keepLog = false)
     }
 
     fun eligibleRows(context: Context): List<ExactAccountIdentity> = runCatching {

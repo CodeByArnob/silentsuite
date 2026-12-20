@@ -1,7 +1,7 @@
 import type { OfflineResume } from './offline-resume'
 import type { SyncPageConsumer } from '@silentsuite/core'
 import type * as Core from '@silentsuite/core'
-import { getAll as getQueuedMutations, type OfflineQueueAccountGuard } from './offline-queue'
+import { getAll as getQueuedMutations, type OfflineQueueAccountGuard, type QueueEntry } from './offline-queue'
 import { captureOfflineQueueAccountGuard } from './offline-queue-account'
 import { assertCurrentAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { androidDomainVisible, captureAndroidNotesAccess } from './android-presentation'
@@ -124,7 +124,22 @@ export async function restoreReleasedEvent(uid: string, collectionUid: string, g
   projection.publish(new Set([uid]))
 }
 
-export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, session?: { offline?: OfflineResume }): SyncPageConsumer {
+/**
+ * The three parts the Android Background refresh host replaces; everything else is the open app's
+ * code. `queue` reads without purging or migrating, `failed` only records (a refused poll never
+ * reaches the app's sign-out), and `membershipChanged` stops the type instead of reconciling
+ * collections, which the open app does as today. `omitted` counts items a full listing left out
+ * as unreadable, so reminders are not replaced from a snapshot that silently dropped one.
+ */
+export interface PageConsumerHost {
+  queue(guard: OfflineQueueAccountGuard): Promise<QueueEntry[]>
+  failed(type: string, error: unknown): void
+  membershipChanged(type: string): void
+  omitted(type: string): void
+  stopped(type: string): boolean
+}
+
+export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, session?: { offline?: OfflineResume }, host?: PageConsumerHost): SyncPageConsumer {
   type Witness = { item: Item; revision: string | null }
   // An unchanged poll can reuse this index. Local writes publish a fresh SDK map.
   const indexes = new WeakMap<Map<string, any>, Map<string, Map<string, Witness>>>()
@@ -144,7 +159,8 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     return index.get(collectionUid) ?? new Map<string, Witness>()
   }
   let discovering: Promise<void> | undefined
-  function rediscover() {
+  function rediscover(type: string) {
+    if (host) return host.membershipChanged(type)
     discovering ??= useEtebaseStore.getState().reconcileCollections()
       .catch(() => undefined).finally(() => { discovering = undefined })
   }
@@ -163,10 +179,11 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     const state = useEtebaseStore.getState()
     if (!domain || state.account !== account || !offline?.allowed(type)) return
     const expected = group ? state.collections[domain].map(c => c.uid) : undefined
+    const changedAccess = pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)
+    // The host writes nothing for a type whose membership or access changed; the open app reconciles it.
+    if (host && (changedAccess || host.stopped(type))) return rediscover(type)
     offline.accepted(type, pages, expected)
-    if (pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)) {
-      rediscover()
-    }
+    if (changedAccess) rediscover(type)
   }
   return {
     active,
@@ -178,7 +195,8 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (domain && useEtebaseStore.getState().account === account) {
         recordWebSyncStep(epoch, stage, succeeded ? 'recovered' : 'failed', startedAt, domain, succeeded ? undefined : error)
         // A refused session token (401) ends the session, keeping local changes (#1267).
-        if (!succeeded) void endSessionOnSyncRefusal(error)
+        if (!succeeded && host) host.failed(type, error)
+        else if (!succeeded) void endSessionOnSyncRefusal(error)
       }
     },
     needsDomainSnapshot: type => {
@@ -211,7 +229,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     collectionDeleted(type, collectionUid) {
       if (session?.offline?.current() && active() && domains.has(type) && useEtebaseStore.getState().account === account) {
         // A 404 may be transient. Only a complete listing authorizes removal.
-        rediscover()
+        rediscover(type)
         return
       }
       // Notes only: the server accepts note writes into a deleted notebook, which then left the
@@ -282,6 +300,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
           } catch {
             guard()
             if (!snapshot) throw new Error('Unreadable changed item')
+            host?.omitted(type)
           }
         }
         guard()
@@ -291,7 +310,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
         const protectedRows = new Set<string>()
         if (owner && (offline || ((domain === 'tasks' || domain === 'calendar') &&
           (queue.pendingQueueCount || queue.failedQueueCount || queue.heldQueueCount)))) {
-          for (const entry of await getQueuedMutations(owner)) {
+          for (const entry of await (host ? host.queue(owner) : getQueuedMutations(owner))) {
             if (entry.collectionType !== domain || entry.accountFingerprint !== owner.accountFingerprint) continue
             if (entry.type === 'replica-intent' || entry.held) continue
             if (entry.confirmedTargetUid) protectedRows.add(entry.confirmedTargetUid)

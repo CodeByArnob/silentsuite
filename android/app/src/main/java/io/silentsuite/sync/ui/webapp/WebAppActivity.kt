@@ -211,6 +211,8 @@ class WebAppActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         if (isHome) ReminderDelivery.rebuild(this)
+        // Picks up interval, Wi-Fi-only and account changes made since the job was scheduled.
+        if (isHome) BackgroundRefresh.schedule(applicationContext)
         closeUnlessStillBound()
         if (isFinishing) return
         settingsChannel?.resume()

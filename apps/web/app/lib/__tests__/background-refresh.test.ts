@@ -1,0 +1,139 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { clearAll, enqueue, readQueueProjection, _resetForTests } from '../offline-queue'
+import { ensureEncryptedEnvelope, ensureFingerprint, _resetForTests as resetDataCache } from '../data-cache'
+import { classifyFailure, createRefreshRun } from '../background-refresh'
+
+const ACCOUNT = 'synthetic refresh account'
+const OTHER = 'another synthetic account'
+const guard = () => ({ accountEpoch: getAccountEpoch(), accountFingerprint: ACCOUNT })
+
+function rawStore(): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('silentsuite-offline-queue')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const request = db.transaction('mutations', 'readonly').objectStore('mutations').getAll()
+      request.onsuccess = () => { db.close(); resolve(request.result) }
+      request.onerror = () => { db.close(); reject(request.error) }
+    }
+  })
+}
+
+function putRaw(rows: Record<string, unknown>[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('silentsuite-offline-queue')
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('mutations', 'readwrite')
+      for (const row of rows) tx.objectStore('mutations').put(row)
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onerror = () => { db.close(); reject(tx.error) }
+    }
+  })
+}
+
+beforeEach(async () => {
+  await _resetForTests()
+  await resetDataCache()
+  await clearAll()
+  await ensureFingerprint(ACCOUNT, getAccountEpoch())
+  expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+})
+
+describe('B4: the refresh reads the queue without changing it', () => {
+  it('leaves the raw store byte-identical, legacy plaintext rows of two accounts included', async () => {
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-1' }, guard())
+    const legacy = (id: string, accountFingerprint: string) => ({
+      id, accountFingerprint, type: 'update', collectionType: 'calendar', collectionUid: 'cal-1', itemUid: `item-${id}`,
+      content: 'BEGIN:VCALENDAR', status: 'pending', retries: 0, createdAt: 1,
+    })
+    await putRaw([legacy('legacy-a', ACCOUNT), legacy('legacy-b', OTHER)])
+    const before = JSON.stringify(await rawStore())
+
+    const seen = await readQueueProjection(guard())
+
+    expect(JSON.stringify(await rawStore())).toBe(before)
+    // Only this account's rows, the legacy one kept as pending work so its row stays protected.
+    expect(seen.map(entry => entry.itemUid).sort()).toEqual(['item-legacy-a', 'task-1'])
+  })
+})
+
+describe('B6, B9: a type stops at a failure, membership change or oversized listing', () => {
+  it('records a refused poll as a code and stops the type, without other effects', () => {
+    const run = createRefreshRun(['calendar', 'tasks'])
+    run.host.failed('etebase.vevent', Object.assign(new Error('x'), { name: 'UnauthorizedError' }))
+    expect(run.host.stopped('etebase.vevent')).toBe(true)
+    expect(run.host.stopped('etebase.vtodo')).toBe(false)
+    expect(run.result().code).toBe('unauthorized')
+    expect(run.result().types.calendar.state).toBe('failed')
+  })
+
+  it('stops a type whose membership changed and one whose listing was too large', () => {
+    const run = createRefreshRun(['calendar', 'contacts', 'tasks'])
+    run.host.membershipChanged('etebase.vcard')
+    run.tooLarge('etebase.vtodo')
+    run.complete('calendar', 'rev-1')
+    run.complete('tasks', 'rev-2')
+    const { code, types } = run.result()
+    expect(types.contacts.state).toBe('membership_changed')
+    expect(types.tasks.state).toBe('too_large')
+    expect(types.calendar.state).toBe('ok')
+    expect(code).toBe('membership_changed')
+    expect(run.host.stopped('etebase.vcard')).toBe(true)
+  })
+
+  it('treats types outside the eligible set as not eligible and never writable', () => {
+    const run = createRefreshRun([])
+    expect(run.host.stopped('etebase.vevent')).toBe(true)
+    expect(run.result().code).toBe('not_eligible')
+  })
+
+  it('maps failures to fixed codes only', () => {
+    expect(classifyFailure({ name: 'CollectionKeyPinError' })).toBe('key_pin')
+    expect(classifyFailure({ name: 'QuotaExceededError' })).toBe('storage_full')
+    expect(classifyFailure({ name: 'NetworkError', message: 'private detail' })).toBe('network')
+    expect(classifyFailure(new Error('anything'))).toBe('failed')
+  })
+})
+
+describe('B7: reminders only from a complete poll with two positive signals', () => {
+  it('allows the replacement after a complete, committed poll with nothing omitted', () => {
+    const run = createRefreshRun(['calendar'])
+    run.complete('calendar', 'rev-1')
+    expect(run.remindersReplaceable('calendar', 'install:3')).toBe(true)
+  })
+
+  it('refuses when an item was omitted as unreadable, the copy did not commit, nothing is stored, or the type stopped', () => {
+    const omitted = createRefreshRun(['calendar'])
+    omitted.host.omitted('etebase.vevent')
+    omitted.complete('calendar', 'rev-1')
+    expect(omitted.remindersReplaceable('calendar', 'install:3')).toBe(false)
+
+    const uncommitted = createRefreshRun(['tasks'])
+    uncommitted.complete('tasks', null)
+    expect(uncommitted.remindersReplaceable('tasks', 'install:3')).toBe(false)
+
+    const notStored = createRefreshRun(['tasks'])
+    notStored.complete('tasks', 'rev-1')
+    expect(notStored.remindersReplaceable('tasks', '')).toBe(false)
+
+    const capped = createRefreshRun(['calendar'])
+    capped.tooLarge('etebase.vevent')
+    capped.complete('calendar', 'rev-1')
+    expect(capped.remindersReplaceable('calendar', 'install:3')).toBe(false)
+
+    const contacts = createRefreshRun(['contacts'])
+    contacts.complete('contacts', 'rev-1')
+    expect(contacts.remindersReplaceable('contacts' as 'calendar', 'install:3')).toBe(false)
+  })
+
+  it('refuses every type once any failure was recorded in the run', () => {
+    const run = createRefreshRun(['calendar', 'tasks'])
+    run.complete('calendar', 'rev-1')
+    run.host.failed('etebase.vtodo', { name: 'NetworkError' })
+    expect(run.remindersReplaceable('calendar', 'install:3')).toBe(false)
+  })
+})

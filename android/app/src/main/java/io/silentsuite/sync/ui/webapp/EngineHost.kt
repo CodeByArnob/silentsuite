@@ -84,7 +84,7 @@ internal object EngineHost {
         active?.finish(SyncProbePolicy.HostCode.CANCELLED.code, keepLog = false)
         admission.revoke()
         SyncProbeLog(logFile(context)).delete()
-        // Background refresh keeps its switch; its run and log go the same way.
+        // Background refresh keeps its switch here (a completed sign-out turns it off); its run and log go.
         RefreshHost.cancel(context, keepLog = false)
     }
 

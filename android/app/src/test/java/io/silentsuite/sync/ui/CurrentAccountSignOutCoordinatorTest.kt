@@ -88,6 +88,9 @@ class CurrentAccountSignOutCoordinatorTest {
         override fun mainGenerationAbsent(main: ExactAccountIdentity) = absent.also { record("absent:$it") }
         override fun clearCache(main: ExactAccountIdentity) = cache.also { record("cache") }
         override fun clearStatus(main: ExactAccountIdentity) = status.also { record("status") }
+        /** The events seen at each Background refresh stop. */
+        val refreshStops = mutableListOf<List<String>>()
+        override fun stopBackgroundRefresh() { refreshStops += events.toList() }
         override fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?) =
             ActiveAccountReconciliation(active, reconciledActive).also { record("active:${replacement?.name}") }
         override fun removeAndVerifyChildren(snapshot: CurrentAccountSignOutSnapshot, callback: (Boolean) -> Unit) {
@@ -153,6 +156,8 @@ class CurrentAccountSignOutCoordinatorTest {
             listOf("absent:true", "cache", "status", "active:a@example.invalid", "children"), f.events.drop(7))
         assertEquals(CurrentAccountSignOutState.Complete(sibling), c.state)
         assertEquals(1, f.closeCalls)
+        assertEquals("Background refresh goes off once, after the row is confirmed gone and before its cleanup",
+            listOf(f.events.take(8)), f.refreshStops)
     }
 
     @Test fun `false callback and present row preserve every destructive seam and expose one failure`() {
@@ -167,6 +172,7 @@ class CurrentAccountSignOutCoordinatorTest {
         other.begin(); present.removeCallback!!(true)
         assertTrue(other.state is CurrentAccountSignOutState.RemovalFailed)
         assertFalse(present.events.contains("cache"))
+        assertTrue("a failed removal keeps Background refresh", f.refreshStops.isEmpty() && present.refreshStops.isEmpty())
     }
 
     @Test fun `delayed callback retains pending state and repeated tap cannot remove twice`() {

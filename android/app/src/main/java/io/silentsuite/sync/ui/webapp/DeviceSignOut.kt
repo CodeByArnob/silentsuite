@@ -244,6 +244,8 @@ internal object DeviceSignOut {
                 .getOrDefault(true)
             if (!sameName) runCatching { io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, marker.row.name) }
             runCatching { io.silentsuite.sync.ui.ActiveAccountManager.clearIfActive(context, marker.row.name, marker.row.creationId) }
+            // As the coordinator's cleanup would have: a later sign-in starts with Background refresh off.
+            runCatching { BackgroundRefresh.set(context.applicationContext, false) }
             deleteMarker(context, marker.row)
         }.start()
     }

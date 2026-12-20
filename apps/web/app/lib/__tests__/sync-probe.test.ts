@@ -87,6 +87,14 @@ describe('sync probe run', () => {
     expect(seen).toEqual(['cal1:-', 'book1:-'])
   })
 
+  it('counts UTF-8 bytes, not UTF-16 code units', async () => {
+    const result = await runProbe({ ...base, cursors: {}, account: account({
+      cal1: [{ data: [item('ü'), item('€'), item('😀')], stoken: 's1', done: true }],
+      book1: [{ data: [], stoken: 'b1', done: true }],
+    }) })
+    expect(result.types.calendar.bytes).toBe(2 + 3 + 4)
+  })
+
   it('ends with "timeout" when a read does not settle in time', async () => {
     const stuck: ProbeAccount = { listCollections: () => new Promise(() => {}), listItems: () => new Promise(() => {}) }
     const result = await runProbe({ ...base, deadlineMs: 20, cursors: {}, account: stuck })

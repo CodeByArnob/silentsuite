@@ -34,6 +34,7 @@ export const MAX_COLLECTIONS = 64
 export const ITEMS_PER_PAGE = 50
 const CURSOR = /^[A-Za-z0-9_-]{1,256}$/
 const UID = /^[A-Za-z0-9_-]{1,128}$/
+const utf8 = new TextEncoder()
 
 class Stop extends Error {
   constructor(readonly code: ProbeCode) { super(code) }
@@ -113,7 +114,8 @@ export async function runProbe(options: {
           types[type].items++
           try {
             const text = await guarded(item.getContent(1))
-            types[type].bytes += text.length
+            // Encoded bytes, not UTF-16 code units: "ü" is two bytes.
+            types[type].bytes += utf8.encode(text).length
             options.parsers[type](text)
           } catch (error) {
             if (error instanceof Stop) throw error

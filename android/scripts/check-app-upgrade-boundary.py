@@ -15,8 +15,8 @@ TEST_CLASS = "io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 # first process after it; the checks after the permissions are granted again.
 EXPECTED_STEPS = (
     ("tester-seed", "seedsAnIndependentWebNotesTesterProfileBeforeReinstall"),
-    ("seed", "seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade"),
     ("refresh-seed", "seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall"),
+    ("seed", "seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade"),
     ("revoked", "withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion"),
     ("check", "afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess"),
     ("refresh-check", "afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem"),

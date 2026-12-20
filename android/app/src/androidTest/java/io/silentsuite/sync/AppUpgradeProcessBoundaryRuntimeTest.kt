@@ -58,7 +58,8 @@ import java.util.concurrent.atomic.AtomicReference
  * upgrade, both still there and a refresh run that leaves them as they were. This lane's APK has
  * no web bundle, and a start without one keeps the profile and drops its schedule, so the runner
  * hands the fixture bundle to the refresh steps and every app process between them before
- * Application.onCreate (SilentSuiteTestRunner), as a released build carries the real bundle.
+ * Application.onCreate (SilentSuiteTestRunner), as a released build carries the real bundle. The
+ * refresh seed runs before the old-version seed, whose migration a later start would finish.
  */
 class AppUpgradeProcessBoundaryRuntimeTest {
 

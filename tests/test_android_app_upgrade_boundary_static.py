@@ -90,15 +90,16 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     tester_check = script.index("run_upgrade_step tester-check ")
     assert script.index("run_step malformed-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
     # Background refresh (G1): its seed and check, and every app process between them, start with the fixture
-    # bundle (this APK has none); the tester steps, which cover a reinstall without the bundle, never do.
+    # bundle (this APK has none); the tester steps, which cover a reinstall without the bundle, never do. Its seed
+    # comes before the old-version seed: a start after that one with the permissions granted ends the migration.
     refresh_seed = script.index("run_upgrade_step refresh-seed ")
     refresh_check = script.index("run_upgrade_step refresh-check ")
-    assert seed < refresh_seed < revoke and check < refresh_check < tester_check
+    assert tester_seed < refresh_seed < seed and check < refresh_check < tester_check
     bundle = '"${bundle_at_start[@]}"'
     assert "bundle_at_start=(-e webFixtureBundleAtStart true)" in script[:refresh_seed]
     for step, _ in checker.EXPECTED_STEPS:
         line = re.search(rf"^run_upgrade_step {step} .*$", script, flags=re.MULTILINE).group(0)
-        assert line.endswith(bundle) == (step in ("refresh-seed", "revoked", "check", "refresh-check")), line
+        assert line.endswith(bundle) == (step in ("refresh-seed", "seed", "revoked", "check", "refresh-check")), line
     runner = (ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/SilentSuiteTestRunner.kt").read_text(encoding="utf-8")
     assert 'WEB_FIXTURE_AT_START = "webFixtureBundleAtStart"' in runner
     on_create = runner.split("override fun callApplicationOnCreate(app: Application) {", 1)[1]
@@ -163,7 +164,7 @@ def test_app_upgrade_boundary_checker_fails_closed(tmp_path):
     inventory = json.loads((good / checker.INVENTORY).read_text(encoding="utf-8"))
     assert inventory["outcome"] == "PASS" and inventory["upgrade"]["outcome"] == "PASS"
     assert [item["step"] for item in inventory["steps"]] == [
-        "tester-seed", "seed", "refresh-seed", "revoked", "check", "refresh-check", "tester-check"]
+        "tester-seed", "refresh-seed", "seed", "revoked", "check", "refresh-check", "tester-check"]
 
     def failing(name, mutate):
         directory = tmp_path / name

@@ -248,12 +248,13 @@ run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFres
 # App upgrade: an old stored version and an account, the calendar and contacts permissions revoked, an
 # in-place reinstall, the first process after it, then the permissions granted and a fresh process.
 run_upgrade_step tester-seed seedsAnIndependentWebNotesTesterProfileBeforeReinstall
-run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade
 # Background refresh: a web-home row with an offline copy and a stored reminder schedule. This APK has no web
 # bundle, and a start without one keeps the profile and drops the schedule, so the refresh steps and every app
 # process between them get the fixture bundle before Application.onCreate, as a released build has the real one.
+# Before the old-version seed: an app start after it with the permissions granted would finish the migration.
 bundle_at_start=(-e webFixtureBundleAtStart true)
 run_upgrade_step refresh-seed seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall "${bundle_at_start[@]}"
+run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade "${bundle_at_start[@]}"
 upgrade_permissions="android.permission.READ_CALENDAR android.permission.WRITE_CALENDAR android.permission.READ_CONTACTS android.permission.WRITE_CONTACTS"
 # Granted first, so the revoke starts from a known state on every API level.
 set_upgrade_permissions() {

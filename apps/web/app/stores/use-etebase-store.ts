@@ -6805,8 +6805,8 @@ export interface BackgroundRefreshStart {
  * Android Background refresh (Settings > Experimental): the host-mode bootstrap of the UI-less
  * refresh document. It runs the open app's engine, page consumer and offline-copy chain once,
  * differing from `initialize` only where the refresh rules require it: the session comes from the
- * native host and Billing is not asked; the existing offline admission runs unchanged with the
- * host's binding and never enables, rebuilds or deletes a copy generation; collections and cursors
+ * native host and Billing is not asked; the existing offline admission runs in its verify-only mode
+ * with the host's binding, so it never enables, rebuilds or deletes a copy generation; collections and cursors
  * come from the offline copy and are never reconciled, so no collection (not even a default one) is
  * created; kept changes are not restored and the queue is only read through the host's projection.
  * Returns the domains whose listings started from the copy with the collections each started with,
@@ -6841,7 +6841,8 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
   syncSession = session
   const active = () => syncSession === session && start.active() && boundary() && isCurrentAccountEpoch(accountEpoch)
   const { resumeOfflineCopy } = await import('../lib/offline-resume')
-  const offline = await resumeOfflineCopy(account, active)
+  // Verify only: a copy whose key, opt-in or binding no longer matches is refused unchanged (B1, B9).
+  const offline = await resumeOfflineCopy(account, active, false, true)
   if (!offline?.current() || offline.generation !== marker) return null
   session.offline = offline
   offline.onCommitted = start.committed

@@ -10,8 +10,8 @@ type Account = Awaited<ReturnType<typeof restoreSession>>
 type Revision = string | null
 type Chain = { revision: Revision; pending: Promise<void>; stopped: boolean }
 
-export async function resumeOfflineCopy(account: Account, active: () => boolean, enable = false) {
-  const access = await admitOfflineCopy(enable)
+export async function resumeOfflineCopy(account: Account, active: () => boolean, enable = false, verifyOnly = false) {
+  const access = await admitOfflineCopy(enable, verifyOnly)
   if (!access || !active()) return
   return new OfflineResume(account, { ...access, current: () => active() && access.current() }, access.disable)
 }

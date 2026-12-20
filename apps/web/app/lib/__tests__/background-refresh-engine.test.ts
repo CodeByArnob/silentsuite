@@ -15,6 +15,9 @@ const io = vi.hoisted(() => ({
   calendars: ['home'],
   // The server's calendars when they differ from the copy's (a membership change before the poll).
   server: undefined as string[] | undefined,
+  lists: ['list'],
+  // B4: every SDK call that is not a read lands here (and throws).
+  writes: [] as string[],
 }))
 function deferred(key: string) {
   let resolve!: (v: unknown) => void, reject!: (e: unknown) => void
@@ -33,7 +36,7 @@ vi.mock('../offline-resume', async (original) => {
 vi.mock('../offline-copy', async (original) => ({
   ...await original<object>(),
   readOfflineSnapshot: async (_access: unknown, _account: unknown, domain: string) => ({
-    revision: 'rev-0', snapshot: { syncedAt: 1, collections: (domain === 'etebase.vevent' ? io.calendars : ['list'])
+    revision: 'rev-0', snapshot: { syncedAt: 1, collections: (domain === 'etebase.vevent' ? io.calendars : io.lists)
       .map(uid => ({ collection: collection(uid), items: [], cursor: 'cursor' })) },
   }),
   prepareOfflineSnapshot: (_access: unknown, _account: unknown, domain: string, batch: { pages: { collection: { uid: string } }[] }) =>
@@ -47,13 +50,21 @@ vi.mock('../offline-copy', async (original) => ({
 vi.mock('@silentsuite/core', async (original) => {
   const core = await original<Record<string, unknown>>()
   // Every read waits for the response the test releases, so the order is the test's.
-  const account = {
-    getCollectionManager: () => ({
+  // A transport that fails on any write: only the reads below exist; anything else asked of the
+  // account or its managers is recorded and throws (B4).
+  const reads = <T extends object>(name: string, allowed: T) => new Proxy(allowed, {
+    get(target, key) {
+      if (key in target || typeof key === 'symbol' || key === 'then') return (target as Record<string | symbol, unknown>)[key]
+      return () => { io.writes.push(name + '.' + key); throw new Error('write attempted: ' + name + '.' + key) }
+    },
+  })
+  const account = reads('account', {
+    getCollectionManager: () => reads('collections', {
       fetch: (uid: string) => io.responses.get('fetch:' + uid)!.promise,
-      getItemManager: (c: { uid: string }) => ({ list: () => io.responses.get('list:' + c.uid)!.promise }),
+      getItemManager: (c: { uid: string }) => reads('items', { list: () => io.responses.get('list:' + c.uid)!.promise }),
     }),
-  }
-  const listCollections = async () => new Map([['etebase.vevent', (io.server ?? io.calendars).map(uid => ({ uid, accessLevel: 1 }))], ['etebase.vtodo', [{ uid: 'list', accessLevel: 1 }]]])
+  })
+  const listCollections = async () => new Map([['etebase.vevent', (io.server ?? io.calendars).map(uid => ({ uid, accessLevel: 1 }))], ['etebase.vtodo', io.lists.map(uid => ({ uid, accessLevel: 1 }))]])
   return { ...core, restoreSession: async () => account, getAccountFingerprint: () => 'synthetic account', setCollectionKeyPinStore: () => {}, listCollections }
 })
 
@@ -83,6 +94,8 @@ beforeEach(() => {
   io.failWrite = undefined
   io.calendars = ['home']
   io.server = undefined
+  io.lists = ['list']
+  io.writes.length = 0
   useEtebaseStore.setState({ account: null, accountFingerprint: null })
   // The real local auth restore, from a current remembered-device marker.
   useAuthStore.setState({ user: null, isAuthenticated: false })
@@ -205,4 +218,55 @@ it('mixed types: one membership change and one complete listing report membershi
 it('a run that started nothing and recorded nothing is not_eligible', () => {
   const run = createRefreshRun(['calendar'])
   expect(reported(run, null).code).toBe('not_eligible')
+})
+
+function rawQueue(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('silentsuite-offline-queue')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      if (!db.objectStoreNames.contains('mutations')) { db.close(); return resolve('no store') }
+      const request = db.transaction('mutations', 'readonly').objectStore('mutations').getAll()
+      request.onsuccess = () => { db.close(); resolve(JSON.stringify(request.result)) }
+    }
+  })
+}
+
+it('B4: an empty account writes nothing to the server and creates no collection', async () => {
+  io.calendars = []
+  io.lists = []
+  const { run, done } = await start()
+  await done
+  expect(io.writes).toEqual([])
+  expect(io.written).toEqual([])
+  expect(run.halted()).toBe(false)
+})
+
+it('B4: pending and held queue entries, legacy rows of two accounts included, stay byte-identical and nothing is uploaded', async () => {
+  const row = (id: string, extra: object) => ({ id, accountFingerprint: 'synthetic account', type: 'update', collectionType: 'calendar',
+    collectionUid: 'home', itemUid: 'e-' + id, status: 'pending', retries: 0, createdAt: 1, ...extra })
+  await new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('silentsuite-offline-queue', 1)
+    open.onupgradeneeded = () => { if (!open.result.objectStoreNames.contains('mutations')) open.result.createObjectStore('mutations', { keyPath: 'id' }) }
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('mutations', 'readwrite')
+      const store = tx.objectStore('mutations')
+      store.put(row('pending', {}))
+      store.put(row('held', { collectionType: 'tasks', collectionUid: 'list', held: 'retry-exhausted', status: 'failed', retries: 9 }))
+      // Legacy plaintext rows the open app would purge, of this account and another one.
+      store.put(row('legacy-a', { content: 'BEGIN:VCALENDAR' }))
+      store.put(row('legacy-b', { accountFingerprint: 'other account', content: 'BEGIN:VCALENDAR' }))
+      tx.oncomplete = () => { open.result.close(); resolve() }
+    }
+  })
+  const before = await rawQueue()
+  const { done } = await start()
+  await settle()
+  list('home')
+  list('list')
+  await done
+  expect(io.writes).toEqual([])
+  expect(await rawQueue()).toBe(before)
 })

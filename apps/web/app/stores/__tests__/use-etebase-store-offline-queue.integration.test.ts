@@ -45,7 +45,8 @@ import { useTaskStore } from '../use-task-store'
 import { useAuthStore } from '../use-auth-store'
 import { useNoteStore } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
-import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
+import { projectBirthdayMarkers, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
+import { birthdayMarkerContent } from '@silentsuite/core'
 
 // These tests exercise real fake-IndexedDB transactions and remote-replay
 // reconciliation. Leave headroom for heavily loaded CI/review workers so a
@@ -201,6 +202,44 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     expect(coreMock.createItem).not.toHaveBeenCalled()
     const [entry] = await getAll(queueGuard())
     expect(entry).toMatchObject({ status: 'pending', retryCount: 0 })
+  })
+
+  it('keeps a queued calendar edit pending while its marker is unreadable, then leaves it for Retry once it reads as retired', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-3\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount({ collections: [collection('col-1'), collection('col-bday')] })
+    useBirthdayMarkerStore.setState({ snapshot: null })
+    const scope = { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, isCurrent: () => true }
+    const marker = vi.fn(async (): Promise<string> => { throw offlineError() })
+    const markedCalendars = [{ uid: 'col-1', getContent: async () => '' }, { uid: 'col-bday', getContent: marker }]
+    await projectBirthdayMarkers(scope, markedCalendars)
+    expect(useBirthdayMarkerStore.getState().snapshot).toMatchObject({ retiredIds: [], unreadableIds: ['col-bday'] })
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-bday', content, tempId: 'temp-3' }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'pending', retryCount: 0 })
+
+    marker.mockResolvedValue(birthdayMarkerContent('retired'))
+    await projectBirthdayMarkers(scope, markedCalendars)
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(coreMock.listItems).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'failed' })
+  })
+
+  it('keeps a queued calendar edit pending for a calendar discovered after the last marker read', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-4\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount({ collections: [collection('col-1'), collection('col-new')] })
+    useBirthdayMarkerStore.setState({
+      snapshot: { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, activeIds: [], retiredIds: [], unreadableIds: [], readIds: ['col-1'] },
+    })
+    await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'col-1', targetCollectionUid: 'col-new', itemUid: 'item-4', content }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(coreMock.listItems).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'pending', retryCount: 0 })
   })
 
   it('persists and replays an offline favorite update from a cold cache without plaintext queue content', async () => {

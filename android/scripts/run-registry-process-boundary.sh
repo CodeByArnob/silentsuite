@@ -242,11 +242,6 @@ sleep 2
 timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" | tr -d '\r' | grep -Fx Success
 run_checked_step "${linked_class}" "${linked_method}" -e linkedDiscoveryPhase read
 
-# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
-# restart. It runs after every other step so no later writer can inherit that state.
-run_step malformed-write writerSeedsMalformedRegistryValue
-run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
-
 # App upgrade: an old stored version and an account, the calendar and contacts permissions revoked, an
 # in-place reinstall, the first process after it, then the permissions granted and a fresh process.
 run_upgrade_step tester-seed seedsAnIndependentWebNotesTesterProfileBeforeReinstall
@@ -283,6 +278,12 @@ printf '%s\n' "${permission_status}" > "${upgrade_output}/grant.exit"
 run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess "${bundle_at_start[@]}"
 run_upgrade_step refresh-check afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem "${bundle_at_start[@]}"
 run_upgrade_step tester-check theTesterProfileKeepsWebNotesCustodyDuringAReinstallWithoutTheBundle
+
+# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
+# restart. It runs after every other step, the app upgrade ones included, so no later step inherits
+# that state: with it every app start fails the post-login bootstrap closed and opens no web home.
+run_step malformed-write writerSeedsMalformedRegistryValue
+run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
 
 
 # API 35 additionally uses an actual predecessor code tree. Its APK shares this job's test signer.

@@ -77,7 +77,9 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     assert f'upgrade_class="{checker.TEST_CLASS}"' in script
     assert "AppUpgradeProcessBoundaryRuntimeTest" not in json.loads(LEDGER.read_text(encoding="utf-8"))["classes"]
 
-    # After the registry's last step, so no extra app start falls between its legacy writer and reader: the
+    # After the registry's reinstall pair and before its malformed pair, so no extra app start falls between a
+    # registry writer and reader and every upgrade step starts with a readable registry (an unreadable one fails
+    # the post-login bootstrap closed, and no web home opens): the
     # seed, the permissions granted then revoked, its own in-place reinstall of the same APK, the first process
     # after it, the permissions granted again, then a fresh process.
     seed = script.index("run_upgrade_step seed ")
@@ -88,7 +90,9 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     check = script.index("run_upgrade_step check ")
     tester_seed = script.index("run_upgrade_step tester-seed ")
     tester_check = script.index("run_upgrade_step tester-check ")
-    assert script.index("run_step malformed-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
+    assert script.index("run_step reinstall-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
+    assert tester_check < script.index("run_step malformed-write") < script.index("run_step malformed-read")
+    assert script.index("run_step malformed-read") < script.index('if [[ "${api_level}" == 35 &&')
     # Background refresh (G1): its seed and check, and every app process between them, start with the fixture
     # bundle (this APK has none); the tester steps, which cover a reinstall without the bundle, never do. Its seed
     # comes before the old-version seed: a start after that one with the permissions granted ends the migration.

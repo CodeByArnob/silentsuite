@@ -108,11 +108,11 @@
     </plurals>
     <plurals name="notes_moves_not_done_text_held">
         <item quantity="one">%d note you moved is back in its old notebook as it was last synced, because its new notebook was deleted or you lost access to it before the move finished. The text it had in the new notebook is kept in Unsynced text.</item>
-        <item quantity="other">%d notes you moved are back where they were, as last synced, because the place you moved them to was deleted or you lost access to it before the moves finished. The text they had there is kept in Unsynced text.</item>
+        <item quantity="other">%d notes you moved are back where they were, as last synced: where you moved them was deleted or you lost access there before the moves finished. The text they had there is kept in Unsynced text.</item>
     </plurals>
     <plurals name="notes_moves_not_done_text_held_delete_sent">
         <item quantity="one">%d note you moved may already be deleted in its old notebook: its delete there was sent before the move stopped. Its new notebook was deleted or you lost access to it, and the text it had there is kept in Unsynced text. Check its old notebook.</item>
-        <item quantity="other">%d notes you moved may already be deleted where they were: their deletes there were sent before the moves stopped. The place you moved them to was deleted or you lost access to it, and the text they had there is kept in Unsynced text. Check where they were.</item>
+        <item quantity="other">%d notes you moved may already be deleted where they were: their deletes there were sent before the moves stopped. Where you moved them was deleted or you lost access there, and the text they had there is kept in Unsynced text. Check where they were.</item>
     </plurals>
     <!-- Two-factor sign-in lockout wait. -->
     <plurals name="mfa_minutes">

@@ -106,11 +106,11 @@
     </plurals>
     <plurals name="notes_moves_not_done_text_held">
         <item quantity="one">%d Notiz, die du verschoben hast, ist wieder in ihrem alten Notizbuch, im Stand der letzten Synchronisierung, weil ihr neues Notizbuch gelöscht wurde oder du den Zugriff darauf verloren hast, bevor das Verschieben abgeschlossen war. Der Text, den sie im neuen Notizbuch hatte, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder dort, wo sie waren, im Stand der letzten Synchronisierung, weil das Ziel des Verschiebens gelöscht wurde oder du den Zugriff darauf verloren hast, bevor das Verschieben abgeschlossen war. Der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder dort, wo sie waren, im Stand der letzten Synchronisierung: Wohin du sie verschoben hast, wurde gelöscht oder ist für dich nicht mehr zugänglich, und zwar bevor das Verschieben abgeschlossen war. Der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
     </plurals>
     <plurals name="notes_moves_not_done_text_held_delete_sent">
         <item quantity="one">%d Notiz, die du verschoben hast, ist in ihrem alten Notizbuch möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Ihr neues Notizbuch wurde gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatte, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe ihr altes Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind dort, wo sie waren, möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Das Ziel des Verschiebens wurde gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe, wo sie waren.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind dort, wo sie waren, möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Wohin du sie verschoben hast, wurde gelöscht oder ist für dich nicht mehr zugänglich, und der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe, wo sie waren.</item>
     </plurals>
     <!-- Two-factor sign-in lockout wait. -->
     <plurals name="mfa_minutes">

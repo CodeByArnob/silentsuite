@@ -301,6 +301,7 @@ class NoteEditorContractTest {
 
     @Test fun `the notices about moved notes count notes and never guess how many notebooks they came from or went to`() {
         // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        val singular = mapOf("values" to listOf("the place", "to it"), "values-de" to listOf("das Ziel", "darauf"))
         for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
             val moves = read("src/main/res/$file/plurals.xml").split("<plurals name=\"notes_moves_not_done").drop(1)
             assertEquals("$file has all eight moved-notes notices", 8, moves.size)
@@ -308,6 +309,7 @@ class NoteEditorContractTest {
                 val other = block.substringBefore("</plurals>").substringAfter("<item quantity=\"other\">").substringBefore("</item>")
                 assertTrue("$file has an other form: $block", other.startsWith("%d "))
                 assertFalse("$file names no notebook: $other", other.contains(notebook, ignoreCase = true))
+                for (word in singular.getValue(file)) assertFalse("$file assumes one destination: $other", other.contains(word, ignoreCase = true))
             }
         }
     }

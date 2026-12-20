@@ -3701,7 +3701,7 @@ interface EtebaseActions {
   /**
    * Fetch all items from the local cache for a collection type.
    */
-  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean) => Promise<CachedContentItem[]>
+  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean, report?: { unreadable: number }) => Promise<CachedContentItem[]>
 
   /**
    * Re-fetch all items from the Etebase server for a collection type.
@@ -6521,7 +6521,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false) => {
+  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false, report?: { unreadable: number }) => {
     assertCurrentAccountEpoch(accountEpoch)
     const notesAccess = captureAndroidNotesAccess(type)
     if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -6543,6 +6543,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
         // Skip items that fail to decode
+        if (report) report.unreadable++
       }
     }
 
@@ -6788,6 +6789,8 @@ export interface BackgroundRefreshStart {
  */
 export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promise<{ domain: string; collections: string[] }[] | null> {
   if (!isAndroidBundle || useEtebaseStore.getState().account) return null
+  // No renewal and no sign-in storage write in this document (B9): a 401 ends the run.
+  ;(await import('@/app/lib/session-renewal')).disableSessionRenewal()
   const accountEpoch = getAccountEpoch()
   const generation = readLogoutGeneration()
   const boundary = captureSessionBoundary(true, generation)
@@ -6819,6 +6822,14 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
   offline.onCommitted = start.committed
   const collections = { ...useEtebaseStore.getState().collections }
   const started: { domain: string; collections: string[] }[] = []
+  // One read-only collection list per run, the same listing the open app's discovery reads. A type
+  // whose listed collections (or their access levels) differ from the copy's is stopped as
+  // "membership changed" with no write; the open app reconciles it (B6). Only a type the copy
+  // holds is compared, so a listing failure fails the run before any type is written.
+  let listed: Map<string, any[]> | undefined
+  const listedOf = async () => listed ??= await core.listCollections(
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+  )
   const stores = await Promise.all([import('./use-calendar-store'), import('./use-task-store'), import('./use-contact-store')])
   for (const [key, domain] of COLLECTION_DEFINITIONS) {
     if (key === 'notes' || !start.types.includes(key) || !offline.allowed(domain)) continue
@@ -6826,6 +6837,13 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     if (!active()) return null
     // No stored copy for the type: a first listing is the open app's job.
     if (!snapshot) continue
+    const current = new Map((await listedOf()).get(domain)!.map(c => [c.uid, c.accessLevel]))
+    if (!active()) return null
+    if (current.size !== snapshot.collections.length ||
+      snapshot.collections.some(({ collection }) => current.get(collection.uid) !== collection.accessLevel)) {
+      start.host.membershipChanged(domain)
+      continue
+    }
     const maps = { itemCache: new Map<string, any>(), itemTypeMap: new Map<string, CollectionTypeKey>(), itemCollectionMap: new Map<string, string>() }
     collections[key] = snapshot.collections.map(({ collection, items }) => {
       // Unlike the open app (which sets 0 for display until discovery supplies the current level),
@@ -6848,8 +6866,11 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     // host's projection. These stores are memory only; the persisted list stores and the display
     // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
     // counted as omitted, so this run never replaces that type's reminder schedule (B7).
-    const rows = await useEtebaseStore.getState().fetchAllItems(key, accountEpoch, true)
+    // A copy item that fails to decrypt counts as omitted too (B7).
+    const report = { unreadable: 0 }
+    const rows = await useEtebaseStore.getState().fetchAllItems(key, accountEpoch, true, report)
     if (!active()) return null
+    for (let i = 0; i < report.unreadable; i++) start.host.omitted(domain)
     const parse = <T,>(build: (row: CachedContentItem) => T) => rows.flatMap(row => {
       try { return [build(row)] } catch { start.host.omitted(domain); return [] }
     })

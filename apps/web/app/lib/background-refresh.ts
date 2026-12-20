@@ -9,7 +9,7 @@ import { readQueueProjection } from './offline-queue'
 
 export const REFRESH_TYPES = { calendar: 'etebase.vevent', contacts: 'etebase.vcard', tasks: 'etebase.vtodo' } as const
 export type RefreshType = keyof typeof REFRESH_TYPES
-export type RefreshCode = 'ok' | 'partial' | 'not_eligible' | 'too_large' | 'membership_changed' | 'unauthorized' |
+export type RefreshCode = 'ok' | 'partial' | 'not_eligible' | 'too_large' | 'membership_changed' | 'session_expired' |
   'key_pin' | 'deadline' | 'inactive' | 'storage_full' | 'network' | 'failed' | 'aborted'
 export type TypeState = 'ok' | 'skipped' | 'not_eligible' | 'too_large' | 'membership_changed' | 'failed'
 export interface TypeResult { state: TypeState; pages: number; omitted: number }
@@ -22,7 +22,7 @@ const typeOf = (collectionType: string) =>
 export function classifyFailure(error: unknown): RefreshCode {
   const name = (error as { name?: unknown } | null)?.name
   switch (name) {
-    case 'UnauthorizedError': return 'unauthorized'
+    case 'UnauthorizedError': return 'session_expired'
     case 'CollectionKeyPinError': return 'key_pin'
     case 'QuotaExceededError': return 'storage_full'
     case 'PaymentRequiredError': return 'inactive'
@@ -71,7 +71,8 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
     },
     stopped(collectionType) {
       const type = typeOf(collectionType)
-      return !type || (types[type].state !== 'skipped' && types[type].state !== 'ok')
+      // A refused session ends the run: nothing more is written for any type (the open app renews).
+      return !type || failure === 'session_expired' || (types[type].state !== 'skipped' && types[type].state !== 'ok')
     },
     listed(collectionType, collections) {
       const type = typeOf(collectionType)

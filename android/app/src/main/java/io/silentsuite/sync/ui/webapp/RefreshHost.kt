@@ -116,6 +116,8 @@ internal object RefreshHost {
         private val document = ++documents
         private var pageStarted = false
         private var replies: JavaScriptReplyProxy? = null
+        /** The document redeemed its token (tests wait for this before acting mid-run). */
+        @VisibleForTesting internal val adopted get() = replies != null
         private var batch: Batch? = null
         @Volatile private var finished = false
         private val timeout = Runnable { finish(RefreshPolicy.HostCode.TIMEOUT.code) }

@@ -34,7 +34,7 @@ internal object RefreshPolicy {
 
     /** Codes the document may report; the host adds its own (see [HostCode]). */
     val PAGE_CODES = setOf(
-        "ok", "partial", "not_eligible", "too_large", "membership_changed", "unauthorized", "key_pin",
+        "ok", "partial", "not_eligible", "too_large", "membership_changed", "session_expired", "key_pin",
         "deadline", "inactive", "storage_full", "network", "failed", "aborted",
     )
     val TYPE_STATES = setOf("ok", "skipped", "not_eligible", "too_large", "membership_changed", "failed")

@@ -12,7 +12,12 @@ const script = vi.hoisted(() => ({
   pages: new Map<string, Page>(),
   offline: undefined as unknown,
   engines: [] as { options: Record<string, unknown>; stopped: boolean }[],
+  // The run's one collection listing: per type, uid -> access level. Defaults to the copy's set.
+  listed: undefined as Record<string, Record<string, number>> | undefined,
+  lists: 0,
 }))
+const renewal = vi.hoisted(() => ({ disableSessionRenewal: vi.fn() }))
+vi.mock('@/app/lib/session-renewal', async (original) => ({ ...await original<object>(), ...renewal }))
 
 vi.mock('@/app/lib/android-bundle', async (original) => ({ ...await original<object>(), isAndroidBundle: true }))
 vi.mock('@/app/stores/use-auth-store', async (original) => ({ ...await original<object>(), restoreBackgroundRefreshAuth: () => true }))
@@ -53,7 +58,13 @@ vi.mock('@silentsuite/core', async (original) => {
       this.onPoll(true)
     }
   }
-  return { ...core, SyncEngine: ScriptedEngine, restoreSession: async () => ({}), getAccountFingerprint: () => ACCOUNT, setCollectionKeyPinStore: () => {} }
+  const listCollections = async (_account: unknown, types: string[]) => {
+    script.lists++
+    const offline = script.offline as { snapshots: Record<string, { uid: string }[]> }
+    return new Map(types.map(type => [type, Object.entries(script.listed?.[type] ??
+      Object.fromEntries((offline.snapshots[type] ?? []).map(c => [c.uid, 1]))).map(([uid, accessLevel]) => ({ uid, accessLevel }))]))
+  }
+  return { ...core, SyncEngine: ScriptedEngine, restoreSession: async () => ({}), getAccountFingerprint: () => ACCOUNT, setCollectionKeyPinStore: () => {}, listCollections }
 })
 
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -78,6 +89,8 @@ const vtodo = (uid: string, title: string) =>
 function item(uid: string, content: string, revision = 'r-' + uid) {
   return { uid, isDeleted: false, etag: revision, encryptedItem: { lastEtag: revision }, getMeta: () => ({}), getContent: async () => content }
 }
+/** A copy item whose content no longer decrypts. */
+const undecryptable = (uid: string) => ({ ...item(uid, ''), getContent: async () => { throw new Error('synthetic decryption failure') } })
 const collection = (uid: string, accessLevel = 1) => ({ uid, accessLevel, encryptedCollection: {} })
 
 /** A copy-chain stand-in: one write per accepted call, committed in order unless `failing` names the type. */
@@ -86,7 +99,7 @@ function copy(snapshots: Record<string, { uid: string; items: ReturnType<typeof 
   let pending = Promise.resolve()
   const written: string[] = []
   const offline: Record<string, any> = {
-    generation: GENERATION, current: () => true, allowed: () => true, covered: new Set(), members: new Map(),
+    snapshots, generation: GENERATION, current: () => true, allowed: () => true, covered: new Set(), members: new Map(),
     coverageEpoch: () => 0, chains: new Map(),
     async read(domain: string) {
       const collections = snapshots[domain]
@@ -131,6 +144,9 @@ async function refresh(types: RefreshType[] = ['calendar', 'tasks']) {
 beforeEach(async () => {
   script.pages.clear()
   script.engines.length = 0
+  script.listed = undefined
+  script.lists = 0
+  renewal.disableSessionRenewal.mockClear()
   refusal.endSessionOnSyncRefusal.mockClear()
   useEtebaseStore.setState({ account: null, accountFingerprint: null })
   useCalendarStore.setState({ events: [] })
@@ -242,9 +258,53 @@ describe('runBackgroundRefresh', () => {
     script.pages.set('home', { fail: Object.assign(new Error('refused'), { name: 'UnauthorizedError' }) })
     const stored = JSON.stringify({ ...localStorage })
     const { result } = await refresh(['calendar'])
-    expect(result).toMatchObject({ code: 'unauthorized', types: { calendar: { state: 'failed' } } })
+    expect(result).toMatchObject({ code: 'session_expired', types: { calendar: { state: 'failed' } } })
     expect(refusal.endSessionOnSyncRefusal).not.toHaveBeenCalled()
     expect(JSON.stringify({ ...localStorage })).toBe(stored)
+  })
+
+  it('B9 (decision 1): renewal is off in the document and a 401 ends the run; a later listing of another type writes nothing', async () => {
+    const written = copy({ 'etebase.vevent': [{ uid: 'home', items: [] }], 'etebase.vtodo': [{ uid: 'list', items: [] }] })
+    script.pages.set('home', { fail: Object.assign(new Error('refused'), { name: 'UnauthorizedError' }) })
+    const { run, result } = await refresh()
+    expect(renewal.disableSessionRenewal).toHaveBeenCalledTimes(1)
+    expect(written).toEqual([])
+    expect(result.code).toBe('session_expired')
+    expect(run.remindersReplaceable('tasks', 'install:1')).toBe(false)
+  })
+
+  it('B6 (decision 2): one collection list per run; an added or a removed collection stops only that type with no write', async () => {
+    const written = copy({ 'etebase.vevent': [{ uid: 'home', items: [item('e1', ics('e1', 'Kept'))] }], 'etebase.vtodo': [{ uid: 'list', items: [] }] })
+    script.listed = { 'etebase.vevent': { home: 1, added: 1 } }
+    const added = await refresh()
+    expect(script.lists).toBe(1)
+    expect(written).toEqual(['etebase.vtodo:list'])
+    expect(added.result).toMatchObject({ code: 'membership_changed', types: { calendar: { state: 'membership_changed' }, tasks: { state: 'ok' } } })
+    expect(script.engines[0]).toMatchObject({ tracked: [['etebase.vtodo', 'list']] })
+    expect(added.run.remindersReplaceable('calendar', 'install:1')).toBe(false)
+
+    useEtebaseStore.setState({ account: null })
+    const again = copy({ 'etebase.vevent': [{ uid: 'home', items: [] }, { uid: 'gone', items: [] }] })
+    script.listed = { 'etebase.vevent': { home: 1 } }
+    const removed = await refresh(['calendar'])
+    expect(again).toEqual([])
+    expect(removed.result.types.calendar.state).toBe('membership_changed')
+  })
+
+  it('B6: a changed access level in the collection list stops the type before the poll', async () => {
+    const written = copy({ 'etebase.vevent': [{ uid: 'home', items: [] }] })
+    script.listed = { 'etebase.vevent': { home: 0 } }
+    const { result } = await refresh(['calendar'])
+    expect(written).toEqual([])
+    expect(result.types.calendar.state).toBe('membership_changed')
+  })
+
+  it('B7 (decision 3): a copy item that fails to decrypt counts as omitted and blocks the replacement', async () => {
+    copy({ 'etebase.vtodo': [{ uid: 'list', items: [item('t1', vtodo('t1', 'Readable')), undecryptable('t2')] }] })
+    const { run, result } = await refresh(['tasks'])
+    expect(result.types.tasks).toMatchObject({ state: 'ok', omitted: 1 })
+    expect(useTaskStore.getState().tasks.map(t => t.title)).toEqual(['Readable'])
+    expect(run.remindersReplaceable('tasks', 'install:1')).toBe(false)
   })
 
   it('B1: a pending rebuild or delete marker, or no stored copy, is not eligible and starts no engine', async () => {

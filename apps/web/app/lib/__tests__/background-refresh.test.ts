@@ -69,12 +69,21 @@ describe('B4: the refresh reads the queue without changing it', () => {
 })
 
 describe('B6, B9: a type stops at a failure, membership change or oversized listing', () => {
-  it('records a refused poll as a code and stops the type, without other effects', () => {
+  it('records a failure as a code and stops only that type, without other effects', () => {
+    const run = createRefreshRun(['calendar', 'tasks'])
+    run.host.failed('etebase.vevent', Object.assign(new Error('x'), { name: 'NetworkError' }))
+    expect(run.host.stopped('etebase.vevent')).toBe(true)
+    expect(run.host.stopped('etebase.vtodo')).toBe(false)
+    expect(run.result().code).toBe('network')
+    expect(run.result().types.calendar.state).toBe('failed')
+  })
+
+  it('ends the whole run as "session expired" on a refused session (no renewal in the refresh document)', () => {
     const run = createRefreshRun(['calendar', 'tasks'])
     run.host.failed('etebase.vevent', Object.assign(new Error('x'), { name: 'UnauthorizedError' }))
     expect(run.host.stopped('etebase.vevent')).toBe(true)
-    expect(run.host.stopped('etebase.vtodo')).toBe(false)
-    expect(run.result().code).toBe('unauthorized')
+    expect(run.host.stopped('etebase.vtodo')).toBe(true)
+    expect(run.result().code).toBe('session_expired')
     expect(run.result().types.calendar.state).toBe('failed')
   })
 

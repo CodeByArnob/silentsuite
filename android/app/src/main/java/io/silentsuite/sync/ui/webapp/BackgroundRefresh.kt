@@ -7,8 +7,8 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.provider.CalendarContract
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,8 +36,11 @@ internal object BackgroundRefresh {
     fun schedule(context: Context) {
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return
         val row = if (enabled(context)) EngineHost.eligibleRows(context).singleOrNull() else null
-        val settings = row?.let { runCatching { AccountSettings(context, android.accounts.Account(it.name, it.type)) }.getOrNull() }
-        val seconds = settings?.let { runCatching { it.getSyncInterval(CalendarContract.AUTHORITY) }.getOrNull() }
+        val account = row?.let { android.accounts.Account(it.name, it.type) }
+        val settings = account?.let { runCatching { AccountSettings(context, it) }.getOrNull() }
+        // The account's own interval from the sync choices, not a provider's periodic sync: a type
+        // shown "In SilentSuite" has its provider sync turned off, so that would read as no interval.
+        val seconds = row?.let { runCatching { SystemSyncPolicy(context).read(account!!, it.creationId)?.interval }.getOrNull() }
         if (settings == null || seconds == null || seconds <= 0) return jobs.cancel(JOB_ID)
         jobs.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, BackgroundRefreshJobService::class.java))
             .setPeriodic(maxOf(TimeUnit.SECONDS.toMillis(seconds), JobInfo.getMinPeriodMillis()))

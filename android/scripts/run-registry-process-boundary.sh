@@ -116,6 +116,8 @@ run_upgrade_step() {
       -e class "${upgrade_class}#${method}" "$@" \
       "${component}" > "${upgrade_output}/${step}.txt" 2>&1 || command_status=$?
   printf '%s\n' "${command_status}" > "${upgrade_output}/${step}.exit"
+  # The transcripts are not uploaded: a failure's message and first frames go to the job log.
+  tr -d '\r' < "${upgrade_output}/${step}.txt" | sed -n '/^INSTRUMENTATION_STATUS: stack=/,+12p'
   tr -d '\r' < "${upgrade_output}/${step}.txt" | tail -n 5
 }
 

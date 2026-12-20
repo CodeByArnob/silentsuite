@@ -335,8 +335,21 @@ class AccountDrawerSignOutRuntimeTest {
             assertTrue("the live generation was removed by a stale caller",
                 target.account in target.manager.getAccountsByType(target.account.type))
             assertEquals(target.creationId, target.manager.getUserData(target.account, AccountSettings.KEY_CREATION_ID))
+            // A replacement that appears after the session read is refused too, and so is a session read that failed.
+            io.silentsuite.sync.DepartingSession.afterCapture = {
+                target.manager.setUserData(target.account, AccountSettings.KEY_CREATION_ID, "replacement-generation")
+            }
+            assertFalse("a replacement that appeared during the removal was removed",
+                io.silentsuite.sync.DepartingSession.removeExplicitly(target.manager, target.account, target.creationId))
+            assertTrue(target.account in target.manager.getAccountsByType(target.account.type))
+            target.manager.setUserData(target.account, AccountSettings.KEY_CREATION_ID, target.creationId)
+            io.silentsuite.sync.DepartingSession.afterCapture = { throw IllegalStateException("session read failed") }
+            assertFalse("a removal whose session read failed went ahead",
+                io.silentsuite.sync.DepartingSession.removeExplicitly(target.manager, target.account, target.creationId))
+            assertTrue(target.account in target.manager.getAccountsByType(target.account.type))
             assertTrue("a session read under another generation was revoked", seen.isEmpty())
         } finally {
+            io.silentsuite.sync.DepartingSession.afterCapture = {}
             io.silentsuite.sync.DepartingSession.revoker = previous
             target.close()
         }

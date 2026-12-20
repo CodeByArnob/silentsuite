@@ -21,6 +21,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import org.json.JSONObject
@@ -111,15 +112,20 @@ internal object EngineHost {
         private val binding = SyncProbeAdmission.Binding(profile, row, number)
         private val log = SyncProbeLog(logFile(context))
         private var view: WebView? = null
-        private var adopted = false
+        @VisibleForTesting internal var adopted = false
+            private set
         private var finished = false
         private val timeout = Runnable { finish(SyncProbePolicy.HostCode.TIMEOUT.code) }
 
         @SuppressLint("SetJavaScriptEnabled")
         fun begin() {
             main.postDelayed(timeout, SyncProbePolicy.HOST_TIMEOUT_MS)
-            val bundle = WebAppBundle.load(context.assets) ?: return finish(SyncProbePolicy.HostCode.NO_BUNDLE.code)
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+            // Device tests serve their fixture bundle, as for the web home (debug builds only).
+            val assets = (if (BuildConfig.DEBUG) WebAppActivity.assetsOverride else null) ?: context.assets
+            val bundle = WebAppBundle.load(assets) ?: return finish(SyncProbePolicy.HostCode.NO_BUNDLE.code)
+            // With the provider missing or disabled the first feature check throws an Error, so ask first.
+            if (!WebCalendar.webViewProviderPresent(context) ||
+                !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
                 return finish(SyncProbePolicy.HostCode.UNAVAILABLE.code)
             // A leftover profile of an interrupted run is removed before a new one starts.

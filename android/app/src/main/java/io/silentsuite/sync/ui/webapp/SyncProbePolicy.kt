@@ -44,6 +44,7 @@ internal object SyncProbePolicy {
 
     enum class HostCode(val code: String) {
         UNAVAILABLE("unavailable"), NO_BUNDLE("no_bundle"), REFUSED("refused"), CANCELLED("cancelled"), TIMEOUT("host_timeout"),
+        RENDERER_GONE("renderer_gone"),
     }
 
     data class Counts(val collections: Int, val items: Int, val bytes: Long, val parseFailures: Int) {

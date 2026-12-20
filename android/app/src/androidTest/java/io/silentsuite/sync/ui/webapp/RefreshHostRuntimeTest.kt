@@ -36,6 +36,7 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.SharedSessionRows
 import io.silentsuite.sync.utils.AndroidCompat
+import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -148,6 +149,27 @@ class RefreshHostRuntimeTest {
         BackgroundRefresh.set(context, false)
         await("switching off to cancel the job and delete the log") {
             if (pendingJob() == null && !RefreshHost.logFile(context).exists()) true else null
+        }
+    }
+
+    @Test
+    fun anIntervalChosenInSettingsSchedulesOrCancelsTheJobAtOnce() {
+        val account = addRefreshRow("settings-interval", REPORT)
+        val row = identity(account)
+        switchOn()
+        launchWebHome(account).use { scenario ->
+            val view = webView(scenario)
+            if (view == null || !supported(row)) return@use assertNull(pendingJob())
+            awaitTitle(view, "fixture start")
+            onMain { view.loadUrl("$ORIGIN/settings/android/") }
+            awaitTitle(view, "fixture settings")
+            // Manual sync to automatic in the open Settings: the job exists before the home closes or resumes.
+            assertTrue(settingsCommand(view, "setSyncInterval", """{"seconds":$INTERVAL_SECONDS}""").getBoolean("ok"))
+            assertEquals(INTERVAL_SECONDS, policy.read(account, row.creationId)?.interval)
+            assertEquals(TimeUnit.SECONDS.toMillis(INTERVAL_SECONDS), checkNotNull(pendingJob()) { "no job after the interval change" }.intervalMillis)
+            // Back to manual: no job is left to deliver.
+            assertTrue(settingsCommand(view, "setSyncInterval", """{"seconds":${AccountSettings.SYNC_INTERVAL_MANUALLY}}""").getBoolean("ok"))
+            assertNull(pendingJob())
         }
     }
 
@@ -585,6 +607,25 @@ class RefreshHostRuntimeTest {
         onMain { view.evaluateJavascript(script) { answer.set(it); latch.countDown() } }
         assertTrue("The page did not answer: $script", latch.await(15, TimeUnit.SECONDS))
         return JSONTokener(answer.get()).nextValue().takeIf { it != org.json.JSONObject.NULL }
+    }
+
+    /** One request on the Settings document's channel and its reply. */
+    private fun settingsCommand(view: WebView, operation: String, args: String): JSONObject {
+        val id = "refresh-${System.nanoTime()}"
+        val raw = """{"version":1,"id":"$id","operation":"$operation","args":$args}"""
+        assertEquals(true, evaluate(view, """
+            (() => {
+                const port = window.silentSuiteAndroidSettings
+                if (!port) return false
+                window.fixtureSettingsReplies ||= {}
+                port.onmessage = event => { window.fixtureSettingsReplies[JSON.parse(event.data).id] = event.data }
+                port.postMessage(${JSONObject.quote(raw)})
+                return true
+            })()
+        """.trimIndent()))
+        return JSONObject(await("the Settings channel reply") {
+            evaluate(view, "window.fixtureSettingsReplies?.[${JSONObject.quote(id)}] ?? null") as? String
+        })
     }
 
     // --- plumbing ---

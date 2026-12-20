@@ -577,6 +577,9 @@ internal class WebSettingsActions(
                                     SystemSyncPolicy.Result.UNAVAILABLE, SystemSyncPolicy.Result.STALE -> false
                                 }
                             }
+                            // Background refresh follows the account's interval: a job for the new one
+                            // now, or none for manual sync, not only at the next home resume.
+                            if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
                             if (allowed()) done(confirmed)
                         }
                         return
@@ -586,14 +589,16 @@ internal class WebSettingsActions(
                         .filter { settings.getSyncInterval(it) != null }
                     if (authorities.isEmpty()) unavailable()
                     else {
-                        done(authorities.all { authority ->
+                        val confirmed = authorities.all { authority ->
                             if (!allowed()) false
                             else {
                                 if (settings.getSyncInterval(authority) != seconds)
                                     settings.setSyncInterval(authority, seconds)
                                 settings.getSyncInterval(authority) == seconds
                             }
-                        })
+                        }
+                        if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
+                        done(confirmed)
                     }
                 }
                 WebSettingsProtocol.Operation.setSyncWifiOnly -> {

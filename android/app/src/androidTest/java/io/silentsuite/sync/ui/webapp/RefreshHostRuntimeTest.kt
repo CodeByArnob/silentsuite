@@ -36,6 +36,7 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.SharedSessionRows
 import io.silentsuite.sync.utils.AndroidCompat
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.After
@@ -260,6 +261,51 @@ class RefreshHostRuntimeTest {
     }
 
     @Test
+    fun aCompleteRunReplacesTheStoredScheduleThroughTheRefreshChannel() {
+        val account = addRefreshRow("transfer", TRANSFER)
+        val row = identity(account)
+        switchOn()
+        if (!supported(row)) return assertNothingStarts(row)
+        val (owner, storage) = storeSchedule(account)
+        val before = checkNotNull(storage.read())
+        assertEquals(listOf("Stored"), before.entries.map { it.title })
+        assertEquals(RefreshPolicy.Start.RUN, startRun())
+        // The fixture reports "ok" only when the host accepted begin, stage and commit on the live lease.
+        assertEquals("ok", awaitRuns(row, 1).single().code)
+        assertNothingLeftOfTheRun()
+        val after = checkNotNull(storage.read())
+        assertEquals(listOf("Refreshed"), after.entries.map { it.title })
+        assertEquals("the host replaces, never changes the mode revision", before.modeRevision, after.modeRevision)
+        writer { ReminderDelivery.revoke(context, owner.key) }
+    }
+
+    @Test
+    fun aRunAfterProcessDeathStartsCleanAndTheHomeReopensOnItsProfileAndSchedule() {
+        val account = addRefreshRow("process-death", REPORT)
+        val row = identity(account)
+        switchOn()
+        if (!supported(row)) return assertNothingStarts(row)
+        val (owner, storage) = storeSchedule(account)
+        val schedule = storage.read()
+        val profile = onMain { WebCalendar.get().enabledProfile(row)?.name }
+        // A process that died mid-run leaves the log of earlier runs, the web home's profile and the
+        // stored schedule on disk; the token, the lease and the host view lived in memory only. A test
+        // cannot kill its own process, so it recreates that state and starts from it.
+        SyncProbeLog(RefreshHost.logFile(context)).append(row, earlierRun(), emptyMap())
+        assertNull(onMain { RefreshHost.active })
+        assertEquals(RefreshPolicy.Start.RUN, startRun())
+        assertEquals(listOf("cancelled", "ok"), awaitRuns(row, 2).map { it.code })
+        assertNothingLeftOfTheRun()
+        // Reopened: the home loads in the same profile, and the run left the schedule as it was.
+        launchWebHome(account).use { scenario ->
+            awaitTitle(checkNotNull(webView(scenario)), "fixture start")
+        }
+        assertEquals(profile, onMain { WebCalendar.get().enabledProfile(row)?.name })
+        assertEquals(schedule, storage.read())
+        writer { ReminderDelivery.revoke(context, owner.key) }
+    }
+
+    @Test
     fun aSpentTokenOrAReloadedDocumentGetsNoLease() {
         val account = addRefreshRow("replay", REPLAY)
         val row = identity(account)
@@ -449,6 +495,26 @@ class RefreshHostRuntimeTest {
     private fun shell(command: String): String {
         val descriptor = instrumentation.uiAutomation.executeShellCommand(command)
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    // --- reminders ---
+
+    private fun <T> writer(block: () -> T) = runBlocking(ReminderDelivery.writer) { block() }
+
+    /** A calendar schedule stored as the open app stores it, for the row's web home profile. */
+    private fun storeSchedule(account: Account): Pair<ReminderDelivery.Owner, ReminderStorage> {
+        val row = identity(account)
+        val owner = ReminderDelivery.Owner(row, checkNotNull(onMain { WebCalendar.get().enabledProfile(row) }).name)
+        return writer {
+            ReminderDelivery.enable(context, owner)
+            val id = checkNotNull(owner.installation(context))
+            val type = SystemSyncPolicy.Type.CALENDAR
+            val revision = checkNotNull(ReminderDelivery.revision(context, owner, type)) { "the row must own calendar reminders" }
+            val at = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(2)
+            ReminderDelivery.replace(context, owner, id, type, revision, "",
+                listOf(ReminderEntry("c".repeat(64), "d".repeat(64), at, "Stored")), false) { true }
+            owner to ReminderStorage(context, id, type.name)
+        }
     }
 
     // --- accounts ---
@@ -653,6 +719,7 @@ class RefreshHostRuntimeTest {
         const val REPLAY = "fixture-refresh-replay"
         const val RELOAD = "fixture-refresh-reload"
         const val HOLD = "fixture-refresh-hold"
+        const val TRANSFER = "fixture-refresh-transfer"
         const val INTERVAL_SECONDS = 3_600L
         val SETTLED = setOf(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy.Result.WAITING)
         /** Longer than the host's own timeout, so a hung run fails as "host_timeout", not here. */

@@ -167,6 +167,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     discovering ??= useEtebaseStore.getState().reconcileCollections()
       .catch(() => undefined).finally(() => { discovering = undefined })
   }
+  const heldPages = new Map<string, Parameters<NonNullable<SyncPageConsumer['accepted']>>[1]>()
   // Where the poll's read of each notes notebook began, for `collectionLive`.
   const notebookReadStarts = new Map<string, number>()
   function publishDomainStatus(domain: Domain, status: 'loaded' | 'failed') {
@@ -185,6 +186,16 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     const changedAccess = pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)
     // The host writes nothing for a type whose membership or access changed; the open app reconciles it.
     if (host && (changedAccess || host.stopped(type))) return rediscover(type)
+    if (host && !group) {
+      // The host holds a type's listings until every collection of the type has listed, then writes
+      // them as one: a sibling that later turns out deleted or unshared (a 404 after this listing)
+      // must leave the type's copy unchanged, in either completion order (B6).
+      const held = [...heldPages.get(type) ?? [], ...pages]
+      heldPages.set(type, held)
+      if (!state.collections[domain].every(c => held.some(page => page.collection.uid === c.uid))) return
+      heldPages.delete(type)
+      pages = held
+    }
     offline.accepted(type, pages, expected)
     host?.listed(type, pages.map(({ collection }) => collection.uid))
     if (changedAccess) rediscover(type)

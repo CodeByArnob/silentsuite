@@ -61,8 +61,12 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
   const host: PageConsumerHost = {
     queue: readQueueProjection,
     failed(collectionType, error) {
+      const name = (error as { name?: unknown } | null)?.name
       // A listing past the page cap was abandoned before anything was applied; the app catches up.
-      if ((error as { name?: unknown } | null)?.name === 'SyncListingTooLargeError') return stop(collectionType, 'too_large')
+      if (name === 'SyncListingTooLargeError') return stop(collectionType, 'too_large')
+      // A 404 means the collection was deleted or unshared: the consumer already stopped the type as
+      // "membership changed" (`collectionDeleted`), which is not a run failure (B6).
+      if (name === 'NotFoundError') return
       // Recorded only: the open app handles a refused session or a key-pin mismatch as it does today.
       const code = classifyFailure(error)
       failure ??= code

@@ -12,6 +12,7 @@ const io = vi.hoisted(() => ({
   responses: new Map<string, { promise: Promise<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void }>(),
   written: [] as string[],
   failWrite: undefined as unknown,
+  calendars: ['home'],
 }))
 function deferred(key: string) {
   let resolve!: (v: unknown) => void, reject!: (e: unknown) => void
@@ -30,12 +31,14 @@ vi.mock('../offline-resume', async (original) => {
 vi.mock('../offline-copy', async (original) => ({
   ...await original<object>(),
   readOfflineSnapshot: async (_access: unknown, _account: unknown, domain: string) => ({
-    revision: 'rev-0', snapshot: { syncedAt: 1, collections: [{ collection: collection(domain === 'etebase.vevent' ? 'home' : 'list'), items: [], cursor: 'cursor' }] },
+    revision: 'rev-0', snapshot: { syncedAt: 1, collections: (domain === 'etebase.vevent' ? io.calendars : ['list'])
+      .map(uid => ({ collection: collection(uid), items: [], cursor: 'cursor' })) },
   }),
   prepareOfflineSnapshot: (_access: unknown, _account: unknown, domain: string, batch: { pages: { collection: { uid: string } }[] }) =>
     async () => {
       if (io.failWrite) throw io.failWrite
-      io.written.push(...batch.pages.map(p => domain + ':' + p.collection.uid))
+      // One entry per write: the stand-in disk records which listings each write committed together.
+      io.written.push(batch.pages.map(p => domain + ':' + p.collection.uid).join('+'))
       return 'rev-' + io.written.length
     },
 }))
@@ -48,7 +51,7 @@ vi.mock('@silentsuite/core', async (original) => {
       getItemManager: (c: { uid: string }) => ({ list: () => io.responses.get('list:' + c.uid)!.promise }),
     }),
   }
-  const listCollections = async () => new Map([['etebase.vevent', [{ uid: 'home', accessLevel: 1 }]], ['etebase.vtodo', [{ uid: 'list', accessLevel: 1 }]]])
+  const listCollections = async () => new Map([['etebase.vevent', io.calendars.map(uid => ({ uid, accessLevel: 1 }))], ['etebase.vtodo', [{ uid: 'list', accessLevel: 1 }]]])
   return { ...core, restoreSession: async () => account, getAccountFingerprint: () => 'synthetic account', setCollectionKeyPinStore: () => {}, listCollections }
 })
 
@@ -76,12 +79,13 @@ beforeEach(() => {
   io.responses.clear()
   io.written.length = 0
   io.failWrite = undefined
+  io.calendars = ['home']
   useEtebaseStore.setState({ account: null, accountFingerprint: null })
   // The real local auth restore, from a current remembered-device marker.
   useAuthStore.setState({ user: null, isAuthenticated: false })
   localStorage.setItem('silentsuite-hosted-validation-remembered', JSON.stringify({ userId: 'synthetic-owner', validatedAt: Date.now(), rememberDevice: true }))
   localStorage.setItem(OFFLINE_GENERATION, 'synthetic-generation')
-  for (const uid of ['home', 'list']) { deferred('fetch:' + uid); deferred('list:' + uid) }
+  for (const uid of ['home', 'work', 'list']) { deferred('fetch:' + uid); deferred('list:' + uid) }
 })
 
 it.each([
@@ -128,4 +132,44 @@ it('with no failure both listings commit, in either order', async () => {
   await done
   expect(io.written.sort()).toEqual(['etebase.vevent:home', 'etebase.vtodo:list'])
   expect(run.result().code).toBe('ok')
+})
+
+const notFound = () => Object.assign(new Error('gone'), { name: 'NotFoundError' })
+const list = (uid: string) => {
+  io.responses.get('fetch:' + uid)!.resolve(collection(uid))
+  io.responses.get('list:' + uid)!.resolve({ data: [], stoken: 'next', done: true })
+}
+
+it.each([
+  ['the listed sibling first', ['home', 'work']],
+  ['the missing sibling first', ['work', 'home']],
+])('a calendar whose sibling returns 404 writes nothing for the type, with %s', async (_order, order) => {
+  io.calendars = ['home', 'work']
+  const { run, done } = await start()
+  await settle()
+  for (const uid of order) {
+    if (uid === 'work') io.responses.get('fetch:work')!.reject(notFound())
+    else list(uid)
+    await settle()
+  }
+  list('list')
+  await done
+  // Only the other type reached the disk; the calendar copy is unchanged.
+  expect(io.written).toEqual(['etebase.vtodo:list'])
+  expect(run.result()).toMatchObject({ code: 'membership_changed', types: { calendar: { state: 'membership_changed' }, tasks: { state: 'ok' } } })
+  expect(run.remindersReplaceable('calendar', 'install:1')).toBe(false)
+})
+
+it('a type with two collections commits both listings in one write once both listed', async () => {
+  io.calendars = ['home', 'work']
+  const { run, done } = await start()
+  await settle()
+  list('work')
+  await settle()
+  expect(io.written).toEqual([])
+  list('home')
+  list('list')
+  await done
+  expect(io.written.sort()).toEqual(['etebase.vevent:work+etebase.vevent:home', 'etebase.vtodo:list'])
+  expect(run.result()).toMatchObject({ code: 'ok', types: { calendar: { state: 'ok', pages: 2 } } })
 })

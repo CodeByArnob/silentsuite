@@ -171,11 +171,12 @@ describe('runBackgroundRefresh', () => {
     expect(script.engines[0]).toMatchObject({ stopped: true, options: { maxListPages: 3 } })
   })
 
-  it('B6/B7 (d): a partial poll, one sibling listing never finished, writes that sibling nothing and blocks reminders', async () => {
+  it('B6/B7 (d): a partial poll, one sibling listing never finished, writes the type nothing and blocks reminders', async () => {
     const written = copy({ 'etebase.vevent': [{ uid: 'home', items: [] }, { uid: 'work', items: [] }] })
     script.pages.set('work', { defer: true })
     const { run, result } = await refresh(['calendar'])
-    expect(written).toEqual(['etebase.vevent:home'])
+    // The finished sibling is held with the unfinished one: the type's copy stays as it was.
+    expect(written).toEqual([])
     expect(result).toMatchObject({ code: 'partial', types: { calendar: { state: 'skipped' } } })
     expect(run.remindersReplaceable('calendar', 'install:1')).toBe(false)
   })

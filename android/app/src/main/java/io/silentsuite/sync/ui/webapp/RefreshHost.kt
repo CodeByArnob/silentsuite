@@ -174,7 +174,14 @@ internal object RefreshHost {
                 allowContentAccess = false
             }
             created.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+                // WebView asks here for every navigation the document starts, a reload included, so
+                // refusing it means onPageStarted never sees one: the attempt itself ends the run, or it
+                // would hold the job until the host timeout. Posted, so the view is not destroyed
+                // inside its own navigation check.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (view === this@Run.view) main.post { finish(RefreshPolicy.HostCode.CANCELLED.code) }
+                    return true
+                }
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     // A reload or navigation is a new document: it never inherits the lease.
                     if (pageStarted) return finish(RefreshPolicy.HostCode.CANCELLED.code)

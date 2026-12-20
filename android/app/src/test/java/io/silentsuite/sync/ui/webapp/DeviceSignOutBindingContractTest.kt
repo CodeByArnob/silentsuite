@@ -9,6 +9,7 @@
 package io.silentsuite.sync.ui.webapp
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,8 +21,11 @@ class DeviceSignOutBindingContractTest {
     @Test fun writeMarkerRevalidatesTheReviewedProfileAndGeneration() {
         val write = seams.substringAfter("override fun writeMarker(").substringBefore("override fun markNotesClearing(")
         assertTrue(write.indexOf("stillBound()") in 0 until write.indexOf("DeviceSignOut.writeMarker("))
-        assertTrue(write.contains("WebCalendar.get().enabledProfile(row)"))
-        assertTrue(write.contains("it.name == profile && it.generation == generation } ?: true"))
+        // The ledger, not the enabled profile: an unreadable ledger (null) refuses through the failed !!.
+        assertTrue(write.contains("WebCalendar.get().records() }!!.filter { it.owner == row && it.live }"))
+        assertTrue(write.contains(".all { it.name == profile && it.generation == generation }"))
+        assertFalse(write.contains("enabledProfile("))
+        assertFalse(write.contains("?: true"))
         assertTrue(write.contains(".getOrDefault(false)"))
     }
 }

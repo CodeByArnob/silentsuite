@@ -358,12 +358,14 @@ internal object DeviceSignOut {
         @Volatile private var cookies: String? = null
 
         // The question was asked about this profile; another profile bound to the row since then refuses (ask
-        // again), so a new profile is never left outside the cleanup. No enabled profile binds nothing new.
+        // again), so a new profile is never left outside the cleanup. The ledger is read directly (not the
+        // enabled profile, which is also absent when WebView or the bundle is unavailable), so an unreadable
+        // ledger refuses and only a ledger without another live profile of the row proves nothing new is bound.
         override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
             DeviceSignOut.writeMarker(context, marker)
         private fun stillBound() = runCatching {
-            DeviceSignOut.onMain { WebCalendar.get().enabledProfile(row) }
-                ?.let { it.name == profile && it.generation == generation } ?: true
+            DeviceSignOut.onMain { WebCalendar.get().records() }!!.filter { it.owner == row && it.live }
+                .all { it.name == profile && it.generation == generation }
         }.getOrDefault(false)
         override fun markNotesClearing(main: ExactAccountIdentity) = main == row &&
             writeMarker(context, marker.copy(notesClearing = true))

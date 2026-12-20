@@ -135,8 +135,13 @@ class RefreshHostRuntimeTest {
         BackgroundRefresh.schedule(context)
 
         if (supported(row)) {
+            // A periodic job is due as soon as it is scheduled, so the system may deliver it on its own
+            // after any schedule above, and the next reschedule stops that run ("cancelled"). Only the
+            // delivery below is checked: it, or a system delivery it then finds running, ends "ok".
+            assertNothingLeftOfTheRun()
+            val before = log(row).runs.size
             deliverJob()
-            assertEquals("ok", awaitRuns(row, 1).single().code)
+            assertEquals("ok", awaitRuns(row, before + 1).last().code)
             assertNothingLeftOfTheRun()
         }
 

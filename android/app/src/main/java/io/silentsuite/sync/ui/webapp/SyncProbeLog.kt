@@ -12,7 +12,8 @@ import java.security.MessageDigest
  */
 internal class SyncProbeLog(private val file: File) {
     data class Run(val startedAt: Long, val code: String, val wallMs: Long, val hostCpuMs: Long, val counts: List<SyncProbePolicy.Counts>)
-    data class State(val cursors: Map<String, String>, val runs: List<Run>)
+    /** [next]: the collection a capped run stopped at, where the next run starts. */
+    data class State(val cursors: Map<String, String>, val runs: List<Run>, val next: String? = null)
 
     private val CODE = Regex("[a-z_]{1,16}")
 
@@ -21,10 +22,12 @@ internal class SyncProbeLog(private val file: File) {
         if (lines.getOrNull(0) != HEADER || lines.getOrNull(1) != "row ${rowKey(row)}") return@runCatching EMPTY
         val cursors = LinkedHashMap<String, String>()
         val runs = ArrayList<Run>()
+        var next: String? = null
         for (line in lines.drop(2)) {
             val parts = line.split(' ')
             when (parts[0]) {
                 "cursor" -> if (parts.size == 3) cursors[parts[1]] = parts[2]
+                "next" -> if (parts.size == 2) next = parts[1]
                 "run" -> if (parts.size == 5 + 4 * SyncProbePolicy.TYPES.size && CODE.matches(parts[2])) {
                     val numbers = parts.drop(3).map { it.toLong() }
                     runs += Run(parts[1].toLong(), parts[2], numbers[0], numbers[1], numbers.drop(2).chunked(4).map {
@@ -33,16 +36,18 @@ internal class SyncProbeLog(private val file: File) {
                 }
             }
         }
-        State(cursors, runs)
+        State(cursors, runs, next)
     }.getOrDefault(EMPTY)
 
-    /** Appends [run], keeps the newest [MAX_RUNS], and replaces the cursors when [cursors] is given. */
-    fun append(row: ExactAccountIdentity, run: Run, cursors: Map<String, String>?) {
+    /** Appends [run], keeps the newest [MAX_RUNS], and replaces the cursors and [next] when [cursors] is given. */
+    fun append(row: ExactAccountIdentity, run: Run, cursors: Map<String, String>?, next: String? = null) {
         val old = read(row)
         val kept = (cursors ?: old.cursors).entries.take(SyncProbePolicy.MAX_CURSORS)
+        val resume = if (cursors != null) next else old.next
         val text = buildString {
             append(HEADER).append('\n').append("row ").append(rowKey(row)).append('\n')
             for ((uid, stoken) in kept) append("cursor ").append(uid).append(' ').append(stoken).append('\n')
+            if (resume != null) append("next ").append(resume).append('\n')
             for (r in (old.runs + run).takeLast(MAX_RUNS)) {
                 append("run ").append(r.startedAt).append(' ').append(r.code).append(' ').append(r.wallMs).append(' ').append(r.hostCpuMs)
                 for (c in r.counts) append(' ').append(c.collections).append(' ').append(c.items).append(' ').append(c.bytes).append(' ').append(c.parseFailures)

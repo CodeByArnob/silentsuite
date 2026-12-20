@@ -16,6 +16,8 @@ export interface ProbeResult {
   wallMs: number
   types: Record<ProbeType, TypeCounts>
   cursors: Record<string, string>
+  /** The collection a capped run stopped at; the next run starts there. */
+  next?: string
 }
 
 /** The few SDK calls the probe needs, so tests can supply a fake account. */
@@ -49,6 +51,7 @@ export async function runProbe(options: {
   account: ProbeAccount
   parsers: Parsers
   cursors: Record<string, string>
+  next?: string
   maxPages: number
   deadlineMs: number
   signal: AbortSignal
@@ -81,40 +84,53 @@ export async function runProbe(options: {
   }
 
   let code: ProbeCode = 'ok'
+  let next: string | undefined
+  let current: string | undefined
   try {
+    const queue: { type: ProbeType; collection: ProbeCollection }[] = []
     for (const type of Object.keys(PROBE_TYPES) as ProbeType[]) {
       const listed = await guarded(options.account.listCollections(PROBE_TYPES[type], MAX_COLLECTIONS))
       if (!listed.done) complete = false
       for (const collection of listed.data) {
         if (collection.isDeleted || !UID.test(collection.uid)) continue
         types[type].collections++
-        let stoken: string | undefined = cursors[collection.uid]
-        for (;;) {
-          if (pages >= options.maxPages) { complete = false; break }
-          pages++
-          const page: ProbePage<ProbeItem> = await guarded(options.account.listItems(collection, stoken, ITEMS_PER_PAGE))
-          for (const item of page.data) {
-            if (item.isDeleted) continue
-            types[type].items++
-            try {
-              const text = await guarded(item.getContent(1))
-              types[type].bytes += text.length
-              options.parsers[type](text)
-            } catch (error) {
-              if (error instanceof Stop) throw error
-              types[type].parseFailures++
-            }
-          }
-          // The cursor advances only after the whole page was read, so a cut-off page is read again.
-          if (page.stoken && CURSOR.test(page.stoken)) stoken = page.stoken
-          if (page.done) break
-        }
-        if (stoken) cursors[collection.uid] = stoken
+        queue.push({ type, collection })
       }
+    }
+    // Every collection costs a page, so a capped run that always began at the first one would
+    // never reach the later ones: each run starts where the last one stopped and wraps around.
+    const start = Math.max(0, queue.findIndex(({ collection }) => collection.uid === options.next))
+    for (let index = 0; index < queue.length && next === undefined; index++) {
+      const { type, collection } = queue[(start + index) % queue.length]
+      current = collection.uid
+      let stoken: string | undefined = cursors[collection.uid]
+      for (;;) {
+        if (pages >= options.maxPages) { complete = false; next = collection.uid; break }
+        pages++
+        const page: ProbePage<ProbeItem> = await guarded(options.account.listItems(collection, stoken, ITEMS_PER_PAGE))
+        for (const item of page.data) {
+          if (item.isDeleted) continue
+          types[type].items++
+          try {
+            const text = await guarded(item.getContent(1))
+            types[type].bytes += text.length
+            options.parsers[type](text)
+          } catch (error) {
+            if (error instanceof Stop) throw error
+            types[type].parseFailures++
+          }
+        }
+        // The cursor advances only after the whole page was read, so a cut-off page is read again.
+        if (page.stoken && CURSOR.test(page.stoken)) stoken = page.stoken
+        if (page.done) break
+      }
+      if (stoken) cursors[collection.uid] = stoken
     }
     if (!complete) code = 'partial'
   } catch (error) {
     code = classify(error)
+    // A run cut short also resumes at the collection it was reading.
+    next = current
   }
-  return { code, wallMs: Math.round(now() - started), types, cursors }
+  return { code, wallMs: Math.round(now() - started), types, cursors, ...(next ? { next } : {}) }
 }

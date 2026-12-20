@@ -31,7 +31,10 @@ class SyncProbePolicyTest {
     private val counts = SyncProbePolicy.Counts(1, 10, 1000, 1)
     private val report = SyncProbePolicy.Report("ok", 1200, SyncProbePolicy.TYPES.associateWith { counts }, mapOf("uid_1" to "stoken-1"))
 
-    @Test fun acceptsTheExactShape() = assertTrue(SyncProbePolicy.valid(report))
+    @Test fun acceptsTheExactShape() {
+        assertTrue(SyncProbePolicy.valid(report))
+        assertTrue(SyncProbePolicy.valid(report.copy(code = "partial", next = "uid_2")))
+    }
 
     @Test fun refusesAnythingElse() {
         assertFalse(SyncProbePolicy.valid(report.copy(code = "host_timeout")))
@@ -41,6 +44,7 @@ class SyncProbePolicyTest {
         assertFalse(SyncProbePolicy.valid(report.copy(types = report.types + ("tasks" to counts.copy(parseFailures = 11)))))
         assertFalse(SyncProbePolicy.valid(report.copy(cursors = mapOf("a b" to "x"))))
         assertFalse(SyncProbePolicy.valid(report.copy(cursors = mapOf("a" to "x\ny"))))
+        assertFalse(SyncProbePolicy.valid(report.copy(next = "a b")))
         assertFalse(SyncProbePolicy.valid(report.copy(cursors = (0..SyncProbePolicy.MAX_CURSORS).associate { "u$it" to "s" })))
     }
 }

@@ -187,16 +187,17 @@ internal object EngineHost {
                 return finish(SyncProbePolicy.HostCode.REFUSED.code)
             }
             adopted = true
+            val state = log.read(row)
             val cursors = JSONObject()
-            for ((uid, stoken) in log.read(row).cursors) cursors.put(uid, stoken)
-            send(JSONObject().put("ok", true).put("session", session).put("cursors", cursors)
+            for ((uid, stoken) in state.cursors) cursors.put(uid, stoken)
+            send(JSONObject().put("ok", true).put("session", session).put("cursors", cursors).putOpt("next", state.next)
                 .put("maxPages", SyncProbePolicy.MAX_PAGES).put("deadlineMs", SyncProbePolicy.PAGE_DEADLINE_MS).toString())
         }
 
         private fun report(result: JSONObject?) {
             val parsed = result?.let { runCatching { parse(it) }.getOrNull() }?.takeIf(SyncProbePolicy::valid)
             if (parsed == null) return finish("failed")
-            finish(parsed.code, counts = SyncProbePolicy.TYPES.map { parsed.types.getValue(it) }, cursors = parsed.cursors)
+            finish(parsed.code, counts = SyncProbePolicy.TYPES.map { parsed.types.getValue(it) }, cursors = parsed.cursors, next = parsed.next)
         }
 
         private fun parse(json: JSONObject): SyncProbePolicy.Report {
@@ -210,6 +211,7 @@ internal object EngineHost {
                     }
                 },
                 cursors.keys().asSequence().associateWith { cursors.getString(it) },
+                if (json.isNull("next")) null else json.getString("next"),
             )
         }
 
@@ -217,6 +219,7 @@ internal object EngineHost {
         fun finish(
             code: String, keepLog: Boolean = true,
             counts: List<SyncProbePolicy.Counts> = SyncProbeLog.zeroCounts(), cursors: Map<String, String>? = null,
+            next: String? = null,
         ) {
             if (finished) return
             finished = true
@@ -235,7 +238,7 @@ internal object EngineHost {
             if (active === this) active = null
             if (keepLog && rowCurrent(context, row)) runCatching {
                 log.append(row, SyncProbeLog.Run(startedAt, code, SystemClock.elapsedRealtime() - startedWall,
-                    Process.getElapsedCpuTime() - startedCpu, counts), cursors)
+                    Process.getElapsedCpuTime() - startedCpu, counts), cursors, next)
             }.onFailure { Logger.log.warning("Sync probe log not written: ${it.javaClass.name}") }
             else log.delete()
             done()

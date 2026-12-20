@@ -51,7 +51,7 @@ internal object SyncProbePolicy {
             parseFailures in 0..items
     }
 
-    data class Report(val code: String, val wallMs: Long, val types: Map<String, Counts>, val cursors: Map<String, String>)
+    data class Report(val code: String, val wallMs: Long, val types: Map<String, Counts>, val cursors: Map<String, String>, val next: String? = null)
 
     val TYPES = listOf("calendar", "contacts", "tasks")
 
@@ -60,5 +60,6 @@ internal object SyncProbePolicy {
         report.code in PAGE_CODES && report.wallMs in 0..PAGE_DEADLINE_MS * 2 &&
             report.types.keys == TYPES.toSet() && report.types.values.all { it.valid } &&
             report.cursors.size <= MAX_CURSORS &&
-            report.cursors.all { (uid, stoken) -> UID.matches(uid) && CURSOR.matches(stoken) }
+            report.cursors.all { (uid, stoken) -> UID.matches(uid) && CURSOR.matches(stoken) } &&
+            (report.next == null || UID.matches(report.next))
 }

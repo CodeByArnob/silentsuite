@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runProbe, type ProbeAccount, type ProbeItem, type Parsers } from '../sync-probe'
+import { MAX_CURSORS, runProbe, type ProbeAccount, type ProbeItem, type Parsers } from '../sync-probe'
 
 const item = (text: string, isDeleted = false): ProbeItem => ({ isDeleted, getContent: async () => text })
 const parsers: Parsers = {
@@ -129,6 +129,18 @@ describe('sync probe run', () => {
     const second = await runProbe({ ...base, deadlineMs: 20, cursors: first.cursors, next: first.next, account: slow })
     expect(second.cursors).toEqual({ cal1: 's2' })
     expect(seen).toEqual(['cal1:-', 'cal1:s1', 'cal1:s1', 'cal1:s2'])
+  })
+
+  it('drops cursors of deleted or no longer listed collections and bounds the map', async () => {
+    const result = await runProbe({ ...base, cursors: { cal1: 'c', gone: 'g', removed: 'r' }, account: account({
+      cal1: [{ data: [], stoken: 'c', done: true }],
+      book1: [{ data: [], stoken: 'b1', done: true }],
+    }) })
+    expect(result.cursors).toEqual({ cal1: 'c', book1: 'b1' })
+    const many = Object.fromEntries(Array.from({ length: MAX_CURSORS + 5 }, (_, i) => [`u${i}`, 's']))
+    const stuck: ProbeAccount = { listCollections: () => new Promise(() => {}), listItems: () => new Promise(() => {}) }
+    const cut = await runProbe({ ...base, deadlineMs: 20, cursors: many, account: stuck })
+    expect(Object.keys(cut.cursors)).toHaveLength(MAX_CURSORS)
   })
 
   it('ends with "aborted" when the host tears the page down', async () => {

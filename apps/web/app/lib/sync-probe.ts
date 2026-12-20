@@ -32,6 +32,8 @@ export type Parsers = Record<ProbeType, (text: string) => unknown>
 
 export const MAX_COLLECTIONS = 64
 export const ITEMS_PER_PAGE = 50
+/** The host refuses a report with more cursors (SyncProbePolicy.MAX_CURSORS): one per listed collection. */
+export const MAX_CURSORS = MAX_COLLECTIONS * Object.keys(PROBE_TYPES).length
 const CURSOR = /^[A-Za-z0-9_-]{1,256}$/
 const UID = /^[A-Za-z0-9_-]{1,128}$/
 const utf8 = new TextEncoder()
@@ -63,8 +65,8 @@ export async function runProbe(options: {
   const types = Object.fromEntries(Object.keys(PROBE_TYPES).map((type) =>
     [type, { collections: 0, items: 0, bytes: 0, parseFailures: 0 }])) as Record<ProbeType, TypeCounts>
   // Collections not reached this run keep their earlier cursor.
-  const cursors = Object.fromEntries(Object.entries(options.cursors)
-    .filter(([uid, stoken]) => UID.test(uid) && CURSOR.test(stoken)))
+  let cursors = Object.fromEntries(Object.entries(options.cursors)
+    .filter(([uid, stoken]) => UID.test(uid) && CURSOR.test(stoken)).slice(0, MAX_CURSORS))
   let pages = 0
   let complete = true
 
@@ -98,6 +100,10 @@ export async function runProbe(options: {
         queue.push({ type, collection })
       }
     }
+    // Only listed collections are ever read, so the cursors of deleted or unlisted ones are dropped;
+    // kept, they would pile up past the host's limit and every later report would be refused.
+    const listed = new Set(queue.map(({ collection }) => collection.uid))
+    cursors = Object.fromEntries(Object.entries(cursors).filter(([uid]) => listed.has(uid)))
     // Every collection costs a page, so a capped run that always began at the first one would
     // never reach the later ones: each run starts where the last one stopped and wraps around.
     const start = Math.max(0, queue.findIndex(({ collection }) => collection.uid === options.next))

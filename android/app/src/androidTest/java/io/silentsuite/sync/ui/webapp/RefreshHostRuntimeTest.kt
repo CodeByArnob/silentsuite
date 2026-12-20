@@ -273,6 +273,26 @@ class RefreshHostRuntimeTest {
     }
 
     @Test
+    fun aKilledRendererEndsTheRunOnceWithoutTakingTheAppDown() {
+        val account = addRefreshRow("renderer-gone", HOLD)
+        val row = identity(account)
+        switchOn()
+        if (!supported(row)) return assertNothingStarts(row)
+        assertEquals(RefreshPolicy.Start.RUN, startRun())
+        val run = awaitAdopted()
+        val destroyed = onMain { RefreshHost.viewsDestroyedForTesting }
+        // The system kills a background renderer under memory pressure; terminate() is that death on demand.
+        // Unhandled, it would end this process and the test with it.
+        assertNotNull("the refresh view needs its own renderer process", onMain { run.view?.webViewRenderProcess })
+        assertTrue(onMain { checkNotNull(run.view?.webViewRenderProcess).terminate() })
+        assertEquals("renderer_gone", awaitRuns(row, 1).single().code)
+        assertNothingLeftOfTheRun()
+        assertEquals(1, done.get())
+        assertEquals(destroyed + 1, onMain { RefreshHost.viewsDestroyedForTesting })
+        assertNull(onMain { run.view })
+    }
+
+    @Test
     fun signOutSwitchOffOrAccountReplacementMidRunLeaveNoLogAndRefuseLateCallbacks() {
         val account = addRefreshRow("mid-run", HOLD)
         val row = identity(account)

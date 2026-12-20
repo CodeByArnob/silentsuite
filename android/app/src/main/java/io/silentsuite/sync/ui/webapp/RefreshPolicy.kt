@@ -57,6 +57,7 @@ internal object RefreshPolicy {
 
     enum class HostCode(val code: String) {
         UNAVAILABLE("unavailable"), NO_BUNDLE("no_bundle"), REFUSED("refused"), CANCELLED("cancelled"), TIMEOUT("host_timeout"),
+        RENDERER_GONE("renderer_gone"),
     }
 
     data class TypeResult(val state: String, val pages: Int, val omitted: Int) {

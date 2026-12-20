@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -116,7 +117,8 @@ internal object RefreshHost {
         private val startedCpu = Process.getElapsedCpuTime()
         private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         private val owner = ReminderDelivery.Owner(row, profile.name)
-        private var view: WebView? = null
+        @VisibleForTesting internal var view: WebView? = null
+            private set
         // This view's document instance; a reload or navigation would be a second one.
         private val document = ++documents
         private var pageStarted = false
@@ -187,6 +189,12 @@ internal object RefreshHost {
                         WebAppRequestPolicy.Request.MethodNotAllowed -> WebBundleResponses.empty(405, "Method Not Allowed")
                         WebAppRequestPolicy.Request.Blocked -> WebBundleResponses.blocked()
                     }
+                }
+                // Unhandled, a renderer the system killed (memory pressure) would end the whole app
+                // process, skipping the job callback and the log line. Only this run ends.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (view === this@Run.view) finish(RefreshPolicy.HostCode.RENDERER_GONE.code, rendererGone = true)
+                    return true
                 }
             }
             WebViewCompat.addWebMessageListener(created, CHANNEL, setOf(bundle.originUrl)) { source, message, origin, isMainFrame, reply ->
@@ -316,8 +324,14 @@ internal object RefreshHost {
                 })
         }
 
-        /** Ends the run once: lease revoked, view destroyed, one log line (no cursors), job told. */
-        fun finish(code: String, keepLog: Boolean = true, counts: List<SyncProbePolicy.Counts> = SyncProbeLog.zeroCounts()) {
+        /**
+         * Ends the run once: lease revoked, view destroyed, one log line (no cursors), job told.
+         * After [rendererGone] the view only takes destroy(): any other call on it is undefined.
+         */
+        fun finish(
+            code: String, keepLog: Boolean = true, counts: List<SyncProbePolicy.Counts> = SyncProbeLog.zeroCounts(),
+            rendererGone: Boolean = false,
+        ) {
             if (finished) return
             finished = true
             main.removeCallbacks(timeout)
@@ -326,8 +340,10 @@ internal object RefreshHost {
             batch = null
             scope.cancel()
             view?.let { v ->
-                runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
-                v.stopLoading()
+                if (!rendererGone) {
+                    runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
+                    v.stopLoading()
+                }
                 // Destroyed only: the profile is the web home's own and is never wiped here.
                 v.destroy()
                 viewsDestroyedForTesting++

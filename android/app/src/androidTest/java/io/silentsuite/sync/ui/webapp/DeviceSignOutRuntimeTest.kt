@@ -11,12 +11,15 @@ package io.silentsuite.sync.ui.webapp
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Application
 import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.etebase.client.Account as EtebaseAccount
@@ -34,8 +37,8 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
-import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.CurrentAccountSignOutState
+import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import okhttp3.OkHttpClient
@@ -79,11 +82,12 @@ class DeviceSignOutRuntimeTest {
 
     private fun mainRow(label: String, session: String? = null): ExactAccountIdentity {
         val account = Account("$label-${System.nanoTime()}@example.invalid", App.accountType)
-        assertTrue(manager.addAccountExplicitly(account, null, null))
+        assertTrue("Could not create main row", manager.addAccountExplicitly(account, null, null))
         created += account
         AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
         val generation = "$label-generation"
-        assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
+        assertTrue("Could not store main row generation",
+            AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
         if (session != null) manager.setUserData(account, AccountSettings.KEY_ETEBASE_SESSION, session)
         return ExactAccountIdentity(account.type, account.name, generation)
     }
@@ -134,31 +138,35 @@ class DeviceSignOutRuntimeTest {
         it.name == row.name && manager.getUserData(it, AccountSettings.KEY_CREATION_ID) == row.creationId
     }
 
-    private fun waitUntil(what: String, predicate: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + 15_000
+    private fun waitUntil(what: String, timeoutMs: Long = 15_000, predicate: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline && !predicate()) SystemClock.sleep(50)
         assertTrue("timed out: $what", predicate())
     }
 
-    /** Runs the real device-mode coordinator on the main thread and waits for an end state. */
+    // Use the app's IO dispatcher: awaiting logout inline blocks the main-thread certificate service binding.
     private fun signOut(row: ExactAccountIdentity, keys: Set<String>?, begins: Int = 1): CurrentAccountSignOutState {
-        val ended = CountDownLatch(1)
-        var last: CurrentAccountSignOutState? = null
-        val seams = DeviceSignOut.Seams(context, row, "webapp-v2-runtime-${row.creationId}", 1)
-        instrumentation.runOnMainSync {
-            val coordinator = CurrentAccountSignOutCoordinator(
-                AndroidCurrentAccountSignOut(context, Account(row.name, row.type), row.creationId), device = seams,
-            ) { state ->
-                last = state
-                if (state !is CurrentAccountSignOutState.Idle && state !is CurrentAccountSignOutState.Removing &&
-                    state !is CurrentAccountSignOutState.CleaningUp) ended.countDown()
+        val store = ViewModelStore()
+        lateinit var model: CurrentAccountSignOutViewModel
+        try {
+            instrumentation.runOnMainSync {
+                val factory = ViewModelProvider.AndroidViewModelFactory(context.applicationContext as Application)
+                model = ViewModelProvider(store, factory)[CurrentAccountSignOutViewModel::class.java]
+                val seams = DeviceSignOut.Seams(context, row, "webapp-v2-runtime-${row.creationId}", 1)
+                model.initialize(Account(row.name, row.type), row.creationId, seams)
+                model.confirmDevice(nothing, keys)
+                repeat(begins) { model.begin() }
             }
-            coordinator.confirmDevice(row, nothing, keys)
-            repeat(begins) { coordinator.begin() }
+            waitUntil("sign-out to end", timeoutMs = 20_000) {
+                val state = model.state.value
+                state != null && state !is CurrentAccountSignOutState.Idle &&
+                    state !is CurrentAccountSignOutState.Removing && state !is CurrentAccountSignOutState.CleaningUp
+            }
+            instrumentation.waitForIdleSync()
+            return requireNotNull(model.state.value)
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
         }
-        assertTrue("sign-out did not end", ended.await(20, TimeUnit.SECONDS))
-        instrumentation.waitForIdleSync()
-        return last!!
     }
 
     @Test fun pausedContactEditBeforeUploadIsCountedAndKeptOnCancel() {
@@ -303,8 +311,9 @@ class DeviceSignOutRuntimeTest {
                 val row = mainRow("renewable-$system", saved)
                 val account = Account(row.name, row.type)
                 val store = AccountSessionStore(context, account, row.creationId)
-                assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH,
-                    SessionGrant.encode(token, grant)))
+                assertTrue("Could not store the renewal grant (system=$system)",
+                    AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH,
+                        SessionGrant.encode(token, grant)))
                 var presentAtLogout: Boolean? = null
                 HttpClient.testInterceptor = okhttp3.Interceptor { chain ->
                     if (chain.request().url.encodedPath.endsWith("/authentication/logout/")) presentAtLogout = present(row)
@@ -325,27 +334,28 @@ class DeviceSignOutRuntimeTest {
                             error("refuse removal after capture")
                         }
                         signOut.removeMain(row) { result = it; done.countDown() }
-                        assertTrue(done.await(5, TimeUnit.SECONDS))
+                        assertTrue("Explicit removal callback timed out", done.await(5, TimeUnit.SECONDS))
                         assertEquals(false, result)
-                        assertTrue(blocked)
+                        assertTrue("Renewal was still allowed during explicit removal", blocked)
                     } finally {
                         DepartingSession.afterCapture = {}
                         signOut.close()
                     }
                 }
-                assertTrue(present(row))
+                assertTrue("Refusal lost the account row (system=$system)", present(row))
                 assertEquals(saved, store.read()?.session)
                 assertEquals(grant, store.read()?.grant)
                 assertNull(DepartingSession.awaitOutcome(row))
-                assertTrue(fake.loggedOut.isEmpty())
+                assertTrue("Logout sent before removal (system=$system)", fake.loggedOut.isEmpty())
 
                 if (system) {
                     DepartingSession.allowedRemoval(context, account)
-                    assertTrue(manager.removeAccountExplicitly(account))
+                    assertTrue("System removal failed", manager.removeAccountExplicitly(account))
                     DepartingSession.settleObserved(manager)
                     assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(row))
                 } else {
-                    assertFalse((signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
+                    assertFalse("Explicit sign-out could not verify logout",
+                        (signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
                 }
                 assertEquals(false, presentAtLogout)
                 assertEquals(listOf("Refresh $grant"), fake.loggedOut)

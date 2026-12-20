@@ -253,6 +253,43 @@ describe('runBackgroundRefresh', () => {
     expect(run.remindersReplaceable('calendar', 'install:1')).toBe(true)
   })
 
+  it('B5/B7: a cold document lays a production content-free event update over the copy and withholds the replacement when its text is gone', async () => {
+    // Saved offline as the open app saves a calendar edit: the body goes only into the encrypted
+    // display cache and the queue entry carries no content.
+    useEtebaseStore.setState({ account: {} as any, accountFingerprint: ACCOUNT, itemCache: new Map(), itemCollectionMap: new Map(), itemTypeMap: new Map() })
+    const moved = ics('e1', 'Dentist', 'DTSTART:20270101T150000Z\r\n')
+    expect(await useEtebaseStore.getState().updateItem('calendar', 'e1', moved, { persistEncryptedOfflineContent: true, collectionUid: 'home' })).toBe('queued')
+    expect(JSON.parse(await rawQueue())).toEqual([expect.not.objectContaining({ content: expect.anything() })])
+    useEtebaseStore.setState({ account: null, accountFingerprint: null })
+    const before = await rawQueue()
+    // A cold document: nothing of the display cache is open in memory.
+    await resetDataCache()
+    const snapshots = { 'etebase.vevent': [{ uid: 'home', items: [item('e1', ics('e1', 'Dentist'))] }] }
+    copy(snapshots)
+    const pending = await refresh(['calendar'])
+    expect(pending.result).toMatchObject({ code: 'ok', types: { calendar: { state: 'ok', omitted: 0 } } })
+    expect(useCalendarStore.getState().events.map(e => new Date(e.startDate).toISOString())).toEqual(['2027-01-01T15:00:00.000Z'])
+    expect(pending.run.remindersReplaceable('calendar', 'install:1')).toBe(true)
+    expect(await rawQueue()).toBe(before)
+
+    // The same entry with its text gone from the display cache: never the old time, no replacement.
+    await new Promise<void>((resolve) => {
+      const open = indexedDB.open('silentsuite-data-cache')
+      open.onsuccess = () => {
+        const tx = open.result.transaction('items', 'readwrite')
+        tx.objectStore('items').clear()
+        tx.oncomplete = () => { open.result.close(); resolve() }
+      }
+    })
+    useEtebaseStore.setState({ account: null })
+    await resetDataCache()
+    copy(snapshots)
+    const missing = await refresh(['calendar'])
+    expect(missing.result.types.calendar.omitted).toBe(1)
+    expect(missing.run.remindersReplaceable('calendar', 'install:1')).toBe(false)
+    expect(await rawQueue()).toBe(before)
+  })
+
   it('B9: a refused poll is recorded only; it never reaches the sign-out path and leaves sign-in storage alone', async () => {
     copy({ 'etebase.vevent': [{ uid: 'home', items: [] }] })
     script.pages.set('home', { fail: Object.assign(new Error('refused'), { name: 'UnauthorizedError' }) })

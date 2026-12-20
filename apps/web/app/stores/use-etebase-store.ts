@@ -66,6 +66,7 @@ import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser
 import {
   collectionKeyPinStore,
   ensureEncryptedEnvelope as cacheEnsureEncryptedEnvelope,
+  openStoredEnvelope as cacheOpenStoredEnvelope,
   ensureFingerprint as cacheEnsureFingerprint,
   putItem as cachePutItem,
   getItemsByType as cacheGetItemsByType,
@@ -2348,9 +2349,12 @@ function parseSealedFavoritePayload(plaintext: string): SealedFavoritePayload | 
 
 // Display only. The SDK maps, server revisions and resume cursors always belong
 // to the remote base. A queued body cannot prove a later conditional write.
+// `report.unreadable` counts queued edits whose text could not be read and so are not shown: the
+// Background refresh must not replace a reminder schedule from a view that lacks one (B7).
 async function withQueuedEdits(
-  type: CollectionTypeKey, items: CachedContentItem[], guard: OfflineQueueAccountGuard,
+  type: CollectionTypeKey, items: CachedContentItem[], guard: OfflineQueueAccountGuard, report?: { unreadable: number },
 ): Promise<CachedContentItem[]> {
+  const omit = () => { if (report) report.unreadable++ }
   const state = useEtebaseStore.getState()
   const check = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   // The Background refresh document reads the queue through its read-only projection (B4).
@@ -2379,10 +2383,10 @@ async function withQueuedEdits(
       if (entry.held || !entry.sealed || !entry.itemUid) continue
       const opened = await cacheOpenQueuePayload(entry.sealed, guard.accountFingerprint + '|' + type + '|' + uid, guard.accountEpoch)
       check()
-      if (opened.kind !== 'opened') continue
+      if (opened.kind !== 'opened') { omit(); continue }
       const payload = type === 'notes' ? parseSealedNotePayload(opened.plaintext)
         : type === 'contacts' ? parseSealedFavoritePayload(opened.plaintext) : null
-      if (!payload) continue
+      if (!payload) { omit(); continue }
       content = payload.body.content
       if (payload.kind === 'note') meta = payload.body.meta
     } else if (content === undefined && entry.type === 'update' && (type === 'calendar' || type === 'tasks')) {
@@ -2390,7 +2394,7 @@ async function withQueuedEdits(
       check()
       content = cached.find(row => row.itemUid === uid && row.collectionUid === collectionUid)?.content
     }
-    if (content === undefined) continue
+    if (content === undefined) { omit(); continue }
     // A move may have copied the target before the source delete failed.
     // Keep the optimistic id until replay replaces it exactly once.
     if (entry.confirmedTargetUid && rows.get(entry.confirmedTargetUid)?.collectionUid === collectionUid) {
@@ -6576,7 +6580,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (display && notesAccess() && get().offlineReplayBlocked !== undefined) {
       const guard = captureOfflineQueueAccountGuard(get(), type)
       if (!guard || guard.accountEpoch !== accountEpoch) throw new AccountBoundaryChangedError()
-      return withQueuedEdits(type, results, guard)
+      return withQueuedEdits(type, results, guard, report)
     }
     return notesAccess() ? results : []
   },
@@ -6857,6 +6861,7 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
   )
   const stores = await Promise.all([import('./use-calendar-store'), import('./use-task-store'), import('./use-contact-store')])
+  let envelopeOpened = false
   for (const [key, domain] of COLLECTION_DEFINITIONS) {
     if (key === 'notes' || !start.types.includes(key) || !offline.allowed(domain)) continue
     const snapshot = await offline.read(domain)
@@ -6893,6 +6898,11 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
     // counted as omitted, so this run never replaces that type's reminder schedule (B7).
     // A copy item that fails to decrypt counts as omitted too (B7).
+    // A queued calendar or task edit keeps its text only in the encrypted display cache, so the
+    // overlay needs that envelope's stored key. A cold document opens it read-only (no key is
+    // created); an edit whose text is still missing or unreadable counts as omitted (B7).
+    if (!envelopeOpened) envelopeOpened = await cacheOpenStoredEnvelope(accountFingerprint, accountEpoch)
+    if (!active()) return null
     const report = { unreadable: 0 }
     const rows = await useEtebaseStore.getState().fetchAllItems(key, accountEpoch, true, report)
     if (!active()) return null

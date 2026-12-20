@@ -44,6 +44,8 @@ internal object EngineHost {
     private val main = Handler(Looper.getMainLooper())
     private val admission = SyncProbeAdmission({ SystemClock.elapsedRealtime() })
     private var runs = 0L
+    /** Probe profiles WebView has loaded in this process: it cannot delete them before the process ends. */
+    private val usedProfiles = HashSet<String>()
     private var webActivities = 0
     @VisibleForTesting internal var active: Run? = null
         private set
@@ -122,11 +124,11 @@ internal object EngineHost {
                 !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
                 return finish(SyncProbePolicy.HostCode.UNAVAILABLE.code)
-            // A leftover profile of an interrupted run is removed before a new one starts.
-            deleteProfile()
+            // Leftover probe profiles of earlier processes (this row's or a replaced row's) go first.
+            sweepProfiles()
             val created = try {
                 if (webViewFailsForTesting) throw RuntimeException("test")
-                WebView(context).also { WebViewCompat.setProfile(it, profile) }
+                WebView(context).also { WebViewCompat.setProfile(it, profile); usedProfiles += profile }
             } catch (_: RuntimeException) {
                 // A missing, disabled or updating WebView package throws here.
                 return finish(SyncProbePolicy.HostCode.UNAVAILABLE.code)
@@ -214,11 +216,11 @@ internal object EngineHost {
                 runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
                 v.stopLoading()
                 v.destroy()
+                // Wiping needs the last view gone, which completes after destroy().
+                main.post { runCatching { discard(profile) } }
             }
             view = null
             if (active === this) active = null
-            // Deleting a profile needs its last view gone, which completes after destroy().
-            main.post { deleteProfile() }
             if (keepLog && rowCurrent(context, row)) runCatching {
                 log.append(row, SyncProbeLog.Run(startedAt, code, SystemClock.elapsedRealtime() - startedWall,
                     Process.getElapsedCpuTime() - startedCpu, counts), cursors)
@@ -227,14 +229,28 @@ internal object EngineHost {
             done()
         }
 
-        private fun deleteProfile() = runCatching {
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return@runCatching
+        /**
+         * Profiles this process has not loaded are deleted. A profile WebView has loaded stays in
+         * memory until the process ends and cannot be deleted before then (IllegalStateException),
+         * and asking for it by name loads it, so those are only wiped; the first run of a later
+         * process deletes them. Profiles of earlier runs in this process were wiped when they
+         * ended and are left alone.
+         */
+        private fun sweepProfiles() = runCatching {
+            for (name in ProfileStore.getInstance().allProfileNames)
+                if (name.startsWith(PROFILE_PREFIX) && (name == profile || name !in usedProfiles)) discard(name)
+        }
+
+        private fun discard(name: String) {
             val store = ProfileStore.getInstance()
-            store.getProfile(profile)?.let {
-                it.cookieManager.removeAllCookies(null)
-                it.webStorage.deleteAllData()
+            try {
+                store.deleteProfile(name)
+            } catch (_: IllegalStateException) {
+                store.getProfile(name)?.let {
+                    it.cookieManager.removeAllCookies(null)
+                    it.webStorage.deleteAllData()
+                }
             }
-            store.deleteProfile(profile)
         }
     }
 }

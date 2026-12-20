@@ -39,6 +39,7 @@ import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -145,6 +146,41 @@ class SyncProbeRuntimeTest {
                 if (pendingJob(jobs) == null && !logFile().exists()) true else null
             }
             Unit
+        }
+    }
+
+    @Test
+    fun aDeliveredJobFollowsTheRowsCurrentScheduleAndWifiRules() {
+        val account = addSharedRow("rules", REPORT)
+        val row = identity(account)
+        val jobs = checkNotNull(context.getSystemService(JobScheduler::class.java))
+        val settings = AccountSettings(context, account)
+        withSchedulableRow(account) {
+            // Wi-Fi only with a saved network name, which can never be matched, for the whole test:
+            // no delivery, the system's own included, may run.
+            settings.setSyncWiFiOnly(true)
+            settings.syncWifiOnlySSID = "probe-fixture"
+            SyncProbeSwitch.set(context, true)
+            assertTrue("the job must survive a reboot", checkNotNull(pendingJob(jobs)).isPersisted)
+            assertEquals(SyncProbePolicy.Delivery.SKIP, deliverJobAndAwaitDecision())
+            assertNotNull("a skipped delivery keeps the job", pendingJob(jobs))
+
+            // Another interval after scheduling: the delivery replaces the job instead of running.
+            // Only a delivery reschedules, so the new job proves it, whether this delivery or the
+            // system's own one made it (after which this one may find nothing left to change).
+            storePeriodicSync(account, 2 * SYNC_INTERVAL_SECONDS)
+            shell(runJobCommand())
+            await("the job to follow the new interval") {
+                if (pendingJob(jobs)?.intervalMillis == TimeUnit.SECONDS.toMillis(2 * SYNC_INTERVAL_SECONDS)) true else null
+            }
+            assertNotNull(SyncProbeSwitch.lastDeliveryForTesting)
+
+            // Manual sync after scheduling: the delivery cancels the job.
+            ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)
+            shell(runJobCommand())
+            await("the job to be cancelled") { if (pendingJob(jobs) == null) true else null }
+            assertNull(onMain { EngineHost.active })
+            assertTrue(log(row).runs.isEmpty())
         }
     }
 
@@ -413,8 +449,17 @@ class SyncProbeRuntimeTest {
 
     /** Delivers the scheduled job now through JobScheduler, as the system would. */
     private fun deliverJob() {
-        val output = shell("cmd jobscheduler run -f ${context.packageName} ${SyncProbeSwitch.JOB_ID}")
+        val output = shell(runJobCommand())
         assertTrue("the system must deliver the job: $output", output.contains("Running job", ignoreCase = true))
+    }
+
+    private fun runJobCommand() = "cmd jobscheduler run -f ${context.packageName} ${SyncProbeSwitch.JOB_ID}"
+
+    /** Delivers the job and returns the decision the delivery made (or one the system's own delivery made meanwhile). */
+    private fun deliverJobAndAwaitDecision(): SyncProbePolicy.Delivery {
+        SyncProbeSwitch.lastDeliveryForTesting = null
+        deliverJob()
+        return await("the delivery to decide") { SyncProbeSwitch.lastDeliveryForTesting }
     }
 
     private fun shell(command: String): String {
@@ -435,15 +480,7 @@ class SyncProbeRuntimeTest {
             ContentResolver.setMasterSyncAutomatically(false)
             ContentResolver.setIsSyncable(account, authority, 1)
             ContentResolver.setSyncAutomatically(account, authority, true)
-            ContentResolver.setMasterSyncAutomatically(true)
-            try {
-                await("the periodic sync to be stored") {
-                    ContentResolver.addPeriodicSync(account, authority, Bundle(), SYNC_INTERVAL_SECONDS)
-                    if (ContentResolver.getPeriodicSyncs(account, authority).isNotEmpty()) true else null
-                }
-            } finally {
-                ContentResolver.setMasterSyncAutomatically(false)
-            }
+            storePeriodicSync(account, SYNC_INTERVAL_SECONDS)
             test()
         } finally {
             SyncProbeSwitch.set(context, false)
@@ -451,6 +488,20 @@ class SyncProbeRuntimeTest {
             ContentResolver.setSyncAutomatically(account, authority, false)
             ContentResolver.setIsSyncable(account, authority, 0)
             ContentResolver.setMasterSyncAutomatically(master)
+        }
+    }
+
+    /** Stores the row's calendar sync interval, with global sync on just while it registers (see [withSchedulableRow]). */
+    private fun storePeriodicSync(account: Account, seconds: Long) {
+        val authority = CalendarContract.AUTHORITY
+        ContentResolver.setMasterSyncAutomatically(true)
+        try {
+            await("the periodic sync to be stored") {
+                ContentResolver.addPeriodicSync(account, authority, Bundle(), seconds)
+                if (ContentResolver.getPeriodicSyncs(account, authority).singleOrNull()?.period == seconds) true else null
+            }
+        } finally {
+            ContentResolver.setMasterSyncAutomatically(false)
         }
     }
 

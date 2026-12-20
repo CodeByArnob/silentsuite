@@ -92,7 +92,7 @@ export async function runProbe(options: {
         for (;;) {
           if (pages >= options.maxPages) { complete = false; break }
           pages++
-          const page = await guarded(options.account.listItems(collection, stoken, ITEMS_PER_PAGE))
+          const page: ProbePage<ProbeItem> = await guarded(options.account.listItems(collection, stoken, ITEMS_PER_PAGE))
           for (const item of page.data) {
             if (item.isDeleted) continue
             types[type].items++

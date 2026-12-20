@@ -120,21 +120,24 @@ class SyncProbeRuntimeTest {
             assertTrue(job.isPeriodic)
             assertEquals(TimeUnit.SECONDS.toMillis(SYNC_INTERVAL_SECONDS), job.intervalMillis)
 
+            // The system may also deliver the new job on its own, so a delivery adds at least one
+            // run. The fixture page counts the cursor it is handed back: with each run logged once
+            // and starting from the one before, the cursor equals the number of runs.
             deliverJob()
-            val first = awaitRuns(row, 1).single()
+            val first = awaitDeliveredRuns(row, 1)
             if (!probeSupported()) {
-                assertEquals("unavailable", first.code)
+                assertEquals(setOf("unavailable"), first.runs.mapTo(HashSet()) { it.code })
                 return@withSchedulableRow
             }
-            assertEquals("ok", first.code)
-            assertEquals(FIXTURE_COUNTS, first.counts)
-            assertEquals(mapOf(CURSOR_UID to "run-1"), log(row).cursors)
+            assertEquals(setOf("ok"), first.runs.mapTo(HashSet()) { it.code })
+            assertEquals(FIXTURE_COUNTS, first.runs.last().counts)
+            assertEquals(mapOf(CURSOR_UID to "run-${first.runs.size}"), first.cursors)
             assertNothingLeftOfTheRun(row)
 
-            // The fixture page counts the cursor it is handed back: the second run starts from the first one's.
             deliverJob()
-            assertEquals(listOf("ok", "ok"), awaitRuns(row, 2).map { it.code })
-            assertEquals(mapOf(CURSOR_UID to "run-2"), log(row).cursors)
+            val next = awaitDeliveredRuns(row, first.runs.size + 1)
+            assertEquals(setOf("ok"), next.runs.mapTo(HashSet()) { it.code })
+            assertEquals(mapOf(CURSOR_UID to "run-${next.runs.size}"), next.cursors)
             assertNothingLeftOfTheRun(row)
 
             SyncProbeSwitch.set(context, false)
@@ -369,6 +372,12 @@ class SyncProbeRuntimeTest {
         await("$count probe run(s) in the log", RUN_TIMEOUT_MS) {
             if (onMain { EngineHost.active } == null) log(row).runs.takeIf { it.size >= count } else null
         }.also { assertEquals(count, it.size) }
+
+    /** The log once no run is active and it holds at least [count] runs, read in one piece. */
+    private fun awaitDeliveredRuns(row: ExactAccountIdentity, count: Int): SyncProbeLog.State =
+        await("at least $count probe run(s) in the log", RUN_TIMEOUT_MS) {
+            if (onMain { EngineHost.active } == null) log(row).takeIf { it.runs.size >= count } else null
+        }
 
     private fun earlierRun() = SyncProbeLog.Run(1L, "cancelled", 1L, 1L, SyncProbeLog.zeroCounts())
 

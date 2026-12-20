@@ -50,7 +50,9 @@ internal object EngineHost {
     private var webActivities = 0
     @VisibleForTesting internal var active: Run? = null
         private set
+    /** Makes the next view fail after it is built, before its profile is set. */
     @VisibleForTesting @Volatile internal var webViewFailsForTesting = false
+    @VisibleForTesting internal var viewsDestroyedForTesting = 0
 
     fun logFile(context: Context) = File(context.noBackupFilesDir, SyncProbeLog.FILE_NAME)
 
@@ -131,13 +133,17 @@ internal object EngineHost {
             // Leftover probe profiles of earlier processes (this row's or a replaced row's) go first.
             sweepProfiles()
             val created = try {
-                if (webViewFailsForTesting) throw RuntimeException("test")
-                WebView(context).also { WebViewCompat.setProfile(it, profile); usedProfiles += profile }
+                WebView(context).also {
+                    // Kept before anything else can fail, so finish() destroys it on every path.
+                    view = it
+                    if (webViewFailsForTesting) throw IllegalStateException("test")
+                    WebViewCompat.setProfile(it, profile)
+                    usedProfiles += profile
+                }
             } catch (_: RuntimeException) {
                 // A missing, disabled or updating WebView package throws here.
                 return finish(SyncProbePolicy.HostCode.UNAVAILABLE.code)
             }
-            view = created
             val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
             created.settings.apply {
                 javaScriptEnabled = true
@@ -221,6 +227,7 @@ internal object EngineHost {
                 runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
                 v.stopLoading()
                 v.destroy()
+                viewsDestroyedForTesting++
                 // Wiping needs the last view gone, which completes after destroy().
                 main.post { runCatching { discard(profile) } }
             }

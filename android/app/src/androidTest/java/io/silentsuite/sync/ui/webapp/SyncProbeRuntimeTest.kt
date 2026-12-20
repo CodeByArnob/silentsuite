@@ -296,8 +296,10 @@ class SyncProbeRuntimeTest {
     fun aMissingOrFailingWebViewRecordsUnavailableWithoutACrash() {
         val account = addSharedRow("no-webview", REPORT)
         val row = identity(account)
+        val destroyed = onMain { EngineHost.viewsDestroyedForTesting }
         val cases = listOf<() -> Unit>(
             { WebCalendar.webViewProviderOverride = false },
+            // The view is built, then fails before its profile is set.
             { EngineHost.webViewFailsForTesting = true },
         )
         for ((index, case) in cases.withIndex()) {
@@ -312,6 +314,9 @@ class SyncProbeRuntimeTest {
             }
         }
         assertEquals(2, done.get())
+        // Without a provider no view is built; the view that failed after it was built is destroyed.
+        // A WebView without profiles is refused before any view, so there neither builds one.
+        assertEquals(destroyed + if (probeSupported()) 1 else 0, onMain { EngineHost.viewsDestroyedForTesting })
     }
 
     @Test

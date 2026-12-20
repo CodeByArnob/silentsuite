@@ -141,6 +141,7 @@ class SyncProbeRuntimeTest {
             await("switching off to cancel the job and delete the log") {
                 if (pendingJob(jobs) == null && !logFile().exists()) true else null
             }
+            Unit
         }
     }
 
@@ -238,7 +239,11 @@ class SyncProbeRuntimeTest {
         // A process that died mid-run leaves its profile and the log of earlier runs on disk;
         // the token and the run lived in memory only. A test cannot kill its own process, so it
         // recreates that state and lets a new run start from it.
-        onMain { ProfileStore.getInstance().getOrCreateProfile(probeProfile(row)) }
+        onMain {
+            ProfileStore.getInstance().getOrCreateProfile(probeProfile(row)).cookieManager
+                .setCookie(ORIGIN, "leftover=1; Secure; Max-Age=3600")
+        }
+        await("the leftover cookie to be stored") { if (probeProfileHasCookies(row)) true else null }
         SyncProbeLog(logFile()).append(row, earlierRun(), mapOf(CURSOR_UID to "run-4"))
         assertEquals(SyncProbePolicy.Start.RUN, startRun())
         assertEquals(listOf("cancelled", "ok"), awaitRuns(row, 2).map { it.code })
@@ -307,14 +312,16 @@ class SyncProbeRuntimeTest {
             reminders.createKey()
             reminders.save(ReminderSchedule(modeRevision = 1L))
             seedProviderRows(account)
-            val before = stableSnapshot(account)
+            // The run's own profile is new: wiped by the run, deleted by a later process.
+            val existing = profileDirs()
+            val before = stableSnapshot(account, existing)
             assertTrue("the web-home profile storage must be on disk", before.keys.any { it.startsWith("webview/") })
             assertTrue("the reminder schedule must be on disk", before.keys.any { it.startsWith("noBackup/") })
 
             assertEquals(SyncProbePolicy.Start.RUN, startRun())
             assertEquals("ok", awaitRuns(row, 1).single().code)
             assertNothingLeftOfTheRun(row)
-            val after = snapshot(account)
+            val after = snapshot(account, existing)
             assertEquals("changed or added: " + (after.keys + before.keys).filter { before[it] != after[it] }, before, after)
         } finally {
             reminders.clear()
@@ -344,10 +351,14 @@ class SyncProbeRuntimeTest {
         assertNothingLeftOfTheRun(row)
     }
 
-    /** After every run: no run object, its job told once per run, its disposable profile deleted. */
+    /**
+     * After every run: no run object and its disposable profile wiped. WebView refuses to delete
+     * a profile this process has loaded, so the host deletes it at the first run of a later
+     * process; a test cannot end its own process, so it checks the wipe.
+     */
     private fun assertNothingLeftOfTheRun(row: ExactAccountIdentity) {
         await("the run to end") { if (onMain { EngineHost.active } == null) true else null }
-        await("the probe profile to be deleted") { if (!probeProfileExists(row)) true else null }
+        await("the probe profile to be wiped") { if (!probeProfileHasCookies(row) && probeProfileOrigins(row).isEmpty()) true else null }
     }
 
     private fun logFile(): File = EngineHost.logFile(context)
@@ -369,6 +380,24 @@ class SyncProbeRuntimeTest {
             probeProfile(row) in ProfileStore.getInstance().allProfileNames
     }
 
+    private fun probeProfileHasCookies(row: ExactAccountIdentity): Boolean = probeProfileExists(row) && onMain {
+        ProfileStore.getInstance().getProfile(probeProfile(row))?.cookieManager?.hasCookies() == true
+    }
+
+    /** The origins with page storage in the probe profile (none when it does not exist). */
+    private fun probeProfileOrigins(row: ExactAccountIdentity): Map<*, *> {
+        if (!probeProfileExists(row)) return emptyMap<Any, Any>()
+        val origins = AtomicReference<Map<*, *>>()
+        val latch = CountDownLatch(1)
+        onMain {
+            val storage = ProfileStore.getInstance().getProfile(probeProfile(row))?.webStorage
+            if (storage == null) { origins.set(emptyMap<Any, Any>()); latch.countDown() }
+            else storage.getOrigins { origins.set(it.orEmpty()); latch.countDown() }
+        }
+        assertTrue("WebView did not list the probe profile's storage", latch.await(15, TimeUnit.SECONDS))
+        return origins.get()
+    }
+
     private fun pendingJob(jobs: JobScheduler) = jobs.allPendingJobs.firstOrNull { it.id == SyncProbeSwitch.JOB_ID }
 
     private fun dataDir() = File(context.applicationInfo.dataDir)
@@ -385,8 +414,10 @@ class SyncProbeRuntimeTest {
     }
 
     /**
-     * The job follows the account's calendar sync interval. Global sync stays off meanwhile,
-     * so the inherited adapters do not run for the fixture row.
+     * The job follows the account's calendar sync interval. Android keeps a periodic sync only
+     * while global sync is on, so it is on just while the schedule registers (repeated until it
+     * shows, as the account may still be new to the sync manager) and off for the test itself,
+     * so the inherited adapters do not run for the fixture row. The stored schedule stays.
      */
     private fun withSchedulableRow(account: Account, test: () -> Unit) {
         val master = ContentResolver.getMasterSyncAutomatically()
@@ -395,9 +426,14 @@ class SyncProbeRuntimeTest {
             ContentResolver.setMasterSyncAutomatically(false)
             ContentResolver.setIsSyncable(account, authority, 1)
             ContentResolver.setSyncAutomatically(account, authority, true)
-            ContentResolver.addPeriodicSync(account, authority, Bundle(), SYNC_INTERVAL_SECONDS)
-            await("the periodic sync to be stored") {
-                if (ContentResolver.getPeriodicSyncs(account, authority).isNotEmpty()) true else null
+            ContentResolver.setMasterSyncAutomatically(true)
+            try {
+                await("the periodic sync to be stored") {
+                    ContentResolver.addPeriodicSync(account, authority, Bundle(), SYNC_INTERVAL_SECONDS)
+                    if (ContentResolver.getPeriodicSyncs(account, authority).isNotEmpty()) true else null
+                }
+            } finally {
+                ContentResolver.setMasterSyncAutomatically(false)
             }
             test()
         } finally {
@@ -503,28 +539,25 @@ class SyncProbeRuntimeTest {
     }
 
     /** [snapshot] once it reads the same twice in a row: providers and WebView settle writes after the fact. */
-    private fun stableSnapshot(account: Account): Map<String, String> {
-        var last = snapshot(account)
+    private fun stableSnapshot(account: Account, profiles: Set<String>): Map<String, String> {
+        var last = snapshot(account, profiles)
         return await("the stores to settle", 30_000) {
             Thread.sleep(1_500)
-            val next = snapshot(account)
+            val next = snapshot(account, profiles)
             if (next == last) next else { last = next; null }
         }
     }
 
     /**
-     * Hashes of every stored byte the probe must leave alone: each WebView profile directory
-     * that exists before the run (the web home's holds the offline copy and the queue; the
-     * probe's own is created and deleted by the run), the reminder schedule files and their
-     * preferences, and the row's calendar and contact provider rows.
+     * Hashes of every stored byte the probe must leave alone: the WebView profile directories
+     * in [profiles] (those that exist before the run; the web home's holds the offline copy and
+     * the queue), the reminder schedule files and their preferences, and the row's calendar and
+     * contact provider rows.
      */
-    private fun snapshot(account: Account): Map<String, String> {
+    private fun snapshot(account: Account, profiles: Set<String>): Map<String, String> {
         val result = sortedMapOf<String, String>()
-        // A profile directory is recognised by the page storage inside it, whatever WebView names it.
-        val webview = File(dataDir(), "app_webview")
-        webview.walkTopDown().maxDepth(3)
-            .filter { dir -> dir.isDirectory && PAGE_STORAGE.any { File(dir, it).exists() } }
-            .forEach { profile -> hashTree(profile, "webview/${profile.relativeTo(webview)}", result) }
+        val webview = webviewDir()
+        for (profile in profileDirs().filter { it in profiles }) hashTree(File(webview, profile), "webview/$profile", result)
         context.noBackupFilesDir.listFiles().orEmpty()
             .filter { !it.name.startsWith(SyncProbeLog.FILE_NAME) }
             .forEach { hashTree(it, "noBackup/${it.name}", result) }
@@ -537,6 +570,15 @@ class SyncProbeRuntimeTest {
         result["provider/events"] = rows(resolver.query(CalendarContract.Events.CONTENT_URI, null, selection, args, "_id"))
         result["provider/raw_contacts"] = rows(resolver.query(ContactsContract.RawContacts.CONTENT_URI, null, selection, args, "_id"))
         return result
+    }
+
+    private fun webviewDir() = File(dataDir(), "app_webview")
+
+    /** WebView profile directories, recognised by the page storage inside, whatever WebView names them. */
+    private fun profileDirs(): Set<String> = webviewDir().let { webview ->
+        webview.walkTopDown().maxDepth(3)
+            .filter { dir -> dir.isDirectory && PAGE_STORAGE.any { File(dir, it).exists() } }
+            .mapTo(sortedSetOf<String>()) { it.relativeTo(webview).path }
     }
 
     private fun hashTree(file: File, path: String, into: MutableMap<String, String>) {

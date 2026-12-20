@@ -19,9 +19,16 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.etebase.client.Account as EtebaseAccount
+import com.etebase.client.Client
+import com.etebase.client.User
+import io.silentsuite.sync.AccountSessionStore
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.DepartingSession
+import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SessionBlob
+import io.silentsuite.sync.SessionGrant
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SyncStatusStore
@@ -281,6 +288,72 @@ class DeviceSignOutRuntimeTest {
         assertTrue(present(sibling))
         assertTrue(siblingBook in manager.getAccountsByType(siblingBook.type))
         assertEquals(1, calendarRows(sibling))
+    }
+
+    @Test fun renewalGrantSurvivesRefusalAndIsRevokedOnlyAfterRemoval() {
+        val fake = FakeEtebaseServer("https://example.invalid/")
+        val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
+        val signup = EtebaseAccount.signup(client, User("logout", "logout@example.invalid"), "fixture-only").save(null)
+        val token = "T".repeat(40)
+        val saved = requireNotNull(SessionBlob.withToken(signup, requireNotNull(SessionBlob.token(signup)), token))
+        val previous = HttpClient.testInterceptor
+        try {
+            for (system in listOf(false, true)) {
+                val grant = (if (system) "s" else "g").repeat(43)
+                val row = mainRow("renewable-$system", saved)
+                val account = Account(row.name, row.type)
+                val store = AccountSessionStore(context, account, row.creationId)
+                assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH,
+                    SessionGrant.encode(token, grant)))
+                var presentAtLogout: Boolean? = null
+                HttpClient.testInterceptor = okhttp3.Interceptor { chain ->
+                    if (chain.request().url.encodedPath.endsWith("/authentication/logout/")) presentAtLogout = present(row)
+                    fake.intercept(chain)
+                }
+                if (system) {
+                    DepartingSession.allowedRemoval(context, account)
+                    assertNull(store.read())
+                    DepartingSession.settleObserved(manager, Long.MAX_VALUE)
+                } else {
+                    val signOut = AndroidCurrentAccountSignOut(context, account, row.creationId)
+                    val done = CountDownLatch(1)
+                    var result: Boolean? = null
+                    var blocked = false
+                    try {
+                        DepartingSession.afterCapture = {
+                            blocked = store.read() == null
+                            error("refuse removal after capture")
+                        }
+                        signOut.removeMain(row) { result = it; done.countDown() }
+                        assertTrue(done.await(5, TimeUnit.SECONDS))
+                        assertEquals(false, result)
+                        assertTrue(blocked)
+                    } finally {
+                        DepartingSession.afterCapture = {}
+                        signOut.close()
+                    }
+                }
+                assertTrue(present(row))
+                assertEquals(saved, store.read()?.session)
+                assertEquals(grant, store.read()?.grant)
+                assertNull(DepartingSession.awaitOutcome(row))
+                assertTrue(fake.loggedOut.isEmpty())
+
+                if (system) {
+                    DepartingSession.allowedRemoval(context, account)
+                    assertTrue(manager.removeAccountExplicitly(account))
+                    DepartingSession.settleObserved(manager)
+                    assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(row))
+                } else {
+                    assertFalse((signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
+                }
+                assertEquals(false, presentAtLogout)
+                assertEquals(listOf("Refresh $grant"), fake.loggedOut)
+                fake.loggedOut.clear()
+            }
+        } finally {
+            HttpClient.testInterceptor = previous
+        }
     }
 
     @Test fun sharedTokenIsRevokedOnlyAfterConfirmedRemoval() {

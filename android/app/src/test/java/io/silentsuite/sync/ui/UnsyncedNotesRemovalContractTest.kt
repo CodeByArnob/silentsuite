@@ -488,12 +488,7 @@ class UnsyncedNotesRemovalContractTest {
             "                val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
             "                    NotesRemovalAnswer.allowedOnDevice(context, account)\n" +
             "                }\n"))
-        // Only after a yes, session renewal is ended for the row (it never changes the answer).
-        assertTrue(override.contains(
-            "                if (allowed && account != null && account.type == io.silentsuite.sync.App.accountType) runCatching {\n" +
-            "                    AccountManager.get(context).getUserData(account, io.silentsuite.sync.AccountSettings.KEY_CREATION_ID)\n" +
-            "                        ?.let { io.silentsuite.sync.SessionRenewal.endSession(context, account, it) }\n" +
-            "                }\n"))
+        assertFalse("the allowance cannot end the session", override.contains("SessionRenewal."))
         // An allowed removal only notes the row's session in memory; it ends once that exact row is gone.
         assertTrue(override.contains("if (allowed) io.silentsuite.sync.DepartingSession.allowedRemoval(context, account)"))
         assertTrue(override.trimEnd().endsWith("putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n            }"))

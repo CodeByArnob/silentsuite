@@ -40,7 +40,14 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
   const started = now()
   const types = Object.fromEntries((Object.keys(REFRESH_TYPES) as RefreshType[]).map(type =>
     [type, { state: eligible.includes(type) ? 'skipped' : 'not_eligible', pages: 0, omitted: 0 }])) as Record<RefreshType, TypeResult>
-  const committed = new Set<RefreshType>()
+  // Completeness is per listing (B6, B7): every collection the copy held for the type must have
+  // finished its listing in this run, and every write those listings scheduled on the copy chain
+  // must have resolved. One deferred, failed or capped sibling keeps the whole type incomplete.
+  const listed = Object.fromEntries((Object.keys(REFRESH_TYPES) as RefreshType[]).map(type => [type, new Set<string>()])) as Record<RefreshType, Set<string>>
+  const writes = { scheduled: new Map<RefreshType, number>(), committed: new Map<RefreshType, number>() }
+  const bump = (counts: Map<RefreshType, number>, type: RefreshType) => counts.set(type, (counts.get(type) ?? 0) + 1)
+  const complete = (type: RefreshType) => (writes.scheduled.get(type) ?? 0) > 0 &&
+    writes.committed.get(type) === writes.scheduled.get(type)
   let failure: RefreshCode | undefined
 
   const stop = (collectionType: string, state: TypeState) => {
@@ -66,28 +73,33 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
       const type = typeOf(collectionType)
       return !type || (types[type].state !== 'skipped' && types[type].state !== 'ok')
     },
+    listed(collectionType, collections) {
+      const type = typeOf(collectionType)
+      if (!type) return
+      for (const uid of collections) listed[type].add(uid)
+      types[type].pages += collections.length
+      bump(writes.scheduled, type)
+    },
   }
 
   return {
     host,
-    page(collectionType: string) {
-      const type = typeOf(collectionType)
-      if (type) types[type].pages++
-    },
     /** The offline-copy chain resolved a write of this run (`OfflineResume.onCommitted`). */
     committed(domain: string, revision: string | null) {
       const type = typeOf(domain)
-      if (type && revision && types[type].state === 'skipped') committed.add(type)
+      if (type && revision) bump(writes.committed, type)
     },
     /**
      * After the poll and the copy chain settled. A started type is "ok" only when no failure,
-     * cap or membership change stopped it and its copy committed in this run; anything else
-     * stays "skipped" and the run reports "partial".
+     * cap or membership change stopped it, every collection it started with was listed to the
+     * end, and every write of those listings committed; anything else stays "skipped" and the
+     * run reports "partial".
      */
-    finish(started: readonly string[]) {
-      for (const domain of started) {
+    finish(started: readonly { domain: string; collections: readonly string[] }[]) {
+      for (const { domain, collections } of started) {
         const type = typeOf(domain)
-        if (type && types[type].state === 'skipped' && committed.has(type)) types[type].state = 'ok'
+        if (type && types[type].state === 'skipped' && complete(type) &&
+          collections.every(uid => listed[type].has(uid))) types[type].state = 'ok'
       }
     },
     /**
@@ -97,7 +109,7 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
      */
     remindersReplaceable(type: RefreshType, offered: string) {
       return (type === 'calendar' || type === 'tasks') && offered !== '' && !failure &&
-        types[type].state === 'ok' && types[type].omitted === 0 && committed.has(type)
+        types[type].state === 'ok' && types[type].omitted === 0 && complete(type)
     },
     result(code?: RefreshCode): RefreshResult {
       const states = Object.values(types).map(t => t.state)

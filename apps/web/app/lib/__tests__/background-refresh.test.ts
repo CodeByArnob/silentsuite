@@ -5,10 +5,11 @@ import { clearAll, enqueue, readQueueProjection, _resetForTests } from '../offli
 import { ensureEncryptedEnvelope, ensureFingerprint, _resetForTests as resetDataCache } from '../data-cache'
 import { classifyFailure, createRefreshRun, REFRESH_TYPES, type RefreshType } from '../background-refresh'
 
-/** The copy chain committed `revision` for the type, then the poll settled. */
+/** The type's one collection was listed, the copy chain committed `revision`, then the poll settled. */
 function complete(run: ReturnType<typeof createRefreshRun>, type: RefreshType, revision: string | null) {
+  run.host.listed(REFRESH_TYPES[type], [type + '-a'])
   run.committed(REFRESH_TYPES[type], revision)
-  run.finish([REFRESH_TYPES[type]])
+  run.finish([{ domain: REFRESH_TYPES[type], collections: [type + '-a'] }])
 }
 
 const ACCOUNT = 'synthetic refresh account'
@@ -146,7 +147,7 @@ describe('B7: reminders only from a complete poll with two positive signals', ()
   it('a capped listing is recorded as too large without failing the run, and an uncommitted type stays partial', () => {
     const run = createRefreshRun(['calendar', 'tasks'])
     run.host.failed('etebase.vevent', { name: 'SyncListingTooLargeError' })
-    run.finish(['etebase.vevent', 'etebase.vtodo'])
+    run.finish([{ domain: 'etebase.vevent', collections: ['c'] }, { domain: 'etebase.vtodo', collections: ['t'] }])
     const { code, types } = run.result()
     expect(types.calendar.state).toBe('too_large')
     expect(types.tasks.state).toBe('skipped')
@@ -160,5 +161,31 @@ describe('B7: reminders only from a complete poll with two positive signals', ()
     complete(run, 'calendar', 'rev-1')
     expect(run.result().types.calendar.state).toBe('membership_changed')
     expect(run.remindersReplaceable('calendar', 'install:3')).toBe(false)
+  })
+
+  it('a type is complete only when every listing it started with finished and every write committed', () => {
+    const started = [{ domain: 'etebase.vevent', collections: ['home', 'work'] }]
+    const sibling = createRefreshRun(['calendar'])
+    sibling.host.listed('etebase.vevent', ['home'])
+    sibling.committed('etebase.vevent', 'rev-1')
+    sibling.finish(started)
+    expect(sibling.result().types.calendar.state).toBe('skipped')
+    expect(sibling.remindersReplaceable('calendar', 'install:3')).toBe(false)
+
+    const lateWrite = createRefreshRun(['calendar'])
+    lateWrite.host.listed('etebase.vevent', ['home'])
+    lateWrite.host.listed('etebase.vevent', ['work'])
+    lateWrite.committed('etebase.vevent', 'rev-1')
+    lateWrite.finish(started)
+    expect(lateWrite.result().types.calendar.state).toBe('skipped')
+
+    const whole = createRefreshRun(['calendar'])
+    whole.host.listed('etebase.vevent', ['home'])
+    whole.host.listed('etebase.vevent', ['work'])
+    whole.committed('etebase.vevent', 'rev-1')
+    whole.committed('etebase.vevent', 'rev-2')
+    whole.finish(started)
+    expect(whole.result()).toMatchObject({ code: 'ok', types: { calendar: { state: 'ok', pages: 2 } } })
+    expect(whole.remindersReplaceable('calendar', 'install:3')).toBe(true)
   })
 })

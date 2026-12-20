@@ -2353,7 +2353,8 @@ async function withQueuedEdits(
 ): Promise<CachedContentItem[]> {
   const state = useEtebaseStore.getState()
   const check = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  const entries = await getQueuedMutations(guard)
+  // The Background refresh document reads the queue through its read-only projection (B4).
+  const entries = await (syncSession?.host?.queue ?? getQueuedMutations)(guard)
   check()
   const rows = new Map(items.map(item => [item.uid, item]))
   const owners = new Set(state.collections[type].map(c => c.uid))
@@ -6782,9 +6783,10 @@ export interface BackgroundRefreshStart {
  * host's binding and never enables, rebuilds or deletes a copy generation; collections and cursors
  * come from the offline copy and are never reconciled, so no collection (not even a default one) is
  * created; kept changes are not restored and the queue is only read through the host's projection.
- * Returns the domains whose listings started from the copy, or null when nothing is eligible.
+ * Returns the domains whose listings started from the copy with the collections each started with,
+ * or null when nothing is eligible.
  */
-export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promise<string[] | null> {
+export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promise<{ domain: string; collections: string[] }[] | null> {
   if (!isAndroidBundle || useEtebaseStore.getState().account) return null
   const accountEpoch = getAccountEpoch()
   const generation = readLogoutGeneration()
@@ -6816,7 +6818,8 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
   session.offline = offline
   offline.onCommitted = start.committed
   const collections = { ...useEtebaseStore.getState().collections }
-  const started: string[] = []
+  const started: { domain: string; collections: string[] }[] = []
+  const stores = await Promise.all([import('./use-calendar-store'), import('./use-task-store'), import('./use-contact-store')])
   for (const [key, domain] of COLLECTION_DEFINITIONS) {
     if (key === 'notes' || !start.types.includes(key) || !offline.allowed(domain)) continue
     const snapshot = await offline.read(domain)
@@ -6825,7 +6828,9 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     if (!snapshot) continue
     const maps = { itemCache: new Map<string, any>(), itemTypeMap: new Map<string, CollectionTypeKey>(), itemCollectionMap: new Map<string, string>() }
     collections[key] = snapshot.collections.map(({ collection, items }) => {
-      collection.encryptedCollection.accessLevel = 0
+      // Unlike the open app (which sets 0 for display until discovery supplies the current level),
+      // the stored level is kept: the consumer compares it with each fresh read, so a changed
+      // access level stops the type instead of every owned collection looking changed (B6).
       for (const item of items) {
         maps.itemCache.set(item.uid, item)
         maps.itemTypeMap.set(item.uid, key)
@@ -6837,13 +6842,33 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
       ...buildInitialDomainPublish(state, key as VisibleCollectionTypeKey, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
       collections: { ...state.collections, [key]: collections[key] },
     }))
+    // The list stores the page consumer patches and the reminder transfer reads, built as the open
+    // app builds them from the copy (sync-provider `loadDomainIntoStore`): the copy's items with
+    // the queued edits laid over them, pending creates included, the queue read only through the
+    // host's projection. These stores are memory only; the persisted list stores and the display
+    // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
+    // counted as omitted, so this run never replaces that type's reminder schedule (B7).
+    const rows = await useEtebaseStore.getState().fetchAllItems(key, accountEpoch, true)
+    if (!active()) return null
+    const parse = <T,>(build: (row: CachedContentItem) => T) => rows.flatMap(row => {
+      try { return [build(row)] } catch { start.host.omitted(domain); return [] }
+    })
+    if (key === 'calendar') stores[0].useCalendarStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeCalendarEvent(row.content), id: row.uid, calendarId: row.collectionUid, ...(row.revision ? { revision: row.revision } : {}),
+    })))
+    else if (key === 'tasks') stores[1].useTaskStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeTask(row.content), id: row.uid, listId: row.collectionUid,
+    })))
+    else stores[2].useContactStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeContact(row.content), id: row.uid, listId: row.collectionUid, revision: row.revision,
+    })))
     offline.covered.add(domain)
     for (const { collection, cursor } of snapshot.collections) session.seeds.set(collection.uid, cursor)
-    started.push(domain)
+    started.push({ domain, collections: snapshot.collections.map(({ collection }) => collection.uid) })
   }
   if (!started.length) return null
   const tracked = Object.fromEntries(COLLECTION_DEFINITIONS.map(([key, domain]) =>
-    [key, started.includes(domain) ? collections[key] : []])) as Record<CollectionTypeKey, any[]>
+    [key, started.some(entry => entry.domain === domain) ? collections[key] : []])) as Record<CollectionTypeKey, any[]>
   // One poll: `start` resolves after the first cycle; the engine is stopped before any timer poll.
   const engine = await startSyncEngine(core, account, getServerUrl(), tracked, accountEpoch)
   engine?.stop()

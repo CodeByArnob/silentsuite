@@ -66,7 +66,7 @@ function shownCollectionIds(domain: Domain, uid: string): string[] {
   }
 }
 
-function domainProjection(core: typeof Core, domain: Domain, collectionUid: string, epoch: number) {
+function domainProjection(core: typeof Core, domain: Domain, collectionUid: string, epoch: number, background = false) {
   if (domain === 'notes') {
     return projection((item, text) => ({
       ...core.noteFromEtebaseItem(item.uid, text, item.getMeta(), collectionUid), revision: core.savedRevisionOf(item),
@@ -96,7 +96,8 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
   }), (changed, removed) => {
     const store = useContactStore.getState()
     store.syncFromRemote(patchRows(store.contacts, changed, removed))
-    requestBirthdayReconcile(epoch)
+    // A Birthdays run writes to the server; the background refresh writes nothing there (B4).
+    if (!background) requestBirthdayReconcile(epoch)
   })
 }
 
@@ -137,6 +138,8 @@ export interface PageConsumerHost {
   membershipChanged(type: string): void
   omitted(type: string): void
   stopped(type: string): boolean
+  /** These collections' listings finished and were handed to the copy chain (one write each call). */
+  listed(type: string, collections: string[]): void
 }
 
 export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, session?: { offline?: OfflineResume }, host?: PageConsumerHost): SyncPageConsumer {
@@ -183,6 +186,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     // The host writes nothing for a type whose membership or access changed; the open app reconciles it.
     if (host && (changedAccess || host.stopped(type))) return rediscover(type)
     offline.accepted(type, pages, expected)
+    host?.listed(type, pages.map(({ collection }) => collection.uid))
     if (changedAccess) rediscover(type)
   }
   return {
@@ -271,7 +275,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
         const removed = new Set(snapshot ? before.keys() : [])
         if (snapshot) for (const uid of shownCollectionIds(domain, collectionUid)) removed.add(uid)
         const changed = new Map<string, (typeof items)[number]>()
-        const projection = domainProjection(core, domain, collectionUid, epoch)
+        const projection = domainProjection(core, domain, collectionUid, epoch, !!host)
         for (const item of items) {
           const uid = item.uid
           changed.delete(uid)

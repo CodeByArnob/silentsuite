@@ -1049,7 +1049,7 @@ function retireHostedReminders(expired = false) {
 
 export function reminderDeadline(owner: string): number | null {
   if (hostedAuthInvalidated()) {
-    retireHostedReminders()
+    if (!validationMarkerReadOnly) retireHostedReminders()
     return null
   }
   const marker = readHostedValidationMarker()
@@ -1153,6 +1153,10 @@ function markHostedValidation(userId: string, rememberDevice: boolean) {
   }
 }
 
+// Set only in the Android Background refresh document, which must leave sign-in storage as it
+// found it (B9): an expired or unreadable marker then reads as none and is left for the open app.
+let validationMarkerReadOnly = false
+
 function readHostedValidationMarker(): HostedValidationMarker | null {
   if (typeof window === 'undefined') return null
   try {
@@ -1166,6 +1170,7 @@ function readHostedValidationMarker(): HostedValidationMarker | null {
     const marker = JSON.parse(rememberedRaw) as HostedValidationMarker
     if (!marker.userId || marker.rememberDevice !== true) return null
     if (Date.now() - marker.validatedAt > HOSTED_REMEMBERED_MARKER_TTL_MS) {
+      if (validationMarkerReadOnly) return null
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
       retireHostedReminders(true)
       return null
@@ -1173,7 +1178,7 @@ function readHostedValidationMarker(): HostedValidationMarker | null {
     return marker
   } catch (err) {
     logger.warn('[auth-store] Failed to read hosted validation marker:', err)
-    clearHostedValidationMarkers()
+    if (!validationMarkerReadOnly) clearHostedValidationMarkers()
     return null
   }
 }
@@ -4479,6 +4484,8 @@ useAuthStore.subscribe((state, previous) => {
  * the open app handles it as today.
  */
 export function restoreBackgroundRefreshAuth(): boolean {
+  // For the rest of this document: the marker is read without retiring or clearing anything.
+  validationMarkerReadOnly = true
   if (readPendingSignOut() !== null || useAuthStore.getState().isAuthenticated) return false
   const storedServerUrl = localStorage.getItem('silentsuite-server-url')
   if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {

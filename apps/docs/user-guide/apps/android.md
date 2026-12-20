@@ -140,7 +140,7 @@ copy on this device**.
 - **Who can read it:** anyone who can open the app on this device.
 - **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
-- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs the whole device out, after Android asks you to confirm. See [Sign Out](#sign-out).
+- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.

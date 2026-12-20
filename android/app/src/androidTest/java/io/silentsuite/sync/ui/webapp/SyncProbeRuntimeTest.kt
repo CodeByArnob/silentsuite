@@ -141,6 +141,7 @@ class SyncProbeRuntimeTest {
             await("switching off to cancel the job and delete the log") {
                 if (pendingJob(jobs) == null && !logFile().exists()) true else null
             }
+            Unit
         }
     }
 

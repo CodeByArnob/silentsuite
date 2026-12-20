@@ -1,6 +1,6 @@
 'use client'
 
-import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslations } from 'next-intl'
 import { createProbeClient, type ProbeClient, type ProbeVerdict, type ProbeWorker, type ProbeWorkerFactory } from './note-markdown-probe-client'
@@ -49,8 +49,10 @@ const TABLE_BOX_CLASS = 'mb-2 max-w-full overflow-x-auto'
 // string, only while its content is wider than it (scrollWidth over clientWidth).
 // The width is read after every render and whenever the box or its first child is
 // resized. A box that has focus when it stops overflowing keeps its Tab stop until
-// it loses focus, so focus never drops to the page. `scrollProps` go on the box,
-// `scrolls` says whether to add the focus outline.
+// it loses focus, so focus never drops to the page. Focus on something inside the
+// box, such as a link in a table cell, does not count, though React reports it on
+// the box too. `scrollProps` go on the box, `scrolls` says whether to add the
+// focus outline.
 function useKeyboardScroll<T extends HTMLElement>(label: string) {
   const box = useRef<T>(null)
   const [overflows, setOverflows] = useState(false)
@@ -76,8 +78,8 @@ function useKeyboardScroll<T extends HTMLElement>(label: string) {
       role: scrolls ? ('region' as const) : undefined,
       'aria-label': scrolls ? label : undefined,
       tabIndex: scrolls ? 0 : undefined,
-      onFocus: () => setFocused(true),
-      onBlur: () => setFocused(false),
+      onFocus: (event: FocusEvent<T>) => { if (event.target === event.currentTarget) setFocused(true) },
+      onBlur: (event: FocusEvent<T>) => { if (event.target === event.currentTarget) setFocused(false) },
     },
   }
 }

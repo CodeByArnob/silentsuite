@@ -355,6 +355,19 @@ describe('NoteMarkdownPreview', () => {
       expect(box).not.toHaveAttribute('tabindex')
     })
 
+    it('does not make a table that fits a Tab stop while a link inside it has focus', () => {
+      setWidths(540, 540)
+      renderWithIntl(<NoteMarkdownPreview content={'| site | b |\n|---|---|\n| [home](https://example.com) | 2 |'} />)
+      const box = screen.getByRole('table').parentElement as HTMLElement
+      const link = screen.getByRole('link', { name: 'home' })
+
+      act(() => link.focus())
+      expect(document.activeElement).toBe(link)
+      expect(box).not.toHaveAttribute('tabindex')
+      expect(box).not.toHaveAttribute('role')
+      expect(box).not.toHaveAttribute('aria-label')
+    })
+
     it('names each table that overflows, and each alone', () => {
       setWidths(900, 540)
       renderWithIntl(<NoteMarkdownPreview content={`${tableBody}\n\nbetween\n\n${tableBody}`} />)

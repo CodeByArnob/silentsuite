@@ -119,6 +119,7 @@ internal object DeviceSignOut {
     @Synchronized
     fun deleteMarker(context: Context, row: ExactAccountIdentity) {
         if (readMarker(context)?.row == row) markerFile(context).delete()
+        EngineHost.forget(context)
     }
 
     // Phone copies

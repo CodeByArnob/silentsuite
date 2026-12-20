@@ -222,7 +222,10 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       publishDomainStatus(domain, 'loaded')
       if (domain !== 'notes') useDomainSnapshotStore.getState().markApplied(domain, epoch)
     },
-    collectionReadFailed(type, collectionUid) {
+    collectionReadFailed(type, collectionUid, error) {
+      // The host learns of a refused session or key-pin mismatch at once, not after sibling
+      // collections settle, so no later listing of any type is written (B9).
+      if (host) host.failed(type, error)
       const domain = domains.get(type)
       if (!domain || !active() || !isCurrentAccountEpoch(epoch) || (domain === 'notes' && !androidDomainVisible(domain))) return
       const state = useEtebaseStore.getState()

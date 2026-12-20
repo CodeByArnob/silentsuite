@@ -69,7 +69,7 @@ describe('B4: the refresh reads the queue without changing it', () => {
 })
 
 describe('B6, B9: a type stops at a failure, membership change or oversized listing', () => {
-  it('records a failure as a code and stops only that type, without other effects', () => {
+  it('records a network failure as a code and stops only that type, without other effects', () => {
     const run = createRefreshRun(['calendar', 'tasks'])
     run.host.failed('etebase.vevent', Object.assign(new Error('x'), { name: 'NetworkError' }))
     expect(run.host.stopped('etebase.vevent')).toBe(true)
@@ -86,6 +86,15 @@ describe('B6, B9: a type stops at a failure, membership change or oversized list
     expect(run.result().code).toBe('session_expired')
     expect(run.result().types.calendar.state).toBe('failed')
   })
+
+  it.each([['key_pin', 'CollectionKeyPinError'], ['storage_full', 'QuotaExceededError'], ['inactive', 'PaymentRequiredError'], ['failed', 'Error']])(
+    'ends the whole run on %s', (code, name) => {
+      const run = createRefreshRun(['calendar', 'tasks'])
+      run.host.failed('etebase.vevent', Object.assign(new Error('x'), { name }))
+      expect(run.halted()).toBe(true)
+      expect(run.host.stopped('etebase.vtodo')).toBe(true)
+      expect(run.result().code).toBe(code)
+    })
 
   it('stops a type whose membership changed and one whose listing was too large', () => {
     const run = createRefreshRun(['calendar', 'contacts', 'tasks'])

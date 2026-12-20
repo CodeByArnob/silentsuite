@@ -64,7 +64,9 @@ async function run(channel: RefreshChannel, raw: string, signal: AbortSignal, as
   try {
     const started = await runBackgroundRefresh({
       session: adopted.session, offlineBinding: adopted.offlineBinding, types, maxPages: adopted.maxPages,
-      host: refresh.host, active, committed: refresh.committed,
+      // A recorded failure makes the run inactive: the engine defers its open reads and the copy
+      // chain skips writes it had not started (B9).
+      host: refresh.host, active: () => active() && !refresh.halted(), committed: refresh.committed,
     })
     if (!active()) code = signal.aborted ? 'aborted' : 'deadline'
     else if (!started) code = 'not_eligible'

@@ -49,6 +49,9 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
   const complete = (type: RefreshType) => (writes.scheduled.get(type) ?? 0) > 0 &&
     writes.committed.get(type) === writes.scheduled.get(type)
   let failure: RefreshCode | undefined
+  // Every failure but a network error ends the run at once (B9). A network error stops only its
+  // type: other listings may still complete, and the open app catches up as today (B6).
+  let halted = false
 
   const stop = (collectionType: string, state: TypeState) => {
     const type = typeOf(collectionType)
@@ -61,7 +64,9 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
       // A listing past the page cap was abandoned before anything was applied; the app catches up.
       if ((error as { name?: unknown } | null)?.name === 'SyncListingTooLargeError') return stop(collectionType, 'too_large')
       // Recorded only: the open app handles a refused session or a key-pin mismatch as it does today.
-      failure ??= classifyFailure(error)
+      const code = classifyFailure(error)
+      failure ??= code
+      if (code !== 'network') halted = true
       stop(collectionType, 'failed')
     },
     membershipChanged: collectionType => stop(collectionType, 'membership_changed'),
@@ -71,8 +76,9 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
     },
     stopped(collectionType) {
       const type = typeOf(collectionType)
-      // A refused session ends the run: nothing more is written for any type (the open app renews).
-      return !type || failure === 'session_expired' || (types[type].state !== 'skipped' && types[type].state !== 'ok')
+      // A run failure (refused session, key-pin mismatch, storage full, ...) ends the run:
+      // nothing more is written for any type (B9).
+      return !type || halted || (types[type].state !== 'skipped' && types[type].state !== 'ok')
     },
     listed(collectionType, collections) {
       const type = typeOf(collectionType)
@@ -85,6 +91,8 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
 
   return {
     host,
+    /** A run failure was recorded; the document's `active` includes this, so later writes stop. */
+    halted: () => halted,
     /** The offline-copy chain resolved a write of this run (`OfflineResume.onCommitted`). */
     committed(domain: string, revision: string | null) {
       const type = typeOf(domain)

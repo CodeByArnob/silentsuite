@@ -6850,6 +6850,8 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
   if (!offline?.current() || offline.generation !== marker) return null
   session.offline = offline
   offline.onCommitted = start.committed
+  // A failed copy write (storage full) is a run failure with its own code (B9).
+  offline.onFailed = (domain, error) => start.host.failed(domain, error)
   const collections = { ...useEtebaseStore.getState().collections }
   const started: { domain: string; collections: string[] }[] = []
   // One read-only collection list per run, the same listing the open app's discovery reads. A type

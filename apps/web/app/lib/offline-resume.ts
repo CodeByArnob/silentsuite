@@ -31,6 +31,8 @@ export class OfflineResume {
   onSaved?: (domain: string, time: number | null) => void
   /** A write of this session resolved: the copy now holds `revision` for `domain`. */
   onCommitted?: (domain: string, revision: Revision) => void
+  /** A write of this session failed (for example, storage full); later writes of `domain` stop. */
+  onFailed?: (domain: string, error: unknown) => void
 
   async settled() {
     await Promise.all([...this.chains.values()].map(chain => chain.pending))
@@ -93,9 +95,10 @@ export class OfflineResume {
     if (!chain || chain.stopped) return
     const epoch = this.coverageEpoch(domain)
     const capturedAt = Date.now()
-    const failed = () => {
+    const failed = (error?: unknown) => {
       chain.stopped = true
       this.onSaved?.(domain, null)
+      this.onFailed?.(domain, error)
     }
     try {
       const write = prepareOfflineSnapshot(this.access, this.account, domain, expected
@@ -109,7 +112,7 @@ export class OfflineResume {
           if (epoch === this.coverageEpoch(domain)) this.onSaved?.(domain, capturedAt)
         }).catch(failed)
       }
-    } catch { failed() }
+    } catch (error) { failed(error) }
   }
 
   accepted(domain: string, pages: AcceptedSyncPage[], expected?: string[]) {

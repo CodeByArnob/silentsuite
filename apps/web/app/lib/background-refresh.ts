@@ -51,6 +51,8 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
   const host: PageConsumerHost = {
     queue: readQueueProjection,
     failed(collectionType, error) {
+      // A listing past the page cap was abandoned before anything was applied; the app catches up.
+      if ((error as { name?: unknown } | null)?.name === 'SyncListingTooLargeError') return stop(collectionType, 'too_large')
       // Recorded only: the open app handles a refused session or a key-pin mismatch as it does today.
       failure ??= classifyFailure(error)
       stop(collectionType, 'failed')
@@ -72,13 +74,21 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
       const type = typeOf(collectionType)
       if (type) types[type].pages++
     },
-    /** A listing reached the page cap: nothing of it is written, the open app catches up. */
-    tooLarge: (collectionType: string) => stop(collectionType, 'too_large'),
-    /** Every listing of the type finished and the copy chain resolved this run's write. */
-    complete(type: RefreshType, committedRevision: string | null | undefined) {
-      if (types[type].state !== 'skipped') return
-      types[type].state = 'ok'
-      if (committedRevision) committed.add(type)
+    /** The offline-copy chain resolved a write of this run (`OfflineResume.onCommitted`). */
+    committed(domain: string, revision: string | null) {
+      const type = typeOf(domain)
+      if (type && revision && types[type].state === 'skipped') committed.add(type)
+    },
+    /**
+     * After the poll and the copy chain settled. A started type is "ok" only when no failure,
+     * cap or membership change stopped it and its copy committed in this run; anything else
+     * stays "skipped" and the run reports "partial".
+     */
+    finish(started: readonly string[]) {
+      for (const domain of started) {
+        const type = typeOf(domain)
+        if (type && types[type].state === 'skipped' && committed.has(type)) types[type].state = 'ok'
+      }
     },
     /**
      * Two positive signals for this run and type: nothing was omitted as unreadable, and the copy

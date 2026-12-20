@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { clearAll, enqueue, readQueueProjection, _resetForTests } from '../offline-queue'
 import { ensureEncryptedEnvelope, ensureFingerprint, _resetForTests as resetDataCache } from '../data-cache'
-import { classifyFailure, createRefreshRun } from '../background-refresh'
+import { classifyFailure, createRefreshRun, REFRESH_TYPES, type RefreshType } from '../background-refresh'
+
+/** The copy chain committed `revision` for the type, then the poll settled. */
+function complete(run: ReturnType<typeof createRefreshRun>, type: RefreshType, revision: string | null) {
+  run.committed(REFRESH_TYPES[type], revision)
+  run.finish([REFRESH_TYPES[type]])
+}
 
 const ACCOUNT = 'synthetic refresh account'
 const OTHER = 'another synthetic account'
@@ -74,9 +80,9 @@ describe('B6, B9: a type stops at a failure, membership change or oversized list
   it('stops a type whose membership changed and one whose listing was too large', () => {
     const run = createRefreshRun(['calendar', 'contacts', 'tasks'])
     run.host.membershipChanged('etebase.vcard')
-    run.tooLarge('etebase.vtodo')
-    run.complete('calendar', 'rev-1')
-    run.complete('tasks', 'rev-2')
+    run.host.failed('etebase.vtodo', { name: 'SyncListingTooLargeError' })
+    complete(run, 'calendar', 'rev-1')
+    complete(run, 'tasks', 'rev-2')
     const { code, types } = run.result()
     expect(types.contacts.state).toBe('membership_changed')
     expect(types.tasks.state).toBe('too_large')
@@ -102,38 +108,57 @@ describe('B6, B9: a type stops at a failure, membership change or oversized list
 describe('B7: reminders only from a complete poll with two positive signals', () => {
   it('allows the replacement after a complete, committed poll with nothing omitted', () => {
     const run = createRefreshRun(['calendar'])
-    run.complete('calendar', 'rev-1')
+    complete(run, 'calendar', 'rev-1')
     expect(run.remindersReplaceable('calendar', 'install:3')).toBe(true)
   })
 
   it('refuses when an item was omitted as unreadable, the copy did not commit, nothing is stored, or the type stopped', () => {
     const omitted = createRefreshRun(['calendar'])
     omitted.host.omitted('etebase.vevent')
-    omitted.complete('calendar', 'rev-1')
+    complete(omitted, 'calendar', 'rev-1')
     expect(omitted.remindersReplaceable('calendar', 'install:3')).toBe(false)
 
     const uncommitted = createRefreshRun(['tasks'])
-    uncommitted.complete('tasks', null)
+    complete(uncommitted, 'tasks', null)
     expect(uncommitted.remindersReplaceable('tasks', 'install:3')).toBe(false)
 
     const notStored = createRefreshRun(['tasks'])
-    notStored.complete('tasks', 'rev-1')
+    complete(notStored, 'tasks', 'rev-1')
     expect(notStored.remindersReplaceable('tasks', '')).toBe(false)
 
     const capped = createRefreshRun(['calendar'])
-    capped.tooLarge('etebase.vevent')
-    capped.complete('calendar', 'rev-1')
+    capped.host.failed('etebase.vevent', { name: 'SyncListingTooLargeError' })
+    complete(capped, 'calendar', 'rev-1')
     expect(capped.remindersReplaceable('calendar', 'install:3')).toBe(false)
 
     const contacts = createRefreshRun(['contacts'])
-    contacts.complete('contacts', 'rev-1')
+    complete(contacts, 'contacts', 'rev-1')
     expect(contacts.remindersReplaceable('contacts' as 'calendar', 'install:3')).toBe(false)
   })
 
   it('refuses every type once any failure was recorded in the run', () => {
     const run = createRefreshRun(['calendar', 'tasks'])
-    run.complete('calendar', 'rev-1')
+    complete(run, 'calendar', 'rev-1')
     run.host.failed('etebase.vtodo', { name: 'NetworkError' })
+    expect(run.remindersReplaceable('calendar', 'install:3')).toBe(false)
+  })
+
+  it('a capped listing is recorded as too large without failing the run, and an uncommitted type stays partial', () => {
+    const run = createRefreshRun(['calendar', 'tasks'])
+    run.host.failed('etebase.vevent', { name: 'SyncListingTooLargeError' })
+    run.finish(['etebase.vevent', 'etebase.vtodo'])
+    const { code, types } = run.result()
+    expect(types.calendar.state).toBe('too_large')
+    expect(types.tasks.state).toBe('skipped')
+    expect(code).toBe('too_large')
+    expect(run.remindersReplaceable('tasks', 'install:3')).toBe(false)
+  })
+
+  it('ignores a commit that arrives after the type stopped', () => {
+    const run = createRefreshRun(['calendar'])
+    run.host.membershipChanged('etebase.vevent')
+    complete(run, 'calendar', 'rev-1')
+    expect(run.result().types.calendar.state).toBe('membership_changed')
     expect(run.remindersReplaceable('calendar', 'install:3')).toBe(false)
   })
 })

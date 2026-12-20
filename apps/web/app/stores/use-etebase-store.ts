@@ -59,7 +59,8 @@ import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-ren
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
 import {
@@ -294,6 +295,9 @@ let syncSession: {
   seeds: Map<string, string | null>
   offline?: OfflineResume
   checkKept?: () => Promise<void>
+  /** Android Background refresh only: the consumer's host parts and the per-listing page cap. */
+  host?: PageConsumerHost
+  maxListPages?: number
 } | undefined
 
 // Report only committed coverage. A successful poll alone cannot tell
@@ -329,13 +333,14 @@ async function startSyncEngine(
   onSuccessfulPoll?: () => void,
 ): Promise<any | null> {
   const session = syncSession?.epoch === accountEpoch ? syncSession : undefined
-  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session) : undefined
+  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session, session.host) : undefined
   assertCurrentAccountEpoch(accountEpoch)
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
     pollIntervalMs: 30_000,
     // Contacts metadata and list requests share the startup/refresh bound; a timeout fails the poll into its backoff.
     readTimeoutsMs: { 'etebase.vcard': CONTACTS_REQUEST_TIMEOUT_MS },
+    ...(session?.maxListPages && { maxListPages: session.maxListPages }),
   }, success => {
     recordSyncOutcome(accountEpoch, success ? 'success' : 'sync_failed')
     requestNoteContactLinkRefresh(accountEpoch)
@@ -6757,3 +6762,91 @@ installSessionRenewal(() => useEtebaseStore.getState().account)
 useEtebaseStore.subscribe((state, previous) => {
   if (state.account && state.account !== previous.account) bindSessionAccount(state.account)
 })
+
+export interface BackgroundRefreshStart {
+  session: string
+  offlineBinding: string
+  /** Types whose choice is "In SilentSuite", as the native host read them. */
+  types: readonly VisibleCollectionTypeKey[]
+  maxPages: number
+  host: PageConsumerHost
+  active: () => boolean
+  committed: (domain: string, revision: string | null) => void
+}
+
+/**
+ * Android Background refresh (Settings > Experimental): the host-mode bootstrap of the UI-less
+ * refresh document. It runs the open app's engine, page consumer and offline-copy chain once,
+ * differing from `initialize` only where the refresh rules require it: the session comes from the
+ * native host and Billing is not asked; the existing offline admission runs unchanged with the
+ * host's binding and never enables, rebuilds or deletes a copy generation; collections and cursors
+ * come from the offline copy and are never reconciled, so no collection (not even a default one) is
+ * created; kept changes are not restored and the queue is only read through the host's projection.
+ * Returns the domains whose listings started from the copy, or null when nothing is eligible.
+ */
+export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promise<string[] | null> {
+  if (!isAndroidBundle || useEtebaseStore.getState().account) return null
+  const accountEpoch = getAccountEpoch()
+  const generation = readLogoutGeneration()
+  const boundary = captureSessionBoundary(true, generation)
+  // A copy that is off, or whose rebuild or deletion is pending, is left for the open app (B1).
+  const marker = offlineGeneration()
+  if (!marker || marker.startsWith('deleting:') || marker.startsWith('rebuild:')) return null
+  const { restoreBackgroundRefreshAuth } = await import('./use-auth-store')
+  if (!restoreBackgroundRefreshAuth()) return null
+  const core = await import('@silentsuite/core')
+  core.setCollectionKeyPinStore(collectionKeyPinStore)
+  const account = await core.restoreSession(getServerUrl(), start.session)
+  const accountFingerprint = core.getAccountFingerprint(account)
+  if (!boundary() || !isCurrentAccountEpoch(accountEpoch) || !start.active()) return null
+  establishLogoutGeneration(generation)
+  publishAndroidPresentation({ calendar: start.types.includes('calendar'), tasks: start.types.includes('tasks'),
+    contacts: start.types.includes('contacts') })
+  publishAndroidOfflineBinding(start.offlineBinding, () => useEtebaseStore.getState().accountFingerprint)
+  useEtebaseStore.setState({ account, accountFingerprint, offlineCopy: null, offlineReplayBlocked: true })
+  const session: NonNullable<typeof syncSession> = {
+    epoch: accountEpoch, onEngineReady: () => {}, isActive: start.active, seeds: new Map(),
+    host: start.host, maxListPages: start.maxPages,
+  }
+  syncSession = session
+  const active = () => syncSession === session && start.active() && boundary() && isCurrentAccountEpoch(accountEpoch)
+  const { resumeOfflineCopy } = await import('../lib/offline-resume')
+  const offline = await resumeOfflineCopy(account, active)
+  if (!offline?.current() || offline.generation !== marker) return null
+  session.offline = offline
+  offline.onCommitted = start.committed
+  const collections = { ...useEtebaseStore.getState().collections }
+  const started: string[] = []
+  for (const [key, domain] of COLLECTION_DEFINITIONS) {
+    if (key === 'notes' || !start.types.includes(key) || !offline.allowed(domain)) continue
+    const snapshot = await offline.read(domain)
+    if (!active()) return null
+    // No stored copy for the type: a first listing is the open app's job.
+    if (!snapshot) continue
+    const maps = { itemCache: new Map<string, any>(), itemTypeMap: new Map<string, CollectionTypeKey>(), itemCollectionMap: new Map<string, string>() }
+    collections[key] = snapshot.collections.map(({ collection, items }) => {
+      collection.encryptedCollection.accessLevel = 0
+      for (const item of items) {
+        maps.itemCache.set(item.uid, item)
+        maps.itemTypeMap.set(item.uid, key)
+        maps.itemCollectionMap.set(item.uid, collection.uid)
+      }
+      return collection
+    })
+    useEtebaseStore.setState(state => ({
+      ...buildInitialDomainPublish(state, key as VisibleCollectionTypeKey, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
+      collections: { ...state.collections, [key]: collections[key] },
+    }))
+    offline.covered.add(domain)
+    for (const { collection, cursor } of snapshot.collections) session.seeds.set(collection.uid, cursor)
+    started.push(domain)
+  }
+  if (!started.length) return null
+  const tracked = Object.fromEntries(COLLECTION_DEFINITIONS.map(([key, domain]) =>
+    [key, started.includes(domain) ? collections[key] : []])) as Record<CollectionTypeKey, any[]>
+  // One poll: `start` resolves after the first cycle; the engine is stopped before any timer poll.
+  const engine = await startSyncEngine(core, account, getServerUrl(), tracked, accountEpoch)
+  engine?.stop()
+  await offline.settled()
+  return started
+}

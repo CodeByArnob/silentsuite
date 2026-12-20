@@ -4467,3 +4467,30 @@ useAuthStore.subscribe((state, previous) => {
   if (state.pendingSignup === previous.pendingSignup) return
   signupRedirectCheckpoint.save(state.pendingSignup)
 })
+
+/**
+ * Android Background refresh: the local half of `restoreSession` for a remembered device (the
+ * path it takes when Billing cannot be reached), so the headless refresh document can pass the
+ * unchanged offline-copy admission. It makes no Billing request and has no path that clears
+ * material, ends a session or signs anyone out; anything unexpected simply refuses the run and
+ * the open app handles it as today.
+ */
+export function restoreBackgroundRefreshAuth(): boolean {
+  if (readPendingSignOut() !== null || useAuthStore.getState().isAuthenticated) return false
+  const storedServerUrl = localStorage.getItem('silentsuite-server-url')
+  if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
+    setSessionScope('device')
+    useAuthStore.setState({ user: { id: 'self-hosted', email: '', planId: 'self-hosted', isAdmin: true, onboardedAt: null },
+      isAuthenticated: true, isLoading: false, subscriptionStatus: 'active', hostedAccess: null, ...clearedAccountNotice })
+    return true
+  }
+  const marker = readHostedValidationMarker()
+  if (!marker?.rememberDevice || localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) return false
+  setSessionScope('device', marker.userId)
+  useAuthStore.setState({
+    user: { id: marker.userId, email: '', planId: 'unknown', isAdmin: false, rememberDevice: true, onboardedAt: new Date().toISOString() },
+    isAuthenticated: true, isLoading: false, subscriptionStatus: 'billing_unavailable', hostedAccess: null,
+    ...clearedAccountNotice, hostedPlan: marker.free === true ? 'free' : null,
+  })
+  return true
+}

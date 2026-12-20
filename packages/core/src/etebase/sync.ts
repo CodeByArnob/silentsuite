@@ -112,6 +112,14 @@ export class SyncReadTimeoutError extends Error {
   }
 }
 
+/** A listing reached `maxListPages`; nothing of it was applied. */
+export class SyncListingTooLargeError extends Error {
+  constructor() {
+    super('Sync listing too large');
+    this.name = 'SyncListingTooLargeError';
+  }
+}
+
 /**
  * Polling-based sync engine for Etebase collections.
  *
@@ -151,6 +159,7 @@ export class SyncEngine {
       maxReconnectDelayMs: options.maxReconnectDelayMs ?? MAX_RECONNECT_DELAY_MS,
       enableOfflineQueue: options.enableOfflineQueue ?? true,
       readTimeoutsMs: this.readTimeoutsMs,
+      maxListPages: options.maxListPages ?? 10_000,
     };
   }
 
@@ -657,7 +666,12 @@ export class SyncEngine {
 
       if (!current()) return 'deferred';
       const next = response.stoken ?? null;
-      if (!response.done && (!next || next === cursor || seen.has(next) || seen.size >= 9999)) {
+      // Checked before the page is buffered or applied: a capped listing writes nothing.
+      if (!response.done && seen.size + 1 >= this.options.maxListPages) {
+        observe('download', false, new SyncListingTooLargeError());
+        throw new SyncListingTooLargeError();
+      }
+      if (!response.done && (!next || next === cursor || seen.has(next))) {
         observe('download', false);
         throw new Error('Invalid sync pagination');
       }

@@ -29,6 +29,8 @@ export class OfflineResume {
 
   get generation() { return this.access.generation }
   onSaved?: (domain: string, time: number | null) => void
+  /** A write of this session resolved: the copy now holds `revision` for `domain`. */
+  onCommitted?: (domain: string, revision: Revision) => void
 
   async settled() {
     await Promise.all([...this.chains.values()].map(chain => chain.pending))
@@ -103,6 +105,7 @@ export class OfflineResume {
         chain.pending = chain.pending.then(async () => {
           if (chain.stopped || !this.allowed(domain) || epoch !== this.coverageEpoch(domain)) return
           chain.revision = await write(chain.revision)
+          this.onCommitted?.(domain, chain.revision)
           if (epoch === this.coverageEpoch(domain)) this.onSaved?.(domain, capturedAt)
         }).catch(failed)
       }

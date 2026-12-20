@@ -51,6 +51,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -677,7 +678,8 @@ class RefreshHostRuntimeTest {
 
     /** One request on the Settings document's channel and its reply. */
     private fun settingsCommand(view: WebView, operation: String, args: String): JSONObject {
-        val id = "refresh-${System.nanoTime()}"
+        // The channel admits only UUID request ids; any other id gets no reply at all.
+        val id = UUID.randomUUID().toString()
         val raw = """{"version":1,"id":"$id","operation":"$operation","args":$args}"""
         assertEquals(true, evaluate(view, """
             (() => {

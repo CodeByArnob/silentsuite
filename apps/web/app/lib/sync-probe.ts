@@ -123,10 +123,11 @@ export async function runProbe(options: {
           }
         }
         // The cursor advances only after the whole page was read, so a cut-off page is read again.
-        if (page.stoken && CURSOR.test(page.stoken)) stoken = page.stoken
+        // It is stored at once: a run cut short later in this collection must not lose the pages it
+        // finished, or a slow collection would restart from the same cursor on every run.
+        if (page.stoken && CURSOR.test(page.stoken)) cursors[collection.uid] = stoken = page.stoken
         if (page.done) break
       }
-      if (stoken) cursors[collection.uid] = stoken
     }
     if (!complete) code = 'partial'
   } catch (error) {

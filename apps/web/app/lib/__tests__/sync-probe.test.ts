@@ -101,6 +101,36 @@ describe('sync probe run', () => {
     expect(result.code).toBe('timeout')
   })
 
+  it('keeps each finished page after a mid-collection timeout, so the next run moves on', async () => {
+    const seen: string[] = []
+    // cal1 has three pages; the second read of every run never settles, as a slow server would.
+    const pages: Record<string, { data: ProbeItem[]; stoken: string; done: boolean }> = {
+      '-': { data: [item('ok')], stoken: 's1', done: false },
+      s1: { data: [item('ok')], stoken: 's2', done: false },
+      s2: { data: [item('ok')], stoken: 's3', done: true },
+    }
+    let reads = 0
+    const slow: ProbeAccount = {
+      listCollections: async (type) => ({
+        data: type === 'etebase.vevent' ? [{ uid: 'cal1', isDeleted: false }]
+          : type === 'etebase.vcard' ? [{ uid: 'book1', isDeleted: false }] : [],
+        stoken: null, done: true,
+      }),
+      listItems: (collection, stoken) => {
+        seen.push(`${collection.uid}:${stoken ?? '-'}`)
+        if (collection.uid === 'book1') return Promise.resolve({ data: [], stoken: 'b1', done: true })
+        return ++reads % 2 === 0 ? new Promise(() => {}) : Promise.resolve(pages[stoken ?? '-'])
+      },
+    }
+    const first = await runProbe({ ...base, deadlineMs: 20, cursors: {}, account: slow })
+    expect(first.code).toBe('timeout')
+    expect(first.cursors).toEqual({ cal1: 's1' })
+    expect(first.next).toBe('cal1')
+    const second = await runProbe({ ...base, deadlineMs: 20, cursors: first.cursors, next: first.next, account: slow })
+    expect(second.cursors).toEqual({ cal1: 's2' })
+    expect(seen).toEqual(['cal1:-', 'cal1:s1', 'cal1:s1', 'cal1:s2'])
+  })
+
   it('ends with "aborted" when the host tears the page down', async () => {
     const controller = new AbortController()
     const stuck: ProbeAccount = { listCollections: () => new Promise(() => {}), listItems: () => new Promise(() => {}) }

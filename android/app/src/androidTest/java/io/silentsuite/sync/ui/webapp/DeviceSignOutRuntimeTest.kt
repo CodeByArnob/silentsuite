@@ -25,6 +25,7 @@ import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.CurrentAccountSignOutState
@@ -158,6 +159,21 @@ class DeviceSignOutRuntimeTest {
         val book = addressBook(row)
         android.content.ContentResolver.setIsSyncable(book, ContactsContract.AUTHORITY, 0)
         val contact = dirtyContact(book)
+        assertTrue("con:$contact" in DeviceSignOut.nativeKeys(context, row)!!)
+        // A switch to web-only after the edit keeps the copy: once the pause has settled it is still counted.
+        val account = Account(row.name, row.type)
+        val policy = SystemSyncPolicy(context)
+        val switched = policy.setMode(account, row.creationId, SystemSyncPolicy.Type.CONTACTS, SystemSyncPolicy.Mode.WEB_ONLY)
+        assertTrue("could not switch Contacts to web-only: $switched",
+            switched in setOf(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy.Result.WAITING))
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        var settled = policy.read(account, row.creationId)?.types?.get(SystemSyncPolicy.Type.CONTACTS)
+        while (settled?.waiting != false && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(100)
+            settled = policy.read(account, row.creationId)?.types?.get(SystemSyncPolicy.Type.CONTACTS)
+        }
+        assertEquals(SystemSyncPolicy.Mode.WEB_ONLY, settled?.mode)
+        assertEquals("the pause did not settle", false, settled?.waiting)
         assertTrue("con:$contact" in DeviceSignOut.nativeKeys(context, row)!!)
         // Nothing was confirmed, so nothing goes.
         assertTrue(present(row))

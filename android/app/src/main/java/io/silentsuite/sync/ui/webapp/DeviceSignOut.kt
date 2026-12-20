@@ -125,22 +125,23 @@ internal object DeviceSignOut {
     // Phone copies
 
     /**
-     * One key per local copy of [row] that removing the account would drop and that has not been sent: dirty or
-     * deleted rows of every calendar, task list and address book the row owns, in every sync mode (a paused type
-     * keeps its copies), recurring exceptions included. Null when any provider that exists cannot be read.
-     */
-    /**
-     * The types the review counts: only those whose mode lets Android hold a copy, or whose pause has not finished.
-     * A web-only type has no Android copy to lose (and its provider may not even be readable, for example a task
-     * app whose permission was never granted). Unreadable modes count every type.
+     * The types the review counts. A paused type keeps its copies (switching to web-only deletes nothing), so a
+     * web-only type is skipped only when it has been web-only since setup and Android never held a copy (its
+     * provider may not even be readable, for example a task app whose permission was never granted). A pause that
+     * has not finished and unreadable modes count the type.
      */
     @VisibleForTesting
     internal fun countedTypes(snapshot: SystemSyncPolicy.Snapshot?): Set<SystemSyncPolicy.Type> =
         SystemSyncPolicy.Type.values().filterTo(mutableSetOf()) { type ->
             val effective = snapshot?.takeIf { it.readable }?.types?.get(type)
-            effective == null || effective.mode.allowsAndroid || effective.waiting
+            effective == null || effective.mode.allowsAndroid || effective.waiting || !effective.webFromSetup
         }
 
+    /**
+     * One key per local copy of [row] that removing the account would drop and that has not been sent: dirty or
+     * deleted rows of every calendar, task list and address book the row owns in a [countedTypes] type, recurring
+     * exceptions included. Null when any provider that exists cannot be read.
+     */
     fun nativeKeys(context: Context, row: ExactAccountIdentity): Set<String>? = runCatching {
         val resolver = context.contentResolver
         val account = Account(row.name, row.type)
@@ -358,12 +359,14 @@ internal object DeviceSignOut {
         @Volatile private var cookies: String? = null
 
         // The question was asked about this profile; another profile bound to the row since then refuses (ask
-        // again), so a new profile is never left outside the cleanup. No enabled profile binds nothing new.
+        // again), so a new profile is never left outside the cleanup. The ledger is read directly (not the
+        // enabled profile, which is also absent when WebView or the bundle is unavailable), so an unreadable
+        // ledger refuses and only a ledger without another live profile of the row proves nothing new is bound.
         override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
             DeviceSignOut.writeMarker(context, marker)
         private fun stillBound() = runCatching {
-            DeviceSignOut.onMain { WebCalendar.get().enabledProfile(row) }
-                ?.let { it.name == profile && it.generation == generation } ?: true
+            DeviceSignOut.onMain { WebCalendar.get().records() }!!.filter { it.owner == row && it.live }
+                .all { it.name == profile && it.generation == generation }
         }.getOrDefault(false)
         override fun markNotesClearing(main: ExactAccountIdentity) = main == row &&
             writeMarker(context, marker.copy(notesClearing = true))

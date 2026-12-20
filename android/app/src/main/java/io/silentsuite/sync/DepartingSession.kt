@@ -71,21 +71,28 @@ object DepartingSession {
      *
      * With [expectedCreationId], a row that now carries another generation (or whose generation cannot be read)
      * is not removed: the caller reviewed a different row, and a same-name replacement must keep its local data.
-     * A row without any creation ID is still removed, because recovery removes rows whose creation stopped before
-     * the ID was written (GuardedRecoveryRemoval.sameGeneration has already checked them); a legacy row without
-     * a session is removed too. Only a different, readable generation or an unreadable one refuses.
+     * That verdict is taken after the session read, so a replacement that appeared while it ran refuses too, and
+     * a session read that failed refuses. A row without any creation ID is still removed, because recovery removes
+     * rows whose creation stopped before the ID was written (GuardedRecoveryRemoval.sameGeneration has already
+     * checked them); a legacy row without a session is removed too.
      */
     fun removeExplicitly(manager: AccountManager, account: Account, expectedCreationId: String?): Boolean {
+        val captured = runCatching { capture(manager, account, expectedCreationId).also { afterCapture() } }
         if (expectedCreationId != null) {
+            if (captured.isFailure) return false
             val live = runCatching { manager.getUserData(account, AccountSettings.KEY_CREATION_ID) ?: "" }
             if (live.isFailure || live.getOrThrow().let { it.isNotBlank() && it != expectedCreationId }) return false
         }
-        val captured = runCatching { capture(manager, account, expectedCreationId) }.getOrNull()
+        val session = captured.getOrNull()
         val removed = manager.removeAccountExplicitly(account)
-        if (removed && captured != null && runCatching { absent(manager, captured.identity) }.getOrDefault(false))
-            revoke(captured)
+        if (removed && session != null && runCatching { absent(manager, session.identity) }.getOrDefault(false))
+            revoke(session)
         return removed
     }
+
+    /** Runs right after the session read of [removeExplicitly]; tests replace the row or fail the read here. */
+    @VisibleForTesting
+    internal var afterCapture: () -> Unit = {}
 
     /**
      * The authenticator allowed a removal (system Settings, an AccountManager.removeAccount request). An allowance

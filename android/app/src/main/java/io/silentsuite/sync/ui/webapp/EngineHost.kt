@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -116,7 +117,8 @@ internal object EngineHost {
         private val profile = PROFILE_PREFIX + SyncProbeLog.rowKey(row)
         private val binding = SyncProbeAdmission.Binding(profile, row, number)
         private val log = SyncProbeLog(logFile(context))
-        private var view: WebView? = null
+        @VisibleForTesting internal var view: WebView? = null
+            private set
         @VisibleForTesting internal var adopted = false
             private set
         private var finished = false
@@ -171,6 +173,12 @@ internal object EngineHost {
                         WebAppRequestPolicy.Request.Blocked -> WebBundleResponses.blocked()
                     }
                 }
+                // Unhandled, a renderer the system killed (memory pressure) would end the whole app
+                // process, skipping the job callback, profile wipe and log line. Only this run ends.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (view === this@Run.view) finish(SyncProbePolicy.HostCode.RENDERER_GONE.code, rendererGone = true)
+                    return true
+                }
             }
             WebViewCompat.addWebMessageListener(created, CHANNEL, setOf(bundle.originUrl)) { source, message, origin, isMainFrame, reply ->
                 if (finished || source !== view || !isMainFrame || Uri.parse(source.url ?: "").path != PROBE_PATH ||
@@ -221,11 +229,14 @@ internal object EngineHost {
             )
         }
 
-        /** Ends the run once: token revoked, view destroyed, profile wiped, one log line, job told. */
+        /**
+         * Ends the run once: token revoked, view destroyed, profile wiped, one log line, job told.
+         * After [rendererGone] the view only takes destroy(): any other call on it is undefined.
+         */
         fun finish(
             code: String, keepLog: Boolean = true,
             counts: List<SyncProbePolicy.Counts> = SyncProbeLog.zeroCounts(), cursors: Map<String, String>? = null,
-            next: String? = null,
+            next: String? = null, rendererGone: Boolean = false,
         ) {
             if (finished) return
             finished = true
@@ -233,8 +244,10 @@ internal object EngineHost {
             runCatching { AccountManager.get(context).removeOnAccountsUpdatedListener(accounts) }
             admission.revoke()
             view?.let { v ->
-                runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
-                v.stopLoading()
+                if (!rendererGone) {
+                    runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
+                    v.stopLoading()
+                }
                 v.destroy()
                 viewsDestroyedForTesting++
                 // Wiping needs the last view gone, which completes after destroy().

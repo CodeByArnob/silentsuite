@@ -217,6 +217,30 @@ class SyncProbeRuntimeTest {
     }
 
     @Test
+    fun aKilledRendererEndsTheRunOnceWithoutTakingTheAppDown() {
+        val account = addSharedRow("renderer-gone", HOLD)
+        val row = identity(account)
+        if (!probeSupported()) return assertUnavailableRun(row)
+        assertEquals(SyncProbePolicy.Start.RUN, startRun())
+        val run = awaitAdopted()
+        val destroyed = onMain { EngineHost.viewsDestroyedForTesting }
+        // The system kills a background renderer under memory pressure; terminate() is that death on demand.
+        // Unhandled, it would end this process and the test with it.
+        assertNotNull("the probe view needs its own renderer process", onMain { run.view?.webViewRenderProcess })
+        assertTrue(onMain { checkNotNull(run.view?.webViewRenderProcess).terminate() })
+        assertEquals("renderer_gone", awaitRuns(row, 1).single().code)
+        assertNothingLeftOfTheRun(row)
+        assertEquals(1, done.get())
+        assertEquals(destroyed + 1, onMain { EngineHost.viewsDestroyedForTesting })
+        assertNull(onMain { run.view })
+        // The next run starts as usual.
+        assertEquals(SyncProbePolicy.Start.RUN, startRun())
+        awaitAdopted()
+        onMain { EngineHost.cancelRun() }
+        assertEquals("cancelled", awaitRuns(row, 2).last().code)
+    }
+
+    @Test
     fun aLateCallbackAfterSignOutIsIgnoredAndLeavesNoLogTokenOrProfile() {
         val account = addSharedRow("signed-out", HOLD)
         val row = identity(account)

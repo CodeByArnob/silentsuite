@@ -248,15 +248,17 @@ class SyncProbeRuntimeTest {
         val row = identity(account)
         if (!probeSupported()) return assertUnavailableRun(row)
 
-        // During the run: the run ends and the replaced row's log goes with it.
+        // During the run: replacing the row (removed, then added again as another row) ends the
+        // held run by itself, well before the host's timeout, and the replaced row's log goes with it.
         SyncProbeLog(logFile()).append(row, earlierRun(), null)
         assertEquals(SyncProbePolicy.Start.RUN, startRun())
         awaitAdopted()
-        replaceRow(account)
-        onMain { EngineHost.cancelRun() }
+        readdRow(account, "replacement-row", HOLD)
+        await("the replacement to end the run") { if (onMain { EngineHost.active } == null) true else null }
         assertFalse(logFile().exists())
+        assertEquals(1, done.get())
         assertNothingLeftOfTheRun(row)
-        restoreRow(account, row)
+        readdRow(account, row.creationId, HOLD)
 
         // Before adoption: the page asks after the replacement and receives no session.
         SyncProbeLog(logFile()).append(row, earlierRun(), null)
@@ -510,9 +512,18 @@ class SyncProbeRuntimeTest {
     /** A committed shared row with a web-home choice: the only kind the probe runs for. */
     private fun addSharedRow(prefix: String, session: String): Account {
         val account = Account("webapp-probe-$prefix-${System.nanoTime()}@example.invalid", App.accountType)
-        val creationId = "$prefix-row"
+        val row = addRow(account, "$prefix-row", session)
+        onMain {
+            val calendar = WebCalendar.get()
+            if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) check(calendar.enable(row))
+        }
+        return account
+    }
+
+    /** Adds [account] as a committed shared row with [creationId]; [added] keeps the first one for tearDown. */
+    private fun addRow(account: Account, creationId: String, session: String): ExactAccountIdentity {
         check(manager.addAccountExplicitly(account, null, null)) { "could not add ${account.name}" }
-        added[account] = creationId
+        added.putIfAbsent(account, creationId)
         ContentResolver.getSyncAdapterTypes()
             .filter { it.accountType == account.type }
             .forEach { adapter ->
@@ -530,21 +541,22 @@ class SyncProbeRuntimeTest {
         check(AccountSettings.writeVerified(manager, account, key, value))
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_SESSION_SHARED, SharedSessionRows.MARKER))
         val row = ExactAccountIdentity(account.type, account.name, creationId)
-        onMain {
-            val calendar = WebCalendar.get()
-            if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) check(calendar.enable(row))
-        }
         assertEquals("the fixture row must be the only eligible one", listOf(row), EngineHost.eligibleRows(context))
-        return account
+        return row
+    }
+
+    /** A real row replacement: the account is removed, then added again as the row [creationId]. */
+    private fun readdRow(account: Account, creationId: String, session: String) {
+        val removed = CountDownLatch(1)
+        AndroidCompat.removeAccount(manager, account) { removed.countDown() }
+        assertTrue("Timed out removing ${account.name}", removed.await(10, TimeUnit.SECONDS))
+        addRow(account, creationId, session)
     }
 
     private fun identity(account: Account) = ExactAccountIdentity(account.type, account.name, checkNotNull(added[account]))
 
     private fun replaceRow(account: Account) =
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement-row"))
-
-    private fun restoreRow(account: Account, row: ExactAccountIdentity) =
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, row.creationId))
 
     private fun launchWebHome(account: Account): ActivityScenario<WebAppActivity> =
         ActivityScenario.launch(WebAppActivity.newIntent(context, account, added[account]))

@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.accounts.OnAccountsUpdateListener
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
@@ -112,10 +113,13 @@ internal object EngineHost {
             private set
         private var finished = false
         private val timeout = Runnable { finish(SyncProbePolicy.HostCode.TIMEOUT.code) }
+        /** Removing or replacing the row ends the run at once, not only when it next reports or times out. */
+        private val accounts = OnAccountsUpdateListener { if (!rowCurrent(context, row)) finish(SyncProbePolicy.HostCode.CANCELLED.code) }
 
         @SuppressLint("SetJavaScriptEnabled")
         fun begin() {
             main.postDelayed(timeout, SyncProbePolicy.HOST_TIMEOUT_MS)
+            runCatching { AccountManager.get(context).addOnAccountsUpdatedListener(accounts, main, false, arrayOf(row.type)) }
             // Device tests serve their fixture bundle, as for the web home (debug builds only).
             val assets = (if (BuildConfig.DEBUG) WebAppActivity.assetsOverride else null) ?: context.assets
             val bundle = WebAppBundle.load(assets) ?: return finish(SyncProbePolicy.HostCode.NO_BUNDLE.code)
@@ -211,6 +215,7 @@ internal object EngineHost {
             if (finished) return
             finished = true
             main.removeCallbacks(timeout)
+            runCatching { AccountManager.get(context).removeOnAccountsUpdatedListener(accounts) }
             admission.revoke()
             view?.let { v ->
                 runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }

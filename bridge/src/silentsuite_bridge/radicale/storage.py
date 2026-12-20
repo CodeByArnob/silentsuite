@@ -936,8 +936,9 @@ _GENERATED_ONLY_TOKEN_MARK = "birthdays-generated."
 # Rendered content UIDs by collection row, reused only while an item's stored bytes and the
 # collection envelope are unchanged, so any write (ledgered or not) forces a fresh read. This
 # keeps a bulk import of single PUTs from decrypting the whole collection once per item. It
-# stays in memory and is never logged or written. Signing out clears it, and deleting a
-# collection drops that collection's entry, so no plaintext UID outlives the account's access.
+# stays in memory and is never logged or written. Signing out clears it, and deleting or
+# losing a collection (here or in sync) drops that collection's entry, so no plaintext UID
+# outlives the account's access.
 _RENDERED_UIDS = {}
 _RENDERED_UIDS_LOCK = threading.Lock()
 

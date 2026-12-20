@@ -2,6 +2,8 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
+import android.accounts.AccountManager
+import android.accounts.OnAccountsUpdateListener
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -58,6 +60,9 @@ internal object RefreshHost {
     private var documents = 0L
     @VisibleForTesting internal var active: Run? = null
         private set
+    /** Makes the next view fail after it is built, before its profile is set. */
+    @VisibleForTesting @Volatile internal var webViewFailsForTesting = false
+    @VisibleForTesting internal var viewsDestroyedForTesting = 0
 
     fun logFile(context: Context) = File(context.noBackupFilesDir, "background-refresh.log")
 
@@ -121,6 +126,8 @@ internal object RefreshHost {
         private var batch: Batch? = null
         @Volatile private var finished = false
         private val timeout = Runnable { finish(RefreshPolicy.HostCode.TIMEOUT.code) }
+        /** Removing or replacing the row ends the run at once, not only at its next operation or timeout. */
+        private val accounts = OnAccountsUpdateListener { if (!rowCurrent()) finish(RefreshPolicy.HostCode.CANCELLED.code) }
 
         private class Batch(val id: String, val type: Type, val revision: Long, val count: Int, val limited: Boolean) {
             val entries = mutableListOf<ReminderEntry>()
@@ -131,24 +138,32 @@ internal object RefreshHost {
         /** A started sign-out of this row refuses every later operation, before its cleanup runs. */
         private fun signingOut() = runCatching { DeviceSignOut.readMarker(context)?.row == row }.getOrDefault(true)
 
+        private fun rowCurrent() = runCatching { EngineHost.eligibleRows(context).contains(row) }.getOrDefault(false)
+
         /** Row, profile generation and choice unchanged, and no web activity: else the run ends. */
         private fun current(): Boolean = !finished && EngineHost.webActivityCount == 0 && BackgroundRefresh.enabled(context) &&
-            !signingOut() && runCatching { EngineHost.eligibleRows(context).contains(row) && homeProfile(context, row) == profile }.getOrDefault(false)
+            !signingOut() && rowCurrent() && runCatching { homeProfile(context, row) == profile }.getOrDefault(false)
 
         @SuppressLint("SetJavaScriptEnabled")
         fun begin() {
             main.postDelayed(timeout, RefreshPolicy.HOST_TIMEOUT_MS)
-            val bundle = WebAppBundle.load(context.assets) ?: return finish(RefreshPolicy.HostCode.NO_BUNDLE.code)
+            runCatching { AccountManager.get(context).addOnAccountsUpdatedListener(accounts, main, false, arrayOf(row.type)) }
+            // The web home's own bundle (device tests serve their fixture there, debug builds only).
+            val bundle = WebCalendar.get().bundle() ?: return finish(RefreshPolicy.HostCode.NO_BUNDLE.code)
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
                 return finish(RefreshPolicy.HostCode.UNAVAILABLE.code)
             val created = try {
-                WebView(context).also { WebViewCompat.setProfile(it, profile.name) }
+                WebView(context).also {
+                    // Kept before anything else can fail, so finish() destroys it on every path.
+                    view = it
+                    if (webViewFailsForTesting) throw IllegalStateException("test")
+                    WebViewCompat.setProfile(it, profile.name)
+                }
             } catch (_: RuntimeException) {
                 // A missing, disabled or updating WebView package throws here.
                 return finish(RefreshPolicy.HostCode.UNAVAILABLE.code)
             }
-            view = created
             val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
             created.settings.apply {
                 javaScriptEnabled = true
@@ -306,18 +321,21 @@ internal object RefreshHost {
             if (finished) return
             finished = true
             main.removeCallbacks(timeout)
+            runCatching { AccountManager.get(context).removeOnAccountsUpdatedListener(accounts) }
             admission.revoke()
             batch = null
             scope.cancel()
             view?.let { v ->
                 runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
                 v.stopLoading()
+                // Destroyed only: the profile is the web home's own and is never wiped here.
                 v.destroy()
+                viewsDestroyedForTesting++
             }
             view = null
             if (active === this) active = null
             val log = SyncProbeLog(logFile(context))
-            if (keepLog && runCatching { EngineHost.eligibleRows(context).contains(row) }.getOrDefault(false)) runCatching {
+            if (keepLog && rowCurrent()) runCatching {
                 log.append(row, SyncProbeLog.Run(startedAt, code, SystemClock.elapsedRealtime() - startedWall,
                     Process.getElapsedCpuTime() - startedCpu, counts), emptyMap())
             }.onFailure { Logger.log.warning("Background refresh log not written: ${it.javaClass.name}") }

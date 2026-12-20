@@ -18,6 +18,17 @@ class RefreshPolicyTest {
         assertEquals(Start.RUN, RefreshPolicy.start(true, 0, false, 1, 1))
     }
 
+    @Test fun deliveryFollowsTheCurrentScheduleAndNetworkRules() {
+        val hour = RefreshPolicy.Schedule(3_600_000L, wifiOnly = false)
+        assertEquals(SyncProbePolicy.Delivery.RUN, RefreshPolicy.delivery(hour, hour) { true })
+        // Wi-Fi only off Wi-Fi, or with a saved network name: this delivery is skipped, the job stays.
+        assertEquals(SyncProbePolicy.Delivery.SKIP, RefreshPolicy.delivery(hour, hour) { false })
+        // Another interval, Wi-Fi only switched or manual sync since scheduling: replaced or cancelled, never run.
+        assertEquals(SyncProbePolicy.Delivery.RESCHEDULE, RefreshPolicy.delivery(hour.copy(periodMs = 7_200_000L), hour) { true })
+        assertEquals(SyncProbePolicy.Delivery.RESCHEDULE, RefreshPolicy.delivery(hour.copy(wifiOnly = true), hour) { true })
+        assertEquals(SyncProbePolicy.Delivery.RESCHEDULE, RefreshPolicy.delivery(null, hour) { true })
+    }
+
     @Test fun replacesOnlyAStoredScheduleOfTheCurrentRevision() {
         assertTrue(RefreshPolicy.remindersReplaceable("calendar", true, true, 5, 5))
         assertTrue(RefreshPolicy.remindersReplaceable("tasks", true, true, 5, 5))

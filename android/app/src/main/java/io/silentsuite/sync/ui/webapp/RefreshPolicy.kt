@@ -24,6 +24,22 @@ internal object RefreshPolicy {
         else -> Start.RUN
     }
 
+    /** What a job was scheduled with, or what the row's settings want now. */
+    data class Schedule(val periodMs: Long, val wifiOnly: Boolean)
+
+    /**
+     * A delivered job runs only on the row's current schedule and network rules. The job keeps the
+     * period and network type it was scheduled with, so one that no longer matches (another
+     * interval, Wi-Fi only switched, manual sync or no single eligible row: [wanted] null) is
+     * replaced or cancelled instead of running; a run the Wi-Fi rules refuse (also a saved network
+     * name, which cannot be checked) is skipped, as the sync adapters skip theirs.
+     */
+    fun delivery(wanted: Schedule?, scheduled: Schedule, conditionsAllow: () -> Boolean): SyncProbePolicy.Delivery = when {
+        wanted != scheduled -> SyncProbePolicy.Delivery.RESCHEDULE
+        !conditionsAllow() -> SyncProbePolicy.Delivery.SKIP
+        else -> SyncProbePolicy.Delivery.RUN
+    }
+
     /**
      * A schedule is replaced only for calendar or tasks shown "In SilentSuite", with reminders on,
      * where the open app already stored a schedule for the current mode revision. The host never

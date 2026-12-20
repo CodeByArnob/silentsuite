@@ -41,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -143,6 +144,60 @@ class RefreshHostRuntimeTest {
         await("switching off to cancel the job and delete the log") {
             if (pendingJob() == null && !RefreshHost.logFile(context).exists()) true else null
         }
+    }
+
+    @Test
+    fun aDeliveredJobFollowsTheRowsCurrentScheduleAndWifiRules() {
+        val account = addRefreshRow("rules", REPORT)
+        val row = identity(account)
+        val settings = AccountSettings(context, account)
+        // Wi-Fi only with a saved network name, which can never be matched, for the whole test:
+        // no delivery, the system's own included, may run.
+        settings.setSyncWiFiOnly(true)
+        settings.syncWifiOnlySSID = "refresh-fixture"
+        assertTrue(policy.setInterval(account, row.creationId, INTERVAL_SECONDS) in SETTLED)
+        BackgroundRefresh.set(context, true)
+        assertTrue("the job must survive a reboot", checkNotNull(pendingJob()).isPersisted)
+        assertEquals(SyncProbePolicy.Delivery.SKIP, deliverJobAndAwaitDecision())
+        assertNotNull("a skipped delivery keeps the job", pendingJob())
+
+        // Another interval after scheduling (no settings screen rescheduled it): the delivery
+        // replaces the job instead of running. Only a delivery reschedules, so the new job proves
+        // it, whether this delivery or the system's own one made it.
+        assertTrue(policy.setInterval(account, row.creationId, 2 * INTERVAL_SECONDS) in SETTLED)
+        shell(runJobCommand())
+        await("the job to follow the new interval") {
+            if (pendingJob()?.intervalMillis == TimeUnit.SECONDS.toMillis(2 * INTERVAL_SECONDS)) true else null
+        }
+        assertNotNull(BackgroundRefresh.lastDeliveryForTesting)
+
+        // Manual sync after scheduling: the delivery cancels the job.
+        assertTrue(policy.setInterval(account, row.creationId, AccountSettings.SYNC_INTERVAL_MANUALLY) in SETTLED)
+        shell(runJobCommand())
+        await("the job to be cancelled") { if (pendingJob() == null) true else null }
+        assertNull(onMain { RefreshHost.active })
+        assertTrue(log(row).runs.isEmpty())
+    }
+
+    @Test
+    fun aViewThatFailsAfterItIsBuiltIsDestroyedAndTheRunRecordsUnavailable() {
+        val account = addRefreshRow("no-webview", REPORT)
+        val row = identity(account)
+        switchOn()
+        if (!supported(row)) return assertNothingStarts(row)
+        val destroyed = onMain { RefreshHost.viewsDestroyedForTesting }
+        RefreshHost.webViewFailsForTesting = true
+        try {
+            assertEquals(RefreshPolicy.Start.RUN, startRun())
+            assertEquals("unavailable", awaitRuns(row, 1).single().code)
+        } finally {
+            RefreshHost.webViewFailsForTesting = false
+        }
+        assertEquals("the view built before the failure is destroyed", destroyed + 1, onMain { RefreshHost.viewsDestroyedForTesting })
+        assertEquals(1, done.get())
+        // The web home's own profile is only left, never wiped: the next run works as before.
+        assertEquals(RefreshPolicy.Start.RUN, startRun())
+        assertEquals("ok", awaitRuns(row, 2).last().code)
     }
 
     @Test
@@ -250,16 +305,15 @@ class RefreshHostRuntimeTest {
         assertFalse(RefreshHost.logFile(context).exists())
         assertEquals(2, done.get())
 
-        // The account replaced mid-run: the replaced row's log goes and gets no new line.
+        // The account replaced mid-run (removed, then added again as another row) ends the held run
+        // by itself, well before the host's timeout; the replaced row's log goes and gets no new line.
         switchOn()
         log.append(row, earlierRun(), emptyMap())
         assertEquals(RefreshPolicy.Start.RUN, startRun())
         awaitAdopted()
-        replaceRow(account)
-        onMain { RefreshHost.cancelRun() }
+        readdRow(account, "replacement-row")
         assertNothingLeftOfTheRun()
         assertFalse(RefreshHost.logFile(context).exists())
-        restoreRow(account, row)
         assertEquals(3, done.get())
     }
 
@@ -332,8 +386,17 @@ class RefreshHostRuntimeTest {
 
     /** Delivers the scheduled job now through JobScheduler, as the system would. */
     private fun deliverJob() {
-        val output = shell("cmd jobscheduler run -f ${context.packageName} ${BackgroundRefresh.JOB_ID}")
+        val output = shell(runJobCommand())
         assertTrue("the system must deliver the job: $output", output.contains("Running job", ignoreCase = true))
+    }
+
+    private fun runJobCommand() = "cmd jobscheduler run -f ${context.packageName} ${BackgroundRefresh.JOB_ID}"
+
+    /** Delivers the job and returns the decision the delivery made (or one the system's own delivery made meanwhile). */
+    private fun deliverJobAndAwaitDecision(): SyncProbePolicy.Delivery {
+        BackgroundRefresh.lastDeliveryForTesting = null
+        deliverJob()
+        return await("the delivery to decide") { BackgroundRefresh.lastDeliveryForTesting }
     }
 
     private fun shell(command: String): String {
@@ -352,13 +415,7 @@ class RefreshHostRuntimeTest {
         val creationId = "$prefix-row"
         check(manager.addAccountExplicitly(account, null, null)) { "could not add ${account.name}" }
         added[account] = creationId
-        ContentResolver.getSyncAdapterTypes()
-            .filter { it.accountType == account.type }
-            .forEach { adapter ->
-                ContentResolver.setSyncAutomatically(account, adapter.authority, false)
-                ContentResolver.setIsSyncable(account, adapter.authority, 0)
-                ContentResolver.removePeriodicSync(account, adapter.authority, Bundle())
-            }
+        quietAdapters(account)
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_SETTINGS_VERSION, AccountSettings.CURRENT_VERSION.toString()))
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_URI, HOSTED_SERVER))
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, creationId))
@@ -387,11 +444,24 @@ class RefreshHostRuntimeTest {
 
     private fun identity(account: Account) = ExactAccountIdentity(account.type, account.name, checkNotNull(added[account]))
 
-    private fun replaceRow(account: Account) =
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement-row"))
+    /** No sync adapter runs for a fixture account. */
+    private fun quietAdapters(account: Account) = ContentResolver.getSyncAdapterTypes()
+        .filter { it.accountType == account.type }
+        .forEach { adapter ->
+            ContentResolver.setSyncAutomatically(account, adapter.authority, false)
+            ContentResolver.setIsSyncable(account, adapter.authority, 0)
+            ContentResolver.removePeriodicSync(account, adapter.authority, Bundle())
+        }
 
-    private fun restoreRow(account: Account, row: ExactAccountIdentity) =
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, row.creationId))
+    /** A real row replacement: the account is removed, then added again as the row [creationId]. */
+    private fun readdRow(account: Account, creationId: String) {
+        val removed = CountDownLatch(1)
+        AndroidCompat.removeAccount(manager, account) { removed.countDown() }
+        assertTrue("Timed out removing ${account.name}", removed.await(10, TimeUnit.SECONDS))
+        check(manager.addAccountExplicitly(account, null, null)) { "could not add ${account.name}" }
+        quietAdapters(account)
+        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, creationId))
+    }
 
     private fun launchWebHome(account: Account): ActivityScenario<WebAppActivity> =
         ActivityScenario.launch(WebAppActivity.newIntent(context, account, added[account]))

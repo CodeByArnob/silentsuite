@@ -24,6 +24,18 @@ class SyncProbeLogTest {
         assertEquals(SyncProbePolicy.Counts(1, 2, 3, 0), state.runs[0].counts[0])
     }
 
+    @Test fun keepsTheResumePointUntilTheNextPageReport() {
+        val log = SyncProbeLog(folder.newFile())
+        log.append(row, run("partial"), mapOf("c1" to "s1"), next = "c2")
+        // A host code (no page report) keeps it; a page report replaces it, a complete run clears it.
+        log.append(row, run("cancelled"), null)
+        assertEquals("c2", log.read(row).next)
+        log.append(row, run("partial"), mapOf("c1" to "s1", "c2" to "s2"), next = "c3")
+        assertEquals("c3", log.read(row).next)
+        log.append(row, run("ok"), mapOf("c1" to "s1"))
+        assertEquals(null, log.read(row).next)
+    }
+
     @Test fun anotherRowReadsNothing() {
         val log = SyncProbeLog(folder.newFile())
         log.append(row, run("ok"), mapOf("c1" to "s1"))

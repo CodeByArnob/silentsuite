@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.accounts.OnAccountsUpdateListener
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
@@ -49,7 +50,9 @@ internal object EngineHost {
     private var webActivities = 0
     @VisibleForTesting internal var active: Run? = null
         private set
+    /** Makes the next view fail after it is built, before its profile is set. */
     @VisibleForTesting @Volatile internal var webViewFailsForTesting = false
+    @VisibleForTesting internal var viewsDestroyedForTesting = 0
 
     fun logFile(context: Context) = File(context.noBackupFilesDir, SyncProbeLog.FILE_NAME)
 
@@ -118,10 +121,13 @@ internal object EngineHost {
             private set
         private var finished = false
         private val timeout = Runnable { finish(SyncProbePolicy.HostCode.TIMEOUT.code) }
+        /** Removing or replacing the row ends the run at once, not only when it next reports or times out. */
+        private val accounts = OnAccountsUpdateListener { if (!rowCurrent(context, row)) finish(SyncProbePolicy.HostCode.CANCELLED.code) }
 
         @SuppressLint("SetJavaScriptEnabled")
         fun begin() {
             main.postDelayed(timeout, SyncProbePolicy.HOST_TIMEOUT_MS)
+            runCatching { AccountManager.get(context).addOnAccountsUpdatedListener(accounts, main, false, arrayOf(row.type)) }
             // Device tests serve their fixture bundle, as for the web home (debug builds only).
             val assets = (if (BuildConfig.DEBUG) WebAppActivity.assetsOverride else null) ?: context.assets
             val bundle = WebAppBundle.load(assets) ?: return finish(SyncProbePolicy.HostCode.NO_BUNDLE.code)
@@ -133,13 +139,17 @@ internal object EngineHost {
             // Leftover probe profiles of earlier processes (this row's or a replaced row's) go first.
             sweepProfiles()
             val created = try {
-                if (webViewFailsForTesting) throw RuntimeException("test")
-                WebView(context).also { WebViewCompat.setProfile(it, profile); usedProfiles += profile }
+                WebView(context).also {
+                    // Kept before anything else can fail, so finish() destroys it on every path.
+                    view = it
+                    if (webViewFailsForTesting) throw IllegalStateException("test")
+                    WebViewCompat.setProfile(it, profile)
+                    usedProfiles += profile
+                }
             } catch (_: RuntimeException) {
                 // A missing, disabled or updating WebView package throws here.
                 return finish(SyncProbePolicy.HostCode.UNAVAILABLE.code)
             }
-            view = created
             val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
             created.settings.apply {
                 javaScriptEnabled = true
@@ -183,16 +193,17 @@ internal object EngineHost {
                 return finish(SyncProbePolicy.HostCode.REFUSED.code)
             }
             adopted = true
+            val state = log.read(row)
             val cursors = JSONObject()
-            for ((uid, stoken) in log.read(row).cursors) cursors.put(uid, stoken)
-            send(JSONObject().put("ok", true).put("session", session).put("cursors", cursors)
+            for ((uid, stoken) in state.cursors) cursors.put(uid, stoken)
+            send(JSONObject().put("ok", true).put("session", session).put("cursors", cursors).putOpt("next", state.next)
                 .put("maxPages", SyncProbePolicy.MAX_PAGES).put("deadlineMs", SyncProbePolicy.PAGE_DEADLINE_MS).toString())
         }
 
         private fun report(result: JSONObject?) {
             val parsed = result?.let { runCatching { parse(it) }.getOrNull() }?.takeIf(SyncProbePolicy::valid)
             if (parsed == null) return finish("failed")
-            finish(parsed.code, counts = SyncProbePolicy.TYPES.map { parsed.types.getValue(it) }, cursors = parsed.cursors)
+            finish(parsed.code, counts = SyncProbePolicy.TYPES.map { parsed.types.getValue(it) }, cursors = parsed.cursors, next = parsed.next)
         }
 
         private fun parse(json: JSONObject): SyncProbePolicy.Report {
@@ -206,6 +217,7 @@ internal object EngineHost {
                     }
                 },
                 cursors.keys().asSequence().associateWith { cursors.getString(it) },
+                if (json.isNull("next")) null else json.getString("next"),
             )
         }
 
@@ -213,15 +225,18 @@ internal object EngineHost {
         fun finish(
             code: String, keepLog: Boolean = true,
             counts: List<SyncProbePolicy.Counts> = SyncProbeLog.zeroCounts(), cursors: Map<String, String>? = null,
+            next: String? = null,
         ) {
             if (finished) return
             finished = true
             main.removeCallbacks(timeout)
+            runCatching { AccountManager.get(context).removeOnAccountsUpdatedListener(accounts) }
             admission.revoke()
             view?.let { v ->
                 runCatching { WebViewCompat.removeWebMessageListener(v, CHANNEL) }
                 v.stopLoading()
                 v.destroy()
+                viewsDestroyedForTesting++
                 // Wiping needs the last view gone, which completes after destroy().
                 main.post { runCatching { discard(profile) } }
             }
@@ -229,7 +244,7 @@ internal object EngineHost {
             if (active === this) active = null
             if (keepLog && rowCurrent(context, row)) runCatching {
                 log.append(row, SyncProbeLog.Run(startedAt, code, SystemClock.elapsedRealtime() - startedWall,
-                    Process.getElapsedCpuTime() - startedCpu, counts), cursors)
+                    Process.getElapsedCpuTime() - startedCpu, counts), cursors, next)
             }.onFailure { Logger.log.warning("Sync probe log not written: ${it.javaClass.name}") }
             else log.delete()
             done()

@@ -39,6 +39,7 @@ import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -149,6 +150,40 @@ class SyncProbeRuntimeTest {
     }
 
     @Test
+    fun aDeliveredJobFollowsTheRowsCurrentScheduleAndWifiRules() {
+        val account = addSharedRow("rules", REPORT)
+        val row = identity(account)
+        val jobs = checkNotNull(context.getSystemService(JobScheduler::class.java))
+        val settings = AccountSettings(context, account)
+        withSchedulableRow(account) {
+            // Wi-Fi only with a saved network name, which can never be matched, for the whole test:
+            // no delivery, the system's own included, may run.
+            settings.setSyncWiFiOnly(true)
+            settings.syncWifiOnlySSID = "probe-fixture"
+            SyncProbeSwitch.set(context, true)
+            assertTrue("the job must survive a reboot", checkNotNull(pendingJob(jobs)).isPersisted)
+            assertEquals(SyncProbePolicy.Delivery.SKIP, deliverJobAndAwaitDecision())
+            assertNotNull("a skipped delivery keeps the job", pendingJob(jobs))
+
+            // Another interval after scheduling: the delivery replaces the job instead of running.
+            // Only a delivery reschedules, so the new job proves it, whether this delivery or the
+            // system's own one made it (after which this one may find nothing left to change).
+            storePeriodicSync(account, 2 * SYNC_INTERVAL_SECONDS)
+            shell(runJobCommand())
+            await("the job to follow the new interval") {
+                if (pendingJob(jobs)?.intervalMillis == TimeUnit.SECONDS.toMillis(2 * SYNC_INTERVAL_SECONDS)) true else null
+            }
+
+            // Manual sync after scheduling: the delivery cancels the job.
+            ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)
+            shell(runJobCommand())
+            await("the job to be cancelled") { if (pendingJob(jobs) == null) true else null }
+            assertNull(onMain { EngineHost.active })
+            assertTrue(log(row).runs.isEmpty())
+        }
+    }
+
+    @Test
     fun aPausedOrStoppedWebActivityKeepsTheProbeFromStartingUntilItIsDestroyed() {
         val account = addSharedRow("paused", REPORT)
         val row = identity(account)
@@ -212,15 +247,17 @@ class SyncProbeRuntimeTest {
         val row = identity(account)
         if (!probeSupported()) return assertUnavailableRun(row)
 
-        // During the run: the run ends and the replaced row's log goes with it.
+        // During the run: replacing the row (removed, then added again as another row) ends the
+        // held run by itself, well before the host's timeout, and the replaced row's log goes with it.
         SyncProbeLog(logFile()).append(row, earlierRun(), null)
         assertEquals(SyncProbePolicy.Start.RUN, startRun())
         awaitAdopted()
-        replaceRow(account)
-        onMain { EngineHost.cancelRun() }
+        readdRow(account, "replacement-row", HOLD)
+        await("the replacement to end the run") { if (onMain { EngineHost.active } == null) true else null }
         assertFalse(logFile().exists())
+        assertEquals(1, done.get())
         assertNothingLeftOfTheRun(row)
-        restoreRow(account, row)
+        readdRow(account, row.creationId, HOLD)
 
         // Before adoption: the page asks after the replacement and receives no session.
         SyncProbeLog(logFile()).append(row, earlierRun(), null)
@@ -258,8 +295,10 @@ class SyncProbeRuntimeTest {
     fun aMissingOrFailingWebViewRecordsUnavailableWithoutACrash() {
         val account = addSharedRow("no-webview", REPORT)
         val row = identity(account)
+        val destroyed = onMain { EngineHost.viewsDestroyedForTesting }
         val cases = listOf<() -> Unit>(
             { WebCalendar.webViewProviderOverride = false },
+            // The view is built, then fails before its profile is set.
             { EngineHost.webViewFailsForTesting = true },
         )
         for ((index, case) in cases.withIndex()) {
@@ -274,6 +313,9 @@ class SyncProbeRuntimeTest {
             }
         }
         assertEquals(2, done.get())
+        // Without a provider no view is built; the view that failed after it was built is destroyed.
+        // A WebView without profiles is refused before any view, so there neither builds one.
+        assertEquals(destroyed + if (probeSupported()) 1 else 0, onMain { EngineHost.viewsDestroyedForTesting })
     }
 
     @Test
@@ -413,8 +455,17 @@ class SyncProbeRuntimeTest {
 
     /** Delivers the scheduled job now through JobScheduler, as the system would. */
     private fun deliverJob() {
-        val output = shell("cmd jobscheduler run -f ${context.packageName} ${SyncProbeSwitch.JOB_ID}")
+        val output = shell(runJobCommand())
         assertTrue("the system must deliver the job: $output", output.contains("Running job", ignoreCase = true))
+    }
+
+    private fun runJobCommand() = "cmd jobscheduler run -f ${context.packageName} ${SyncProbeSwitch.JOB_ID}"
+
+    /** Delivers the job and returns the decision the delivery made (or one the system's own delivery made meanwhile). */
+    private fun deliverJobAndAwaitDecision(): SyncProbePolicy.Delivery {
+        SyncProbeSwitch.lastDeliveryForTesting = null
+        deliverJob()
+        return await("the delivery to decide") { SyncProbeSwitch.lastDeliveryForTesting }
     }
 
     private fun shell(command: String): String {
@@ -435,15 +486,7 @@ class SyncProbeRuntimeTest {
             ContentResolver.setMasterSyncAutomatically(false)
             ContentResolver.setIsSyncable(account, authority, 1)
             ContentResolver.setSyncAutomatically(account, authority, true)
-            ContentResolver.setMasterSyncAutomatically(true)
-            try {
-                await("the periodic sync to be stored") {
-                    ContentResolver.addPeriodicSync(account, authority, Bundle(), SYNC_INTERVAL_SECONDS)
-                    if (ContentResolver.getPeriodicSyncs(account, authority).isNotEmpty()) true else null
-                }
-            } finally {
-                ContentResolver.setMasterSyncAutomatically(false)
-            }
+            storePeriodicSync(account, SYNC_INTERVAL_SECONDS)
             test()
         } finally {
             SyncProbeSwitch.set(context, false)
@@ -454,14 +497,37 @@ class SyncProbeRuntimeTest {
         }
     }
 
+    /** Stores the row's calendar sync interval, with global sync on just while it registers (see [withSchedulableRow]). */
+    private fun storePeriodicSync(account: Account, seconds: Long) {
+        val authority = CalendarContract.AUTHORITY
+        ContentResolver.setMasterSyncAutomatically(true)
+        try {
+            await("the periodic sync to be stored") {
+                ContentResolver.addPeriodicSync(account, authority, Bundle(), seconds)
+                if (ContentResolver.getPeriodicSyncs(account, authority).singleOrNull()?.period == seconds) true else null
+            }
+        } finally {
+            ContentResolver.setMasterSyncAutomatically(false)
+        }
+    }
+
     // --- accounts ---
 
     /** A committed shared row with a web-home choice: the only kind the probe runs for. */
     private fun addSharedRow(prefix: String, session: String): Account {
         val account = Account("webapp-probe-$prefix-${System.nanoTime()}@example.invalid", App.accountType)
-        val creationId = "$prefix-row"
+        val row = addRow(account, "$prefix-row", session)
+        onMain {
+            val calendar = WebCalendar.get()
+            if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) check(calendar.enable(row))
+        }
+        return account
+    }
+
+    /** Adds [account] as a committed shared row with [creationId]; [added] keeps the first one for tearDown. */
+    private fun addRow(account: Account, creationId: String, session: String): ExactAccountIdentity {
         check(manager.addAccountExplicitly(account, null, null)) { "could not add ${account.name}" }
-        added[account] = creationId
+        added.putIfAbsent(account, creationId)
         ContentResolver.getSyncAdapterTypes()
             .filter { it.accountType == account.type }
             .forEach { adapter ->
@@ -479,21 +545,22 @@ class SyncProbeRuntimeTest {
         check(AccountSettings.writeVerified(manager, account, key, value))
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_SESSION_SHARED, SharedSessionRows.MARKER))
         val row = ExactAccountIdentity(account.type, account.name, creationId)
-        onMain {
-            val calendar = WebCalendar.get()
-            if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) check(calendar.enable(row))
-        }
         assertEquals("the fixture row must be the only eligible one", listOf(row), EngineHost.eligibleRows(context))
-        return account
+        return row
+    }
+
+    /** A real row replacement: the account is removed, then added again as the row [creationId]. */
+    private fun readdRow(account: Account, creationId: String, session: String) {
+        val removed = CountDownLatch(1)
+        AndroidCompat.removeAccount(manager, account) { removed.countDown() }
+        assertTrue("Timed out removing ${account.name}", removed.await(10, TimeUnit.SECONDS))
+        addRow(account, creationId, session)
     }
 
     private fun identity(account: Account) = ExactAccountIdentity(account.type, account.name, checkNotNull(added[account]))
 
     private fun replaceRow(account: Account) =
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement-row"))
-
-    private fun restoreRow(account: Account, row: ExactAccountIdentity) =
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, row.creationId))
 
     private fun launchWebHome(account: Account): ActivityScenario<WebAppActivity> =
         ActivityScenario.launch(WebAppActivity.newIntent(context, account, added[account]))

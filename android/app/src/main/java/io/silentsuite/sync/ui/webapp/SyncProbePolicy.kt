@@ -25,6 +25,20 @@ internal object SyncProbePolicy {
         else -> Start.RUN
     }
 
+    enum class Delivery { RUN, SKIP, RESCHEDULE }
+
+    /**
+     * A delivered job runs only on the row's current schedule and network rules. Its period is
+     * sampled when the job is scheduled, so a job whose period no longer matches (manual sync,
+     * another interval, no single eligible row: [wantedPeriodMs] null) is replaced or cancelled
+     * instead of running; a run the Wi-Fi rules refuse is skipped, as the sync adapters skip theirs.
+     */
+    fun delivery(wantedPeriodMs: Long?, scheduledPeriodMs: Long, conditionsAllow: () -> Boolean): Delivery = when {
+        wantedPeriodMs != scheduledPeriodMs -> Delivery.RESCHEDULE
+        !conditionsAllow() -> Delivery.SKIP
+        else -> Delivery.RUN
+    }
+
     /** Codes the page may report; the host adds its own (see [HostCode]). */
     val PAGE_CODES = setOf("ok", "partial", "timeout", "aborted", "unauthorized", "network", "failed")
 
@@ -37,7 +51,7 @@ internal object SyncProbePolicy {
             parseFailures in 0..items
     }
 
-    data class Report(val code: String, val wallMs: Long, val types: Map<String, Counts>, val cursors: Map<String, String>)
+    data class Report(val code: String, val wallMs: Long, val types: Map<String, Counts>, val cursors: Map<String, String>, val next: String? = null)
 
     val TYPES = listOf("calendar", "contacts", "tasks")
 
@@ -46,5 +60,6 @@ internal object SyncProbePolicy {
         report.code in PAGE_CODES && report.wallMs in 0..PAGE_DEADLINE_MS * 2 &&
             report.types.keys == TYPES.toSet() && report.types.values.all { it.valid } &&
             report.cursors.size <= MAX_CURSORS &&
-            report.cursors.all { (uid, stoken) -> UID.matches(uid) && CURSOR.matches(stoken) }
+            report.cursors.all { (uid, stoken) -> UID.matches(uid) && CURSOR.matches(stoken) } &&
+            (report.next == null || UID.matches(report.next))
 }

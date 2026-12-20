@@ -1,12 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.ui.webapp
 
+import android.accounts.Account
 import android.app.job.JobInfo
+import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
+import android.os.PersistableBundle
 import android.provider.CalendarContract
+import androidx.annotation.VisibleForTesting
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.syncadapter.syncConditionsAllow
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.util.concurrent.TimeUnit
 
 /**
@@ -16,7 +22,11 @@ import java.util.concurrent.TimeUnit
 internal object SyncProbeSwitch {
     private const val PREFS = "sync_probe"
     private const val KEY_ENABLED = "enabled"
+    private const val EXTRA_PERIOD = "period"
     const val JOB_ID = 0x5359_4e50 // "SYNP"
+
+    /** The last delivery decision, read by tests only. */
+    @VisibleForTesting @Volatile internal var lastDeliveryForTesting: SyncProbePolicy.Delivery? = null
 
     fun enabled(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
@@ -33,15 +43,38 @@ internal object SyncProbeSwitch {
      */
     fun schedule(context: Context) {
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return
-        val row = if (enabled(context)) EngineHost.eligibleRows(context).singleOrNull() else null
-        val seconds = row?.let {
-            runCatching { AccountSettings(context, android.accounts.Account(it.name, it.type)).getSyncInterval(CalendarContract.AUTHORITY) }.getOrNull()
-        }
-        if (seconds == null || seconds <= 0) return jobs.cancel(JOB_ID)
+        val period = wantedPeriod(context, eligibleRow(context)) ?: return jobs.cancel(JOB_ID)
         jobs.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, SyncProbeJobService::class.java))
-            .setPeriodic(maxOf(TimeUnit.SECONDS.toMillis(seconds), JobInfo.getMinPeriodMillis()))
+            .setPeriodic(period)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            // Kept across a reboot, as the sync adapters' periodic syncs are.
+            .setPersisted(true)
+            .setExtras(PersistableBundle().apply { putLong(EXTRA_PERIOD, period) })
             .build())
     }
 
+    /**
+     * Rereads the row's schedule and network rules for a delivered job (see [SyncProbePolicy.delivery]).
+     * A job that no longer matches is replaced or cancelled here; replacing it stops this delivery,
+     * which then does not run anyway.
+     */
+    fun delivery(context: Context, params: JobParameters): SyncProbePolicy.Delivery {
+        val row = eligibleRow(context)
+        val decision = SyncProbePolicy.delivery(wantedPeriod(context, row), params.extras.getLong(EXTRA_PERIOD)) {
+            row != null && runCatching { syncConditionsAllow(context, AccountSettings(context, Account(row.name, row.type))) }.getOrDefault(false)
+        }
+        if (decision == SyncProbePolicy.Delivery.RESCHEDULE) schedule(context)
+        lastDeliveryForTesting = decision
+        return decision
+    }
+
+    private fun eligibleRow(context: Context) = if (enabled(context)) EngineHost.eligibleRows(context).singleOrNull() else null
+
+    private fun wantedPeriod(context: Context, row: ExactAccountIdentity?): Long? {
+        val seconds = row?.let {
+            runCatching { AccountSettings(context, Account(it.name, it.type)).getSyncInterval(CalendarContract.AUTHORITY) }.getOrNull()
+        }
+        if (seconds == null || seconds <= 0) return null
+        return maxOf(TimeUnit.SECONDS.toMillis(seconds), JobInfo.getMinPeriodMillis())
+    }
 }

@@ -13,7 +13,7 @@ interface ProbeChannel {
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
 }
 
-type Adopted = { ok: true; session: string; cursors: Record<string, string>; maxPages: number; deadlineMs: number }
+type Adopted = { ok: true; session: string; cursors: Record<string, string>; next?: string; maxPages: number; deadlineMs: number }
 
 export default function SyncProbePage() {
   useEffect(() => {
@@ -54,6 +54,7 @@ async function run(channel: ProbeChannel, raw: string, signal: AbortSignal) {
       },
       parsers: { calendar: parseVCalendar, contacts: (text) => parseVCard(text), tasks: parseVTodo },
       cursors: reply.cursors,
+      next: reply.next,
       maxPages: reply.maxPages,
       deadlineMs: reply.deadlineMs,
       signal,

@@ -10,6 +10,7 @@ import android.content.Intent
 /** Debug builds only: starts one probe run per delivered job (callbacks arrive on the main thread). */
 class SyncProbeJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        if (SyncProbeSwitch.delivery(this, params) != SyncProbePolicy.Delivery.RUN) return false
         val decision = EngineHost.start(this, SyncProbeSwitch.enabled(this)) { jobFinished(params, false) }
         return decision == SyncProbePolicy.Start.RUN
     }

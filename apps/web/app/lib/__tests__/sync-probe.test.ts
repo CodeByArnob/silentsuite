@@ -46,6 +46,53 @@ describe('sync probe run', () => {
     }) })
     expect(result.code).toBe('partial')
     expect(result.cursors).toEqual({ cal1: 's1', book1: 'old' })
+    expect(result.next).toBe('cal1')
+  })
+
+  it('starts each capped run where the last one stopped, so consecutive runs reach every collection', async () => {
+    const uids = ['c1', 'c2', 'c3', 'c4', 'c5']
+    const seen: string[] = []
+    const many: ProbeAccount = {
+      listCollections: async (type) => ({
+        data: type === 'etebase.vevent' ? uids.map((uid) => ({ uid, isDeleted: false })) : [], stoken: null, done: true,
+      }),
+      listItems: async (collection) => {
+        seen.push(collection.uid)
+        return { data: [item('ok')], stoken: `${collection.uid}-s`, done: true }
+      },
+    }
+    let state: { cursors: Record<string, string>; next?: string } = { cursors: {} }
+    const runs: string[][] = []
+    for (let run = 0; run < 3; run++) {
+      seen.length = 0
+      const result = await runProbe({ ...base, maxPages: 2, account: many, ...state })
+      expect(result.code).toBe('partial')
+      runs.push([...seen])
+      state = { cursors: result.cursors, next: result.next }
+    }
+    // The third run wraps around to the start once the last collection is read.
+    expect(runs).toEqual([['c1', 'c2'], ['c3', 'c4'], ['c5', 'c1']])
+    expect(state.next).toBe('c2')
+    expect(Object.keys(state.cursors).sort()).toEqual(uids)
+  })
+
+  it('reports no resume point after a complete run, and an unknown one starts at the first collection', async () => {
+    const seen: string[] = []
+    const result = await runProbe({ ...base, cursors: {}, next: 'gone', account: account({
+      cal1: [{ data: [item('ok')], stoken: 's1', done: true }],
+      book1: [{ data: [item('card')], stoken: 'b1', done: true }],
+    }, seen) })
+    expect(result.code).toBe('ok')
+    expect(result.next).toBeUndefined()
+    expect(seen).toEqual(['cal1:-', 'book1:-'])
+  })
+
+  it('counts UTF-8 bytes, not UTF-16 code units', async () => {
+    const result = await runProbe({ ...base, cursors: {}, account: account({
+      cal1: [{ data: [item('ü'), item('€'), item('😀')], stoken: 's1', done: true }],
+      book1: [{ data: [], stoken: 'b1', done: true }],
+    }) })
+    expect(result.types.calendar.bytes).toBe(2 + 3 + 4)
   })
 
   it('ends with "timeout" when a read does not settle in time', async () => {

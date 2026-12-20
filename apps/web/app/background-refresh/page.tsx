@@ -69,7 +69,7 @@ async function run(channel: RefreshChannel, raw: string, signal: AbortSignal, as
       host: refresh.host, active: () => active() && !refresh.halted(), committed: refresh.committed,
     })
     if (!active()) code = signal.aborted ? 'aborted' : 'deadline'
-    else if (!started) code = 'not_eligible'
+    else if (!started) code = refresh.unstarted()
     else {
       refresh.finish(started)
       await transferReminders()

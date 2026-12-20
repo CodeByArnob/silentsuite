@@ -13,6 +13,8 @@ const io = vi.hoisted(() => ({
   written: [] as string[],
   failWrite: undefined as unknown,
   calendars: ['home'],
+  // The server's calendars when they differ from the copy's (a membership change before the poll).
+  server: undefined as string[] | undefined,
 }))
 function deferred(key: string) {
   let resolve!: (v: unknown) => void, reject!: (e: unknown) => void
@@ -51,7 +53,7 @@ vi.mock('@silentsuite/core', async (original) => {
       getItemManager: (c: { uid: string }) => ({ list: () => io.responses.get('list:' + c.uid)!.promise }),
     }),
   }
-  const listCollections = async () => new Map([['etebase.vevent', io.calendars.map(uid => ({ uid, accessLevel: 1 }))], ['etebase.vtodo', [{ uid: 'list', accessLevel: 1 }]]])
+  const listCollections = async () => new Map([['etebase.vevent', (io.server ?? io.calendars).map(uid => ({ uid, accessLevel: 1 }))], ['etebase.vtodo', [{ uid: 'list', accessLevel: 1 }]]])
   return { ...core, restoreSession: async () => account, getAccountFingerprint: () => 'synthetic account', setCollectionKeyPinStore: () => {}, listCollections }
 })
 
@@ -64,10 +66,10 @@ function collection(uid: string) {
   return { uid, accessLevel: 1, stoken: 's-' + uid, isDeleted: false, getMeta: () => ({}) }
 }
 
-async function start() {
-  const run = createRefreshRun(['calendar', 'tasks'])
+async function start(types: ('calendar' | 'tasks')[] = ['calendar', 'tasks']) {
+  const run = createRefreshRun(types)
   const done = runBackgroundRefresh({
-    session: 'synthetic session', offlineBinding: 'binding', types: ['calendar', 'tasks'], maxPages: 5,
+    session: 'synthetic session', offlineBinding: 'binding', types, maxPages: 5,
     // As the document passes it: a recorded failure ends the run (page.tsx).
     host: run.host, active: () => !run.halted(), committed: run.committed,
   }).then(started => { if (started) run.finish(started); return started })
@@ -80,6 +82,7 @@ beforeEach(() => {
   io.written.length = 0
   io.failWrite = undefined
   io.calendars = ['home']
+  io.server = undefined
   useEtebaseStore.setState({ account: null, accountFingerprint: null })
   // The real local auth restore, from a current remembered-device marker.
   useAuthStore.setState({ user: null, isAuthenticated: false })
@@ -172,4 +175,34 @@ it('a type with two collections commits both listings in one write once both lis
   await done
   expect(io.written.sort()).toEqual(['etebase.vevent:work+etebase.vevent:home', 'etebase.vtodo:list'])
   expect(run.result()).toMatchObject({ code: 'ok', types: { calendar: { state: 'ok', pages: 2 } } })
+})
+
+// The code the document reports (page.tsx) and the shape Android's run log keeps (SyncProbeLog CODE).
+const reported = (run: ReturnType<typeof createRefreshRun>, started: unknown) =>
+  JSON.parse(JSON.stringify(run.result(started ? undefined : run.unstarted()))) as { code: string }
+
+it('a single type whose membership changed before the poll reports membership_changed, not not_eligible', async () => {
+  io.server = ['home', 'new']
+  const { run, done } = await start(['calendar'])
+  const started = await done
+  expect(started).toBeNull()
+  expect(io.written).toEqual([])
+  const { code } = reported(run, started)
+  expect(code).toBe('membership_changed')
+  expect(code).toMatch(/^[a-z_]{1,24}$/)
+})
+
+it('mixed types: one membership change and one complete listing report membership_changed', async () => {
+  io.server = ['home', 'new']
+  const { run, done } = await start()
+  await settle()
+  list('list')
+  const started = await done
+  expect(io.written).toEqual(['etebase.vtodo:list'])
+  expect(reported(run, started)).toMatchObject({ code: 'membership_changed', types: { calendar: { state: 'membership_changed' }, tasks: { state: 'ok' } } })
+})
+
+it('a run that started nothing and recorded nothing is not_eligible', () => {
+  const run = createRefreshRun(['calendar'])
+  expect(reported(run, null).code).toBe('not_eligible')
 })

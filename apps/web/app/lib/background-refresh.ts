@@ -132,5 +132,13 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
             : states.includes('skipped') ? 'partial' : 'ok')
       return { code: code ?? derived, wallMs: Math.round(now() - started), types: structuredClone(types) }
     },
+    /**
+     * The code of a run that started no type: what it recorded before stopping (a type whose
+     * membership changed, a failure), otherwise "not_eligible". Never "partial": nothing was polled.
+     */
+    unstarted(): RefreshCode {
+      const { code } = this.result()
+      return code === 'partial' ? 'not_eligible' : code
+    },
   }
 }

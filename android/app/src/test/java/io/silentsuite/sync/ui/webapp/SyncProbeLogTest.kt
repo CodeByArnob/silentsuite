@@ -36,6 +36,13 @@ class SyncProbeLogTest {
         assertEquals(null, log.read(row).next)
     }
 
+    @Test fun everyRefreshCodeRoundTrips() {
+        val log = SyncProbeLog(folder.newFile())
+        val codes = RefreshPolicy.PAGE_CODES + RefreshPolicy.HostCode.values().map { it.code }
+        for (code in codes) log.append(row, run(code), null)
+        assertEquals(codes.toList(), log.read(row).runs.map { it.code })
+    }
+
     @Test fun anotherRowReadsNothing() {
         val log = SyncProbeLog(folder.newFile())
         log.append(row, run("ok"), mapOf("c1" to "s1"))

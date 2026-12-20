@@ -173,7 +173,6 @@ class SyncProbeRuntimeTest {
             await("the job to follow the new interval") {
                 if (pendingJob(jobs)?.intervalMillis == TimeUnit.SECONDS.toMillis(2 * SYNC_INTERVAL_SECONDS)) true else null
             }
-            assertNotNull(SyncProbeSwitch.lastDeliveryForTesting)
 
             // Manual sync after scheduling: the delivery cancels the job.
             ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)

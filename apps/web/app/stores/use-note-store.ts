@@ -197,10 +197,11 @@ const noteCopiesInFlight = new Map<string, { running: Promise<NoteCopyResult>; a
 // account epoch, until the held text is released, as the attempt would have been.
 const noteCopiesOutOfView = new Map<string, number>()
 // The held note record (#1113 D1) this page wrote or reopened for a note's held text, at its revision.
-// `stored` is the text the record holds, or null when the record could not be updated and may hold older
-// text, or holds what another tab stored (`otherTab` when this page knows that). `onServer` once the record
-// is gone and the server holds that text.
-const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; onServer?: true; otherTab?: true; replaced?: { id: string; text: NoteText }; accountEpoch: number }>()
+// `stored` is the text the record holds, or null when this page does not count on it: `mayHold` is then the
+// text it may still hold (a write that could not finish, a read that failed), never text typed since. Without
+// either, the record is known to hold none of this page's text: it is gone, or holds what another tab stored.
+// `onServer` once the record is gone and the server holds that text.
+const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; mayHold?: NoteText; onServer?: true; replaced?: { id: string; text: NoteText }; accountEpoch: number }>()
 // Held note records deleted by a Discard here or by another tab of this browser: record ID to note ID,
 // oldest first. A reopen or record write that read the record before the Discard never counts it as
 // holding the note's text afterwards. IDs only; queue record IDs are unique and never reused.
@@ -706,7 +707,7 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
       // took the place of is let go of, as being told of that write would.
       if (known && ref === 'other-tab') letGoOfRecordText(id, known, known.ref.id)
       if (known && heldNoteRecords.get(id)?.ref === known.ref) {
-        heldNoteRecords.set(id, { ...known, stored: null, ...(ref === 'other-tab' ? { otherTab: true as const } : {}), accountEpoch })
+        heldNoteRecords.set(id, { ...known, stored: null, mayHold: ref === 'blocked' ? recordText(known) : undefined, accountEpoch })
       }
       return ref
     }
@@ -721,9 +722,9 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     const overtaken = heldRecordWrittenSince(id, ref)
     if (overtaken) letGoOfHeldText(id, held.draft, ref.id)
     // The known record was gone when this write ran, so it made a new one: a Discard of the old one heard
-    // later is a Discard of the text it held, or, when the page did not know, of the text it may have held,
-    // this text; never of another tab's (forgetDiscardedHeldRecord). Later writes to the new record keep it.
-    const replacedText = known && known.ref.id !== ref.id ? known.stored ?? (known.otherTab ? null : held.draft) : null
+    // later is a Discard of the text it held, or may have held; never of another tab's, nor of text typed
+    // since (forgetDiscardedHeldRecord). Later writes to the new record keep it.
+    const replacedText = known && known.ref.id !== ref.id ? recordText(known) : undefined
     const replaced = known && replacedText ? { id: known.ref.id, text: replacedText } : known?.ref.id === ref.id ? known.replaced : undefined
     // That Discard may never be heard (no BroadcastChannel, a tab closed before it told): when the gone
     // record held this text, or may have, it is let go of now, as being told of the Discard would.
@@ -736,7 +737,7 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
       ref,
       collectionUid,
       stored: overtaken || rewrite ? null : held.draft,
-      ...(overtaken ? { otherTab: true as const } : {}),
+      ...(rewrite ? { mayHold: held.draft } : {}),
       ...(replaced ? { replaced } : {}),
       accountEpoch,
     })
@@ -929,7 +930,7 @@ function forgetDiscardedHeldRecord(id: string, recordId: string): void {
     const held = getHeldNoteDraft(id)
     if (held && sameText(known.replaced.text, held.draft)) {
       letGoOfHeldText(id, held.draft)
-      heldNoteRecords.set(id, { ...known, stored: null })
+      heldNoteRecords.set(id, { ...known, stored: null, mayHold: recordText(known) })
       syncUnloadGuard()
       void storeHeldText(id)
     }
@@ -937,7 +938,7 @@ function forgetDiscardedHeldRecord(id: string, recordId: string): void {
   }
   if (known?.ref.id !== recordId) return
   // The page's text was in that record, or may have been (a write that could not finish, a read
-  // that failed): it is let go of. Newer text the record never held, as it held another tab's, is not.
+  // that failed): it is let go of. Newer text the record never held is not.
   letGoOfRecordText(id, known)
   heldNoteRecords.delete(id)
   syncUnloadGuard()
@@ -965,8 +966,12 @@ export async function discardHeldNoteRecord(id: string, recordId: string, remove
 /** A Discard running here of the record that holds this held text, or may hold it. */
 function heldTextDiscardRunning(id: string, text: NoteText): Promise<boolean> | undefined {
   const known = getHeldNoteRecord(id)
-  const held = getHeldNoteDraft(id)
-  return known && held && sameText(held.draft, text) && recordMayHold(id, text) ? heldRecordDiscards.get(known.ref.id) : undefined
+  return known && heldInRecord(id, text) ? heldRecordDiscards.get(known.ref.id) : undefined
+}
+
+/** The text the record `known` holds as this page counts it, or may still hold; undefined when none of this page's. */
+function recordText(known: HeldRecordBelief): NoteText | undefined {
+  return known.stored ?? known.mayHold
 }
 
 /**
@@ -974,8 +979,8 @@ function heldTextDiscardRunning(id: string, text: NoteText): Promise<boolean> | 
  * been (a write that could not finish, a read that failed), is let go of. Newer text it never held is not.
  */
 function letGoOfRecordText(id: string, known: HeldRecordBelief, record?: string): void {
-  const held = getHeldNoteDraft(id)
-  if (held && (known.stored === null ? !known.otherTab : sameText(known.stored, held.draft))) letGoOfHeldText(id, held.draft, record)
+  const text = recordText(known)
+  if (text) letGoOfHeldText(id, text, record)
 }
 
 /**
@@ -1012,10 +1017,10 @@ function heldRecordWrittenElsewhere(id: string, recordId: string, rev: number): 
     trimRemembered(writtenHeldRecords)
   }
   const known = heldNoteRecords.get(id)
-  if (!known || known.ref.id !== recordId || known.ref.rev >= rev || known.otherTab) return
+  if (!known || known.ref.id !== recordId || known.ref.rev >= rev || !recordText(known)) return
   letGoOfRecordText(id, known, recordId)
   // The record keeps this page's ref, so this page's next write still finds it moved on and leaves it.
-  heldNoteRecords.set(id, { ...known, stored: null, otherTab: true })
+  heldNoteRecords.set(id, { ...known, stored: null, mayHold: undefined })
   syncUnloadGuard()
 }
 
@@ -1093,13 +1098,19 @@ async function readHeldRecordsAgain(): Promise<void> {
     if (!isCurrentAccountEpoch(accountEpoch)) return
     const entry = heldNoteRecords.get(id)
     if (kept || entry?.ref !== known.ref) continue
-    const unkept = { ...entry, stored: null }
+    let unkept: HeldRecordBelief = { ...entry, stored: null, mayHold: recordText(entry) }
     heldNoteRecords.set(id, unkept)
-    void clearIfOnServer(id, entry, unkept)
     // Only a record found gone or holding other text lets go; one that could not be read does not.
     const state = await heldNoteTextKeptState(id, known.ref).catch(() => 'unknown' as const)
     if (!isCurrentAccountEpoch(accountEpoch)) return
-    if (state === 'gone' && heldNoteRecords.get(id)?.ref === known.ref) letGoOfHeldText(id, known.stored, known.ref.id)
+    if (state === 'gone' && heldNoteRecords.get(id)?.ref === known.ref) {
+      letGoOfHeldText(id, known.stored, known.ref.id)
+      if (heldNoteRecords.get(id) === unkept) {
+        unkept = { ...unkept, mayHold: undefined }
+        heldNoteRecords.set(id, unkept)
+      }
+    }
+    void clearIfOnServer(id, entry, unkept)
   }
   syncUnloadGuard()
 }
@@ -1181,20 +1192,20 @@ function dropNoteCopyAttempt(id: string, attempt: NoteCopyAttempt, accountEpoch:
 
 /** Whether a save of this text may be one of text this page let go of: checked without waiting. */
 function mayHaveLetGo(id: string, text: NoteText): boolean {
-  if (letGoText(id, text)) return true
-  const held = getHeldNoteDraft(id)
-  return held !== undefined && sameText(held.draft, text) && recordMayHold(id, text)
+  return letGoText(id, text) !== undefined || heldInRecord(id, text)
 }
 
 /**
- * Whether the note's record holds this text as this page counts it, or may (a write that could not
- * finish, a read that failed), as for a Discard it is told of (forgetDiscardedHeldRecord); a record
- * that holds another tab's text, or other text, never held this.
+ * Whether `text` is the note's held text and its record holds it as this page counts it, or may (a write
+ * that could not finish, a read that failed), as for a Discard it is told of (forgetDiscardedHeldRecord); a
+ * record that holds another tab's text, or other text, never held this.
  */
-function recordMayHold(id: string, text: NoteText): boolean {
+function heldInRecord(id: string, text: NoteText): boolean {
+  const held = getHeldNoteDraft(id)
   const known = getHeldNoteRecord(id)
-  if (!known || known.onServer) return false
-  return known.stored === null ? !known.otherTab : sameText(known.stored, text)
+  if (!held || !sameText(held.draft, text) || !known || known.onServer) return false
+  const inRecord = recordText(known)
+  return inRecord !== undefined && sameText(inRecord, text)
 }
 
 /**
@@ -1206,8 +1217,7 @@ function recordMayHold(id: string, text: NoteText): boolean {
  */
 async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean> {
   const known = getHeldNoteRecord(id)
-  const held = getHeldNoteDraft(id)
-  if (!known || !held || !sameText(held.draft, text) || !recordMayHold(id, text)) return false
+  if (!known || !heldInRecord(id, text)) return false
   const accountEpoch = getAccountEpoch()
   let kept: 'kept' | 'gone' | 'unknown'
   try {
@@ -1218,7 +1228,7 @@ async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean>
   if (!isCurrentAccountEpoch(accountEpoch)) return false
   if (kept !== 'gone' || heldNoteRecords.get(id)?.ref !== known.ref) return letGoText(id, text) !== undefined
   letGoOfHeldText(id, text, known.ref.id)
-  heldNoteRecords.set(id, { ...known, stored: null, accountEpoch })
+  heldNoteRecords.set(id, { ...known, stored: null, mayHold: undefined, accountEpoch })
   syncUnloadGuard()
   return letGoText(id, text) !== undefined
 }
@@ -1745,7 +1755,6 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
         ref: record.ref,
         collectionUid: record.collectionUid,
         stored: writtenSince ? null : record.draft,
-        ...(writtenSince ? { otherTab: true as const } : {}),
         accountEpoch,
       })
     }
@@ -2379,6 +2388,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
               stopped = letGoText(id, text) !== undefined || heldTextDiscardRunning(id, text) !== undefined
               return !stopped
             },
+            countedInRecord: () => heldInRecord(id, text),
           }
           const save = () => useEtebaseStore.getState().updateItem('notes', id, pending.content, {
             meta: noteToItemMeta(pending),

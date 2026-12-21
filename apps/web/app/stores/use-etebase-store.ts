@@ -817,13 +817,16 @@ export type HeldTextReason = 'base-changed' | 'retry-exhausted'
 
 /**
  * Asked by a note save that may send text a held record holds (#1113 D1). `readAgain` reads that record
- * again before each write and before the save is queued offline. `wanted` is asked with nothing awaited
- * after it, as the write goes out or the edit enters the queue. Once it says no (a Discard, or newer text
- * another tab stored there), nothing is sent or queued, and the save resolves false without a refusal.
+ * again before each write, and once the queue did not take an offline save. `wanted` is asked with nothing awaited
+ * after it, as the write goes out or the edit enters the queue as a record of its own; a save that replaces the
+ * queued record its text was typed on (replaceNoteStubWithDescendant) does not ask it. Once it says no (a Discard,
+ * or newer text another tab stored there), nothing is sent or queued, and the save resolves false without a refusal.
+ * `countedInRecord` is whether the page counts a record as holding the text, or possibly holding it.
  */
 export interface HeldTextCheck {
   readAgain: () => Promise<unknown>
   wanted: () => boolean
+  countedInRecord: () => boolean
 }
 
 function isHeldTextReason(held: QueueEntry['held']): held is HeldTextReason {
@@ -1529,7 +1532,6 @@ async function updateNoteAtCapturedBase(
   // The server refused this save's write itself with 403 (not a read before it).
   let writeRefused = false
   const admitOffline = async (): Promise<'queued' | false> => {
-    await options.heldText?.readAgain()
     let storageFailed = false
     const queued = await queueOfflineUpdate(
       'notes',
@@ -1542,7 +1544,11 @@ async function updateNoteAtCapturedBase(
       accountEpoch,
       get,
     )
-    if (queued !== 'queued' && options.heldText?.wanted() === false) return false
+    if (queued !== 'queued') {
+      // The queue may have found the text's record gone, or holding other text, which this page was not told of: a read tells.
+      await options.heldText?.readAgain()
+      if (options.heldText?.wanted() === false) return false
+    }
     // Storage that did not take the text (a full disk) is a failed save, not a refusal: the
     // editor says "Not saved" and tries again, and no conflict is named.
     return queued === 'queued' ? 'queued' : storageFailed ? false : refuse()
@@ -2906,6 +2912,9 @@ async function queueSealedNoteUpdate(
     const state = getState()
     if (!state.account || state.accountFingerprint !== offlineQueueGuard.accountFingerprint) return false
     if (options.heldText?.wanted() === false) return false
+    // Asked only while the queue has no record of this note: text the page still counts as held in one was
+    // discarded since that record was read, or its record is gone otherwise, and the page was not told.
+    if (options.heldText?.countedInRecord()) return false
     const current = state.itemCache.get(itemUid)
     return admissionRevision ? core.savedRevisionOf(current) === admissionRevision : current === observed
   }

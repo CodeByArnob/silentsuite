@@ -1717,6 +1717,27 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
       expect(await records()).toEqual([])
     })
 
+    it('a Discard this tab is never told of that lands after the record was read again, as an offline save enters the queue: nothing is queued', async () => {
+      const { id, A, base, draft, record } = await heldForAnOfflineSave()
+      const insert = A.queue.insertIfNoOutstanding
+      const trigger: string[] = []
+      vi.spyOn(A.queue, 'insertIfNoOutstanding').mockImplementationOnce(async (...args: any[]) => {
+        await discardUntold(record)
+        trigger.push('Discard, then the queue write')
+        return (insert as any)(...args)
+      })
+      server.offline = true
+
+      expect(await editorSaves(A, id, draft, base)).toEqual({ saved: false, told: ['not sent, checked: false'] })
+
+      expect(trigger).toEqual(['Discard, then the queue write'])
+      expect(await records()).toEqual([])
+      // Text typed after it is another text: an offline save of it waits in the queue as usual.
+      const newer = { title: DRAFT_TITLE, content: A2_BODY }
+      expect(await editorSaves(A, id, newer, base)).toEqual({ saved: true, told: [] })
+      expect((await records()).map(({ held, body }) => [held, body])).toEqual([[undefined, A2_BODY]])
+    })
+
     /** The banner's Discard in `tab` is pressed: its delete runs, and the page is told once that ended. */
     function press(tab: Tab, id: string, record: Held['record'], goesThrough = true): Promise<boolean> {
       return tab.notes.discardHeldNoteRecord(id, record.id, async () => {
@@ -1784,6 +1805,22 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
       expect(trigger).toEqual(['pressed', 'deleted: false', 'pressed', 'deleted: true'])
     })
 
+    it('a Discard in another tab of a record this tab\'s last write could not update: nothing is sent', async () => {
+      const setup = await bothTabsHoldReplayedText()
+      const { shared, id, A, B, record } = setup
+      // The record still holds the text, but A's write of it again does not go through.
+      const write = vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockResolvedValue('blocked')
+      const held = A.notes.getHeldNoteDraft(id)!
+      await readOnlySave(A, id, held.draft, held.base)
+      expect(write).toHaveBeenCalled()
+      write.mockRestore()
+      expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+      await discardIn(B, id, record)
+      writeAccessBack(shared, A)
+
+      expect(await editorSavesHeldText(setup, A)).toEqual(DISCARDED)
+    })
+
     it('newer text another tab stored in a record this tab cannot read: this tab lets go of its older text, and sends nothing', async () => {
       const setup = await bothTabsHoldReplayedText()
       const { shared, id, A, B } = setup
@@ -1800,6 +1837,138 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
       writeAccessBack(shared, A)
 
       expect(await editorSavesHeldText(setup, A)).toEqual({ ...NOT_SENT, kept: [B2_BODY] })
+    })
+
+    describe('newer text typed in this tab after the record stopped holding its older text, with nothing told, when that save is refused too', () => {
+      type Gone = 'discarded' | 'replaced'
+
+      /** The record stops holding this tab's text, untold: another tab stores its own text in it, or discards it. Returns the late message. */
+      async function changeUntold(gone: Gone, { id, B, record }: Held): Promise<() => void> {
+        const messages = holdMessages()
+        if (gone === 'replaced') await storeIn(B, id, B2_BODY)
+        else {
+          await discardUntold(record)
+          B.notes.heldNoteRecordDiscarded(id, record.id)
+        }
+        await tasks()
+        expect(messages.waiting.length).toBeGreaterThan(0)
+        return messages.deliver
+      }
+
+      /** The user comes back to this tab, which reads its records again. */
+      async function comeBack() {
+        harness.comeBack()
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        await tasks()
+      }
+
+      /** This tab's editor sends the newer text once write access is back, and no other tab's older text goes over it. */
+      async function expectNewerTextSent(setup: Held, gone: Gone) {
+        const { account, shared, item, id, A, B } = setup
+        expect((await records()).map((held) => held.body)).toEqual([gone === 'replaced' ? B2_BODY : A2_BODY])
+        writeAccessBack(shared, A, B)
+        expect(await editorSavesHeldText(setup, A)).toEqual({
+          saved: true, told: [], writes: [200], onServer: A2_BODY, kept: gone === 'replaced' ? [B2_BODY] : [],
+        })
+        if (gone === 'discarded') return
+        const older = B.notes.getHeldNoteDraft(id)!
+        expect(await editorSaves(B, id, older.draft, older.base)).toEqual({ saved: false, told: [expect.stringMatching(/^refused:/)] })
+        expect(await serverText(account, shared, item.uid)).toBe(A2_BODY)
+      }
+
+      for (const gone of ['replaced', 'discarded'] as const) {
+        it(`${gone}, found by this tab's save of its older text: the newer text is sent`, async () => {
+          const setup = await bothTabsHoldReplayedText()
+          const { id, A } = setup
+          await changeUntold(gone, setup)
+          A.listNotebooks(2)
+          expect(await editorSavesHeldText(setup, A)).toMatchObject({ saved: false, told: ['not sent, checked: true'], writes: [] })
+
+          await storeIn(A, id, A2_BODY)
+
+          await expectNewerTextSent(setup, gone)
+        })
+
+        it(`${gone}, found when the user comes back to this tab: the newer text is sent`, async () => {
+          const setup = await bothTabsHoldReplayedText()
+          const { id, A } = setup
+          await changeUntold(gone, setup)
+          await comeBack()
+          expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+
+          await storeIn(A, id, A2_BODY)
+
+          await expectNewerTextSent(setup, gone)
+        })
+
+        it(`${gone}, with a read of the record that failed when the user came back: the newer text is sent`, async () => {
+          const setup = await bothTabsHoldReplayedText()
+          const { id, A } = setup
+          await changeUntold(gone, setup)
+          vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockRejectedValueOnce(new Error('read failed'))
+          const readAgain = vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockResolvedValueOnce('unknown')
+          await comeBack()
+          expect(readAgain).toHaveBeenCalledTimes(1)
+          expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+
+          await storeIn(A, id, A2_BODY)
+
+          await expectNewerTextSent(setup, gone)
+        })
+
+        it(`${gone}, found by this tab's save, and told while the newer text is on its way to the record: the newer text is sent`, async () => {
+          const setup = await bothTabsHoldReplayedText()
+          const { id, A } = setup
+          const deliver = await changeUntold(gone, setup)
+          A.listNotebooks(2)
+          expect(await editorSavesHeldText(setup, A)).toMatchObject({ saved: false, told: ['not sent, checked: true'], writes: [] })
+          const write = A.etebase.writeHeldNoteRecord
+          const trigger: string[] = []
+          vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+            deliver()
+            await tasks()
+            trigger.push(`told before the write of ${args[2].content === A2_BODY ? 'the newer text' : 'other text'}`)
+            return write(...args)
+          })
+
+          await storeIn(A, id, A2_BODY)
+
+          expect(trigger).toEqual(['told before the write of the newer text'])
+          await expectNewerTextSent(setup, gone)
+        })
+      }
+
+      for (const found of ['by this tab\'s save of it', 'when the user comes back to this tab'] as const) {
+        it(`replaced, found ${found}, and the older text typed back while the newer text's record write runs: the text typed last is sent`, async () => {
+          const setup = await bothTabsHoldReplayedText()
+          const { id, A } = setup
+          const older = A.notes.getHeldNoteDraft(id)!
+          await changeUntold('replaced', setup)
+          if (found === 'when the user comes back to this tab') await comeBack()
+          else {
+            A.listNotebooks(2)
+            expect(await editorSavesHeldText(setup, A)).toMatchObject({ saved: false, told: ['not sent, checked: true'], writes: [] })
+          }
+          A.listNotebooks(0)
+          const trigger: string[] = []
+          const write = A.etebase.writeHeldNoteRecord
+          vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+            const written = await write(...args)
+            // The older text is typed back and refused before this tab takes in what that write found.
+            await A.notes.useNoteStore.getState().updateNote(id, older.draft, { base: older.base })
+            A.notes.holdNoteDraft(id, { ...older, failed: 'read-only' })
+            trigger.push(`the write of ${args[2].content === A2_BODY ? 'the newer text' : 'other text'} found ${written}`)
+            return written
+          })
+
+          await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, older.base)
+          await tasks()
+
+          expect(trigger).toEqual(['the write of the newer text found other-tab'])
+          writeAccessBack(setup.shared, A)
+          expect(await editorSavesHeldText(setup, A)).toEqual({ ...SENT, kept: [B2_BODY] })
+        })
+      }
     })
   })
 

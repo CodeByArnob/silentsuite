@@ -49,7 +49,9 @@ ALL_ENVIRONMENTS = (*RELEASE_ENVIRONMENTS, CI_ENVIRONMENT)
 # Distributions with compiled extensions: each needs one wheel per environment,
 # so each must carry at least three recorded hashes.
 NATIVE_DISTRIBUTIONS = {
+    "cbor2",
     "cffi",
+    "cryptography",
     "httptools",
     "msgpack",
     "psycopg2-binary",

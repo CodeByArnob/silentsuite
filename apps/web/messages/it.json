@@ -17,7 +17,14 @@
     "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
     "retry": "Riprova"
   },
+  "Onboarding": {
+    "connect": "Collega il telefono o il computer"
+  },
+  "Signup": {
+    "suggestDomain": "Intendevi {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Password dimenticata?",
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",
     "setupSignInFailed": "Accesso non riuscito.",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
@@ -63,6 +70,7 @@
     "mapTitle": "Mappa dei contatti",
     "showCities": "Mostra città",
     "planningTitle": "Vista pianificazione",
+    "googleImport": "Importa da Google",
     "referralsTitle": "Invita un amico",
     "referrals": "Mostra il tuo codice di invito in Subscription. Vale per questo browser.",
     "eventInvitationsTitle": "Inviti agli eventi",
@@ -1432,11 +1440,8 @@
   },
   "TwoFactor": {
     "title": "Autenticazione a due fattori",
-    "expTitle": "Autenticazione a due fattori (2FA)",
-    "expHint": "Mostra le impostazioni per le app di autenticazione.",
-    "androidHint": "Configura la 2FA nell’app web in Impostazioni → Sperimentali.",
-    "unavailableHint": "Al momento questo server non consente di configurare la 2FA.",
-    "offHint": "Quando accedi da un nuovo dispositivo ti viene chiesto un codice da un'app di autenticazione.",
+    "androidHint": "Gestisci la 2FA nell’app web in Impostazioni → Sicurezza.",
+    "offHint": "Un codice dell’app di autenticazione protegge l’accesso. La password continua a sbloccare i dati cifrati.",
     "turnOn": "Attiva",
     "turnOff": "Disattiva",
     "on": "Attiva",
@@ -1478,8 +1483,7 @@
     "errUnreachable": "Impossibile raggiungere il server. Controlla la connessione e riprova.",
     "errUnavailable": "L'accesso a due fattori non è disponibile al momento. Riprova più tardi.",
     "errEnrollExpired": "La configurazione ha richiesto troppo tempo. Ricomincia.",
-    "errFailed": "Qualcosa è andato storto. Riprova.",
-    "errStorage": "Impossibile salvare questa impostazione. Verifica che l'archiviazione del browser sia disponibile e riprova."
+    "errFailed": "Qualcosa è andato storto. Riprova."
   },
   "SyncSetup": {
     "title": "Dove vuoi tenere questi dati?",

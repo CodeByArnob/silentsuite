@@ -10,6 +10,7 @@ import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { useCalendarViews } from '@/app/hooks/use-calendar-views'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -180,7 +181,8 @@ function CalendarPageBody() {
   // Keep the connected replica events while hiding retired Birthdays calendars and
   // non-generated events from an active Birthdays calendar.
   const events = useShownEventsOf(useMemo(() => [...nativeEvents, ...connected.events], [nativeEvents, connected.events]))
-  const isLoading = useDomainInitializing('calendar') && events.length === 0
+  const applyingCalendar = useEtebaseStore((s) => s.applyingInitialCalendar)
+  const isLoading = (useDomainInitializing('calendar') || applyingCalendar) && events.length === 0
   const currentView = useCalendarStore((s) => s.currentView)
   const currentDate = useCalendarStore((s) => s.currentDate)
   const navigateForward = useCalendarStore((s) => s.navigateForward)

@@ -1,5 +1,6 @@
 'use client'
 
+import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
 import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
@@ -40,6 +41,7 @@ function ExperimentalSettings() {
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}
       {!isIOSStore && <ConnectedCalendarsSetting />}
+      <SecurityKeysExperiment />
       <CalendarViewsSetting />
       <EventInvitationsSetting />
       {!isIOSStore && <PlanningSetting />}

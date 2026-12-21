@@ -55,6 +55,7 @@ import {
 import type { OfflineResume } from '@/app/lib/offline-resume'
 import type { AcceptedCollection } from '@/app/lib/offline-copy'
 import { offlineGeneration } from '@/app/lib/offline-generation'
+import { quietOfflineToastForDelete } from '@/app/lib/offline-save-notice'
 import { secureGet } from '@/app/lib/secure-storage'
 import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-renewal'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -6673,6 +6674,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (offline || !isDefiniteRefusal(err)) {
           // Offline, or a server error after which the source delete may have landed: the copy
           // stays, and the source delete is queued as an offline move queues it.
+          // Online it is sent at once below, so the shared "Saved offline" toast would be wrong
+          // for it; offline the toast is shown as before.
+          const releaseOfflineToast = offline ? undefined : quietOfflineToastForDelete(type, itemUid)
           try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             if (sourceRevision !== undefined) {
@@ -6704,6 +6708,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               return keptBoth()
             }
             throw queueErr
+          } finally {
+            // The queue tells its listeners before its write resolves, so the claim covers them.
+            releaseOfflineToast?.()
           }
           if (offline) logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
           else console.error(`[etebase-store] Source delete of moved ${type} item not confirmed - queued it`, getSafeErrorDetails(err))

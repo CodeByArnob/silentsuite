@@ -291,7 +291,7 @@ export function CollectionListItem({
             aria-describedby={selection && !visible ? hiddenHintId : undefined}
             className={`block min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]${
               // The inset gives the ring room around the name; the matching negative margin keeps the name where it was.
-              selection ? ' -mx-1 -my-0.5 rounded px-1 py-0.5 max-md:flex max-md:min-h-[44px] max-md:items-center' : ''
+              selection ? ' -mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded px-1 py-0.5 max-md:flex max-md:min-h-[44px] max-md:items-center' : ' w-full'
             }`}
           >
             <span className={`flex min-w-0 items-baseline gap-1.5${selection ? ' w-full' : ''}`}>

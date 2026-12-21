@@ -319,6 +319,8 @@ describe('CollectionListItem with a selection', () => {
     expect(name.className).toMatch(/(^|\s)-mx-1(\s|$)/)
     expect(name.className).toMatch(/(^|\s)py-0\.5(\s|$)/)
     expect(name.className).toMatch(/(^|\s)-my-0\.5(\s|$)/)
+    // Still as wide as the row plus the two insets, so the count stays at the right edge and a long name truncates.
+    expect(name.className).toContain('w-[calc(100%+0.5rem)]')
   })
 
   it('selects on a click of the name, adding with Ctrl or Cmd, and never hides', () => {

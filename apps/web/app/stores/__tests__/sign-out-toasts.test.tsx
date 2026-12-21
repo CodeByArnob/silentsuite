@@ -92,8 +92,10 @@ it('does not show the departing account\'s toast to the next account signed in i
   expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
   // Sign-out leaves for /login by a client-side route change, not a page load.
   expect(router.replace).toHaveBeenCalledWith('/login?returnTo=%2Fnotes')
-  // Signed out, the stack is gone from the page.
+  // Signed out, the stack is gone from the page, and Log out's own reset emptied the store: a sign-up here next
+  // runs no reset of its own.
   expect(document.querySelector('[data-toast-stack]')).toBeNull()
+  expect(held()).toEqual([])
 
   // The toast's own 5 s timer went with its element, so time on the sign-in page removes nothing.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

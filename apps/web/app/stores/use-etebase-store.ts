@@ -2820,6 +2820,8 @@ export type IncomingInvitationView = Readonly<{
   senderName: string | null
   accessLevel: number
   senderFingerprint: string | null
+  /** False when the invitation is for a collection type the app does not use; it can only be declined. */
+  supported: boolean
 }>
 
 interface SharingBoundary {
@@ -4675,16 +4677,24 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let snapshot: any = null
         let confirmedFromPubkey: Uint8Array | null = null
         let senderFingerprint: string | null = null
+        let supported = true
         try {
           snapshot = core.snapshotInvitation(invitation)
           confirmedFromPubkey = copySharingPublicKey(snapshot?.fromPubkey)
           senderFingerprint = confirmedFromPubkey ? core.getPublicKeyFingerprint(confirmedFromPubkey) : null
+          if (snapshot && confirmedFromPubkey && senderFingerprint) {
+            supported = core.isSupportedInvitationType(core.invitationCollectionType(account, snapshot))
+          }
         } catch {
           senderFingerprint = null
         }
         if (!snapshot || !confirmedFromPubkey || !senderFingerprint) {
           // Malformed invitations stay rejectable but can never be accepted.
           snapshot = null
+          confirmedFromPubkey = null
+          senderFingerprint = null
+        } else if (!supported) {
+          // Neither can invitations for a collection type the app does not use.
           confirmedFromPubkey = null
           senderFingerprint = null
         }
@@ -4695,6 +4705,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           senderName: fromUsername || null,
           accessLevel: typeof source?.accessLevel === 'number' ? source.accessLevel : -1,
           senderFingerprint,
+          supported,
         })
         incomingInvitationBindings.set(view, {
           ...boundary,

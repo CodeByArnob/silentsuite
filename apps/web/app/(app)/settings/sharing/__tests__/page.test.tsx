@@ -5,6 +5,7 @@ import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 // Real core and the SDK it bundles; only the SDK account boundary below is faked.
 import * as Etebase from '../../../../../../../packages/core/node_modules/etebase'
+import { encode as msgpackEncode } from '../../../../../../../packages/core/node_modules/@msgpack/msgpack'
 import {
   COLLECTION_TYPE_CALENDAR,
   COLLECTION_TYPE_CONTACTS,
@@ -66,17 +67,36 @@ function page<T>(data: T[]) {
   return { data, done: true, iterator: null }
 }
 
+let recipientIdentity: ReturnType<Etebase.Account['_getIdentityCryptoManager']> | null = null
+
+/** This account's real identity key, so the real core can open the invitations below. */
+function identity() {
+  recipientIdentity ??= new Etebase.MainCryptoManager(new Uint8Array(32).fill(81), Etebase.CURRENT_VERSION)
+    .getIdentityCryptoManager(new Uint8Array(32).fill(82))
+  return recipientIdentity
+}
+
+/** Sealed invitation content as the SDK writes it, readable with the sender key. */
+function sealedContent(collectionType: string, fromPubkey: unknown) {
+  if (!(fromPubkey instanceof Uint8Array) || fromPubkey.length !== 32) return new Uint8Array([5, 6, 7, 8])
+  const content = msgpackEncode({ encryptionKey: new Uint8Array(32).fill(9), collectionType })
+  // Box keys are symmetric: content sealed with this account's key to the sender key opens with the sender key.
+  return identity().encrypt(Uint8Array.from([...content, 0x80]), fromPubkey)
+}
+
 function incomingInvitation(overrides: Record<string, unknown> = {}) {
+  const { collectionType = COLLECTION_TYPE_CALENDAR, ...rest } = overrides
+  const fromPubkey = 'fromPubkey' in rest ? rest.fromPubkey : sharingKey(70)
   return {
     uid: 'invite-1',
     version: 1,
     username: 'me@example.com',
     collection: 'remote-col',
     accessLevel: 2,
-    signedEncryptionKey: new Uint8Array([5, 6, 7, 8]),
+    signedEncryptionKey: sealedContent(collectionType as string, fromPubkey),
     fromUsername: 'friend@example.com',
     fromPubkey: sharingKey(70),
-    ...overrides,
+    ...rest,
   }
 }
 
@@ -101,6 +121,7 @@ function createSdkAccount(id: string, incoming: unknown[] = [], outgoing: unknow
   const account = {
     id,
     user: { username: 'me', email: 'me@example.com' },
+    _getIdentityCryptoManager: () => identity(),
     getInvitationManager: () => invitationManager,
     getCollectionManager: () => ({
       // The collection is passed to list so a test can answer per collection.
@@ -1380,6 +1401,7 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
     expect(invitationManager.accept).not.toHaveBeenCalled()
 
     // Mutating the listed object and refreshing to a different key must not change what is accepted.
+    const sealed = bytes(original.signedEncryptionKey)
     original.fromPubkey.fill(0)
     original.signedEncryptionKey.fill(0)
     invitationManager.listIncoming.mockResolvedValue(page([
@@ -1401,7 +1423,7 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
     expect(snapshot).not.toBe(original)
     expect(snapshot.uid).toBe('invite-1')
     expect(bytes(snapshot.fromPubkey)).toEqual(bytes(sharingKey(70)))
-    expect(bytes(snapshot.signedEncryptionKey)).toEqual([5, 6, 7, 8])
+    expect(bytes(snapshot.signedEncryptionKey)).toEqual(sealed)
   })
 
   it('keeps focus on the accept dialog while the accept is pending', async () => {
@@ -1448,6 +1470,17 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
 
   it('disables Review for a malformed sender key but still allows Decline', async () => {
     const { invitationManager } = setupPage('calendar', [incomingInvitation({ fromPubkey: new Uint8Array(3) })])
+
+    expect(await screen.findByText('Sender key unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
+    await screen.findByText('Declined the invitation from friend@example.com.')
+    expect(invitationManager.reject).toHaveBeenCalledTimes(1)
+    expect(invitationManager.accept).not.toHaveBeenCalled()
+  })
+
+  it('disables Review for an invitation that cannot be opened but still allows Decline', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation({ signedEncryptionKey: new Uint8Array([1]) })])
 
     expect(await screen.findByText('Sender key unavailable')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()

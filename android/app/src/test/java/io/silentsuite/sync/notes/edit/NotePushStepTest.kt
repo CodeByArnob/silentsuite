@@ -1630,6 +1630,34 @@ class NotePushStepTest {
         assertEquals("kept, never deleted", 1L, File(dir, "a.note").length())
     }
 
+    @Test fun `a delete that lands while its entry cannot be read leaves an open editor no landed record`() {
+        server.items["n1"] = Item("n1", null, "srv-0", false, "theirs")
+        val editor = store.editorOpened("n1")
+        deleteLocally("n1", seen = "srv-0")
+        duringUpload = { damage(it) }
+        val result = run()
+        assertTrue("the delete landed", server.items.getValue("n1").deleted)
+        assertEquals(FailureKind.LOCAL, result.failure)
+        assertNull("no landed record of a deleted item", store.landed("n1"))
+        assertEquals("kept, never deleted", 1L, File(dir, "n1.note").length())
+        store.editorClosed(editor)
+    }
+
+    @Test fun `a delete whose 409 turns out to be its own upload leaves an open editor no landed record once its entry cannot be read`() {
+        server.items["n1"] = Item("n1", null, "srv-0", false, "theirs")
+        val editor = store.editorOpened("n1")
+        deleteLocally("n1", seen = "srv-0")
+        server.answerConflictAfterLanding = true
+        // The file stops reading while the server's copy goes into the cache, after the step read the entry as a delete.
+        duringCache = { damage(it) }
+        val result = run()
+        assertTrue("the delete landed", server.items.getValue("n1").deleted)
+        assertEquals(FailureKind.LOCAL, result.failure)
+        assertNull("no landed record of a deleted item", store.landed("n1"))
+        assertEquals("kept, never deleted", 1L, File(dir, "n1.note").length())
+        store.editorClosed(editor)
+    }
+
     @Test fun `a newer change that cannot be read when its rebase onto the landed upload is stored fails the run`() {
         save("a", "one")
         duringUpload = { save("a", "one, two") }
@@ -1745,6 +1773,105 @@ class NotePushStepTest {
         assertEquals(onCopy.revision, server.items.getValue("copy-1").revision)
         assertEquals("web-1", server.items.getValue("n1").revision)
         assertTrue(waiting().isEmpty())
+    }
+
+    @Test fun `an editor that followed its text to a copy keeps what it types as a new note once another window's delete of that copy lands`() {
+        server.writeElsewhere("n1", "web-1")
+        val follower = store.editorOpened("n1")
+        val first = Item("n1", "srv-0", revision(), false, "mine")
+        assertTrue(store.saveLocal(follower, "n1", "b1", first.revision, first.blob(), isCreate = false) is SaveOutcome.Saved)
+        // The copy is made and lands in one run. The editor follows its text there; the item it pinned is the original's,
+        // so it has no pinned item of the copy (NoteEditorViewModel.attempt), only the copy's entry or landed record.
+        assertTrue(run().succeeded)
+        assertEquals("copy-1", follower.noteUid)
+        assertNotNull("the copy's upload landed while the follower was open", store.landed("copy-1"))
+        val copyLanded = store.landed("copy-1")!!.revision
+        // Another window opens the copy and deletes it, over the landed record it read; its handle closes, and the delete lands.
+        val window = store.editorOpened("copy-1")
+        deleteLocally("copy-1", seen = copyLanded)
+        store.editorClosed(window)
+        assertTrue(runCountingDeletes().succeeded)
+        assertTrue("the copy is deleted on the server", server.items.getValue("copy-1").deleted)
+
+        // The follower types more. With no entry and no pinned item of the copy, its editor builds on the copy's landed
+        // record, else on the item the delete replaced, as attempt does; with neither, attempt throws "nothing to save the
+        // note onto", the save answers NotSaved, and the text stays only on screen.
+        assertEquals(Read.Missing, store.read("copy-1"))
+        assertNull("no landed record of a deleted item", store.landed("copy-1"))
+        val base = store.landed("copy-1")?.blob ?: store.replacedItem(follower, "copy-1")
+        assertNotNull("the follower has an item of the copy to save its text onto", base)
+        val typed = Item("copy-1", item(base!!).revision, revision(), false, "mine, typed after the delete")
+        assertTrue(store.saveLocal(follower, "copy-1", "b1", typed.revision, typed.blob(), isCreate = false) is SaveOutcome.Saved)
+        assertTrue(run().succeeded)
+        // Its push meets the deleted copy, and the text becomes a note of its own, as for an editor that pinned the copy.
+        assertTrue("the copy stays deleted", server.items.getValue("copy-1").deleted)
+        assertEquals(listOf("copy-1", "copy-2"), built)
+        assertEquals("a new note, not a conflicted copy", false, titledAsCopy["copy-2"])
+        assertEquals("mine, typed after the delete", server.items.getValue("copy-2").text)
+        assertEquals("the follower follows its text", "copy-2", follower.noteUid)
+        assertTrue(waiting().isEmpty())
+    }
+
+    /** An editor that saved "mine" on n1, which another client changed: the next run's conflict moves its text to a copy. */
+    private fun followerOfAConflict(): PendingNotesStore.EditorHandle {
+        server.writeElsewhere("n1", "web-1")
+        val follower = store.editorOpened("n1")
+        val first = Item("n1", "srv-0", revision(), false, "mine")
+        assertTrue(store.saveLocal(follower, "n1", "b1", first.revision, first.blob(), isCreate = false) is SaveOutcome.Saved)
+        return follower
+    }
+
+    /**
+     * Once the delete of the copy [follower] is on has landed: it types, its save builds as the editor builds it (entry,
+     * landed record, then the item the delete replaced), and the next run gives the text a note of its own.
+     */
+    private fun followerKeepsTextAfterCopyDeleted(follower: PendingNotesStore.EditorHandle) {
+        assertTrue("the copy is deleted on the server", server.items.getValue("copy-1").deleted)
+        assertEquals(Read.Missing, store.read("copy-1"))
+        assertNull("no landed record of a deleted item", store.landed("copy-1"))
+        val base = store.replacedItem(follower, "copy-1")
+        assertNotNull("the follower has an item of the copy to save its text onto", base)
+        val typed = Item("copy-1", item(base!!).revision, revision(), false, "mine, typed after the delete")
+        assertTrue(store.saveLocal(follower, "copy-1", "b1", typed.revision, typed.blob(), isCreate = false) is SaveOutcome.Saved)
+        assertTrue(run().succeeded)
+        assertTrue("the copy stays deleted", server.items.getValue("copy-1").deleted)
+        assertEquals(listOf("copy-1", "copy-2"), built)
+        assertEquals("a new note, not a conflicted copy", false, titledAsCopy["copy-2"])
+        assertEquals("mine, typed after the delete", server.items.getValue("copy-2").text)
+        assertEquals("the follower follows its text", "copy-2", follower.noteUid)
+        assertTrue(waiting().isEmpty())
+    }
+
+    @Test fun `a follower keeps what it types as a new note when another window deleted its copy while the copy's first upload was out`() {
+        val follower = followerOfAConflict()
+        // The other window's delete is recorded over the copy's entry while that entry's upload is out, so the upload's
+        // landing leaves no landed record.
+        duringUpload = { uid ->
+            if (uid == "copy-1") {
+                duringUpload = {}
+                deleteLocally("copy-1")
+            }
+        }
+        assertTrue(run().succeeded)
+        assertEquals("copy-1", follower.noteUid)
+        assertFalse("the copy landed under the delete", server.items.getValue("copy-1").deleted)
+        assertNull(store.landed("copy-1"))
+        assertTrue(runCountingDeletes().succeeded)
+        followerKeepsTextAfterCopyDeleted(follower)
+    }
+
+    @Test fun `a follower keeps what it types as a new note when another window deleted its copy after the copy's answer was lost`() {
+        val follower = followerOfAConflict()
+        // The copy's first upload lands and its answer never comes: the entry stays, and no landed record is written.
+        loseAnswer = { it.uid == "copy-1" }
+        assertEquals(Ended.STOPPED, run().ended)
+        loseAnswer = { false }
+        assertEquals("copy-1", follower.noteUid)
+        assertFalse(server.items.getValue("copy-1").deleted)
+        assertNull(store.landed("copy-1"))
+        deleteLocally("copy-1")
+        assertTrue(runCountingDeletes().succeeded)
+        followerKeepsTextAfterCopyDeleted(follower)
     }
 
     // ---- a pending store that fails ----

@@ -26,7 +26,7 @@ class NoteEditorContractTest {
         // The functions that call the store, and the only places they are called from.
         val storeCalls = listOf("store.read(", "store.landed(", "store.landedRead(", "store.landedAbsent(", "store.notebook(",
             "store.saveLocal(", "store.editorOpened(", "store.editorClosed(", "store.observe(", "store.removalOf(",
-            "PendingNotesStore.forIdentity(")
+            "store.replacedItem(", "PendingNotesStore.forIdentity(")
         for (call in storeCalls) assertTrue("$call is made", modelCode.contains(call))
         val ioEntries = mapOf(
             "openNote(uid)" to 2,
@@ -78,6 +78,15 @@ class NoteEditorContractTest {
         assertTrue(attempt.contains(
             "if (landed != null && (pinned == null || landed.revision != session.landedAtPin && store.owns(handle, landed.version))) {"))
         assertTrue(attempt.indexOf("store.owns(handle, landed.version)") in 0 until attempt.indexOf("store.saveLocal(handle,"))
+    }
+
+    @Test fun `with no entry, landed record or pin, an editor that followed its text builds on the item a delete replaced`() {
+        // An editor that followed its text to a conflict copy has no pin of it, and once a delete of the copy on this device
+        // lands the store keeps no item of it. A save, a delete and a move then build on the item that delete replaced, only
+        // after the landed record and the pin, and the push meets the deleted copy.
+        val attempt = function("attempt")
+        assertTrue(attempt.contains("pinned ?: store.replacedItem(handle, target) ?: throw IOException(\"nothing to save the note onto\")"))
+        assertTrue(function("baseWithoutEntry").contains("else pinned ?: store.replacedItem(handle, uid)"))
     }
 
     @Test fun `the editor writes metadata only through the codec, never a typed setMeta`() {
@@ -165,7 +174,7 @@ class NoteEditorContractTest {
         assertTrue(read.contains("unshown(store, handle, uid, landed) -> DeleteStep.Answered(DeleteAnswer.CHANGED)"))
         assertFalse(read.contains("store.landed(uid)"))
         assertEquals(1, Regex("""val record = store\.landedRead\(uid\)""").findAll(read).count())
-        assertTrue(read.indexOf("unshown(store, handle, uid, landed)") in 0 until read.indexOf("baseWithoutEntry(store, uid, landed)"))
+        assertTrue(read.indexOf("unshown(store, handle, uid, landed)") in 0 until read.indexOf("baseWithoutEntry(store, handle, uid, landed)"))
         // With no entry, a landed record that does not decode may hold an upload of this note, a new note's first one
         // included: it answers that the record cannot be read, never that nothing was saved, and before anything is asked.
         val undecodable = "record == PendingNotesStore.LandedRead.Undecodable -> DeleteStep.Answered(DeleteAnswer.LANDED_UNREADABLE)"
@@ -189,8 +198,8 @@ class NoteEditorContractTest {
         // over it, and the store still answers the same for a record that stops decoding after this read.
         val undecodableOnIo = "if (record == PendingNotesStore.LandedRead.Undecodable) return DeleteAnswer.LANDED_UNREADABLE"
         assertTrue(onIo.indexOf("val record = store.landedRead(target)") in 0 until onIo.indexOf(undecodableOnIo))
-        assertTrue(onIo.indexOf(undecodableOnIo) in 0 until onIo.indexOf("baseWithoutEntry(store, target, landed)"))
-        assertTrue(onIo.indexOf("baseWithoutEntry(store, target, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
+        assertTrue(onIo.indexOf(undecodableOnIo) in 0 until onIo.indexOf("baseWithoutEntry(store, handle, target, landed)"))
+        assertTrue(onIo.indexOf("baseWithoutEntry(store, handle, target, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
         assertTrue(onIo.contains("PendingNotesStore.NoteDelete.LandedUnreadable -> DeleteAnswer.LANDED_UNREADABLE"))
         // A failure whose delete stands, or may still, is never reported as nothing deleted: the store says which step
         // threw, and no read after the failure (which can fail as well) decides what the user is told.
@@ -258,8 +267,8 @@ class NoteEditorContractTest {
         // A record that does not decode answers as for a delete, before a base is chosen and the revision checked.
         val undecodable = "if (record == PendingNotesStore.LandedRead.Undecodable) return MoveAnswer.LANDED_UNREADABLE to null"
         assertTrue(onIo.indexOf("val record = store.landedRead(uid)") in 0 until onIo.indexOf(undecodable))
-        assertTrue(onIo.indexOf(undecodable) in 0 until onIo.indexOf("baseWithoutEntry(store, uid, landed)"))
-        assertTrue(onIo.indexOf("baseWithoutEntry(store, uid, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
+        assertTrue(onIo.indexOf(undecodable) in 0 until onIo.indexOf("baseWithoutEntry(store, handle, uid, landed)"))
+        assertTrue(onIo.indexOf("baseWithoutEntry(store, handle, uid, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
         // Like the delete, the picker offers nothing over text this editor did not show, such as another editor's save: the
         // read answers that the note changed, and the screen loads it again.
         assertTrue(function("readMove").contains("DeleteAnswer.CHANGED -> MoveAnswer.CHANGED"))

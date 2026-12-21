@@ -322,7 +322,8 @@ internal class NotePushStep(
         }
         ensureCurrent()
         if (!cacheFirst(snapshot, saved)) return
-        when (val outcome = store.completeSend(uid, snapshot.version, saved.revision, saved.blob, saved.deleted)) {
+        val sentDelete = snapshot.state == PendingEntry.State.DELETE
+        when (val outcome = store.completeSend(uid, snapshot.version, saved.revision, saved.blob, saved.deleted, sentDelete)) {
             SendOutcome.Done -> Unit
             // The user changed the note during the upload: the newer change is rebased onto the item
             // that just landed (3.3 step 5). The save that made it asks for its own run.
@@ -564,7 +565,8 @@ internal class NotePushStep(
             // A pending delete whose note is deleted on the server is done as well: the deleted copy goes into the
             // cache, and the entry is dropped.
             ConflictOutcome.DONE, ConflictOutcome.ALREADY_DELETED -> if (cacheFirst(latest, server)) {
-                when (val outcome = store.completeSend(uid, latest.version, server.revision, server.blob, server.deleted)) {
+                val sentDelete = latest.state == PendingEntry.State.DELETE
+                when (val outcome = store.completeSend(uid, latest.version, server.revision, server.blob, server.deleted, sentDelete)) {
                     SendOutcome.Done -> Unit
                     // Saved since the read above: the newer change is rebased onto our copy, as in [send].
                     is SendOutcome.NewerLocalChange -> rebaseOntoLanded(outcome.entry, server)

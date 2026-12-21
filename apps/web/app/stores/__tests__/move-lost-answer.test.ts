@@ -3,7 +3,8 @@
 // node like the web744 suites.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _resetForTests as resetOfflineQueue, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, replay, type QueueEntry } from '@/app/lib/offline-queue'
+import { _resetForTests as resetOfflineQueue, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, onEnqueue, replay, type EnqueuedEntry, type QueueEntry } from '@/app/lib/offline-queue'
+import { isOfflineToastQuietFor } from '@/app/lib/offline-save-notice'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
@@ -123,6 +124,7 @@ describe('a move whose answer is lost keeps the copy', () => {
   let server: ReferenceServer
   let replayRuns: Promise<number>[]
   let queuedAtReplay: QueueEntry[][]
+  let offlineToasts: EnqueuedEntry[]
 
   beforeEach(async () => {
     await resetOfflineQueue()
@@ -146,6 +148,11 @@ describe('a move whose answer is lost keeps the copy', () => {
         replayRuns.push(run)
         return run
       },
+    })
+    // Each queued change the shared "Saved offline" toast would show, as OfflineToast.tsx decides it.
+    offlineToasts = []
+    onEnqueue((entry) => {
+      if (!isOfflineToastQuietFor(entry)) offlineToasts.push(entry)
     })
   })
 
@@ -288,6 +295,39 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await serverState(account, collection, item.uid)).toBe('deleted')
       expect(await getAll(queueGuard())).toEqual([])
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    // The queued delete is sent at once while online, so "Saved offline, will sync when connected" would be wrong.
+    it.each([
+      [502, true],
+      [503, false],
+    ])('a source delete that answers %i (applied: %s) online shows no Saved offline toast', async (status, applied) => {
+      const { collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, status, applied)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+      await startedReplay()
+
+      // Preconditions: the move kept the copy and queued the source delete.
+      expect(sourceWrites).toEqual([applied ? 'applied 200' : 'not applied'])
+      expect(moved).not.toBeNull()
+      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect(offlineToasts).toEqual([])
+    })
+
+    it('a source delete that loses its connection still shows the Saved offline toast', async () => {
+      const { collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, 'network', false)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(moved).not.toBeNull()
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect(replayRuns).toEqual([])
+      expect(offlineToasts).toEqual([{ type: 'delete', collectionType: 'notes', itemUid: item.uid }])
     })
 
     // A 409 (a source changed after the move was authorized) is web744-destructive.test.ts's own test.
@@ -488,6 +528,8 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(queued(queuedAtReplay[0]!)).toEqual([['delete', source.uid, item.uid, item.etag]])
       expect(await getAll(queueGuard())).toEqual([])
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      // Sent at once, not saved offline.
+      expect(offlineToasts).toEqual([])
     })
 
     it('a single event move whose source delete answers 503 without landing deletes the source at once', async () => {

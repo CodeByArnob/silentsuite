@@ -2004,6 +2004,17 @@ function sdkErrorNamed(err: unknown, name: string): boolean {
 }
 
 /**
+ * The server refused a write, so it did not apply it: 401, 403, 404 and 409 (named SDK errors
+ * without a status) or any other 4xx. A 5xx, a network error or any other error says nothing about
+ * whether the write landed: a proxy can lose the answer to a write the server applied.
+ */
+function isDefiniteRefusal(err: unknown): boolean {
+  if (['ConflictError', 'UnauthorizedError', 'PermissionDeniedError', 'NotFoundError'].some((name) => sdkErrorNamed(err, name))) return true
+  const status = err instanceof Error ? (err as { status?: unknown }).status : undefined
+  return typeof status === 'number' && status >= 400 && status <= 499
+}
+
+/**
  * Reads a notebook fresh before a note is written into it. The read's deleted state and revision
  * decide whether the write is sent, and its main item is the write's dependency; the write itself
  * goes through the notebook object this browser already holds. A read whose uid is not the one
@@ -5867,6 +5878,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           })
           assertOfflineQueueAccountGuard(guard, get())
           if (result.kind === 'conflict') {
+            // A delete that landed after the read above (another device's, or a move's own whose
+            // answer was lost) also answers 409: read once more, and a tombstone is done as above.
+            const reread = await findRemoteItemByUid(owner, entry.itemUid, true)
+            assertOfflineQueueAccountGuard(guard, get())
+            if (reread?.isDeleted) {
+              noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+              return { remoteMutationConfirmed: true }
+            }
             if (entry.collectionType === 'contacts') {
               let name: string | undefined
               try {
@@ -6581,9 +6600,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let keepSourceUntilQueuedDelete = false
+      let sendQueuedNow = false
 
       const moveFailed = (): null => {
         if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
+        return null
+      }
+      // The source delete may have landed, but nothing confirmed it and it could not be queued:
+      // the copy stays, since taking it back could leave the item in neither place.
+      const keptBoth = (): null => {
+        if (!options?.suppressErrorToast) {
+          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may now be in both ${collectionDisplayName(type)}s. Check after the next sync before you move it again.`)
+        }
         return null
       }
       // #744 §13: a failed conditional move takes its copy back, only at the copy's own
@@ -6629,27 +6657,47 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (removed.kind === 'conflict') return await takeBackCopy()
         } else {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          await core.deleteItem(account, sourceCollection, item)
+          // A clone, so a failed delete leaves the cached item unmarked and deleteProof below
+          // still sees the revision this move was asked at.
+          await core.deleteItem(account, sourceCollection, cloneForDelete(item))
         }
         assertCurrentAccountEpoch(accountEpoch)
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
-        if (isOfflineError(err)) {
-          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (sourceRevision !== undefined) {
-            // Offline, the source delete is admitted only at the authorized revision; refused, the source stays.
-            const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
-              { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision },
-              offlineQueueGuard,
-            )
+        // Checked first: while the browser is offline every error counts as offline.
+        const offline = isOfflineError(err)
+        if (offline || !isDefiniteRefusal(err)) {
+          // Offline, or a server error after which the source delete may have landed: the copy
+          // stays, and the source delete is queued as an offline move queues it.
+          try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-            if (!admitted) return await takeBackCopy()
-          } else {
-            await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
-            assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            if (sourceRevision !== undefined) {
+              // The source delete is admitted only at the authorized revision. Refused, the source
+              // stays: offline the copy is taken back as before; after a server error the source
+              // may already be gone, so both stay.
+              const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
+                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision },
+                offlineQueueGuard,
+              )
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+              if (!admitted) return offline ? await takeBackCopy() : keptBoth()
+            } else {
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            }
+          } catch (queueErr) {
+            if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return null
+            // A full disk: the delete is not queued, and the copy stays.
+            if (isQueueStorageFailure(queueErr)) {
+              console.error(`[etebase-store] Failed to queue the source delete of a moved ${type} item`, getSafeErrorDetails(queueErr))
+              return keptBoth()
+            }
+            throw queueErr
           }
-          logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
+          if (offline) logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
+          else console.error(`[etebase-store] Source delete of moved ${type} item not confirmed - queued it`, getSafeErrorDetails(err))
           keepSourceUntilQueuedDelete = true
+          sendQueuedNow = !offline
         } else if (sourceRevision !== undefined) {
           console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
           return await takeBackCopy()
@@ -6690,6 +6738,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       const revision = core.savedRevisionOf(created)
       if (revision) options?.onSaved?.(revision)
+      // Queued after a server error with the browser online: no online event follows, so the
+      // source delete is sent now rather than at the next reconnect. Not awaited.
+      if (sendQueuedNow && navigator.onLine) {
+        void import('@/app/stores/use-sync-store')
+          .then(({ useSyncStore }) => {
+            const sync = useSyncStore.getState()
+            if (isCurrentAccountEpoch(accountEpoch) && get().offlineReplayBlocked !== true && sync.isOnline) return sync.replayOfflineQueue()
+          })
+          .catch(() => {})
+      }
       return created.uid
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null

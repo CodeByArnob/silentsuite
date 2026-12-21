@@ -1,6 +1,18 @@
+import { createRequire } from 'node:module';
 import * as Etebase from 'etebase';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { getAccountFingerprint } from './client.js';
+import {
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_LABEL_INDEX,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_NOTES,
+  COLLECTION_TYPE_PREFERENCES,
+  COLLECTION_TYPE_SHARING_APPROVALS,
+  COLLECTION_TYPE_TASKS,
+} from './constants.js';
+import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
 import {
   acceptInvitation,
   cancelOutgoingInvitation,
@@ -39,6 +51,98 @@ function signedInvitation(overrides: Record<string, unknown> = {}): Etebase.Sign
     ...overrides,
   } as Etebase.SignedInvitation;
 }
+
+beforeAll(async () => { await Etebase.ready; });
+
+function fixtureAccount(seed: number): Etebase.Account {
+  // An inert synthetic account with real keys, built without signup or login.
+  const Constructor = Etebase.Account as unknown as new (key: Uint8Array, version: number) => Etebase.Account;
+  const version = Etebase.CURRENT_VERSION;
+  const key = new Uint8Array(32).fill(seed);
+  const account = new Constructor(key, version);
+  const username = `synthetic-sharing-${seed}@example.invalid`;
+  account.user = {
+    username,
+    email: username,
+    pubkey: new Uint8Array(32).fill(seed),
+    encryptedContent: new Etebase.MainCryptoManager(key, version).encrypt(new Uint8Array(64).fill(seed + 1)),
+  };
+  account.serverUrl = 'https://sharing-fixture.example.invalid/';
+  return account;
+}
+
+/** An invitation made by the SDK's own invite code, as the recipient lists it. */
+async function sdkInvitation(
+  collectionType: string,
+  sender: Etebase.Account,
+  recipient: Etebase.Account,
+): Promise<Etebase.SignedInvitation> {
+  const collection = await sender.getCollectionManager().create(collectionType, {}, '');
+  const senderIdentity = sender._getIdentityCryptoManager();
+  const invitation = await collection.encryptedCollection.createInvitation(
+    sender._getCryptoManager(),
+    senderIdentity,
+    recipient.user.username,
+    recipient._getIdentityCryptoManager().pubkey,
+    Etebase.CollectionAccessLevel.ReadWrite,
+  );
+  return { ...invitation, fromUsername: sender.user.username, fromPubkey: senderIdentity.pubkey } as Etebase.SignedInvitation;
+}
+
+/** The account's real invitation manager, with its requests recorded instead of sent. */
+function recordInvitationRequests(account: Etebase.Account) {
+  const manager = new Etebase.CollectionInvitationManager(account);
+  const { onlineManager } = manager as unknown as {
+    onlineManager: { newCall(path: string[], extra?: { body?: Uint8Array }): Promise<unknown> };
+  };
+  const newCall = vi.spyOn(onlineManager, 'newCall').mockResolvedValue({});
+  vi.spyOn(account, 'getInvitationManager').mockReturnValue(manager);
+  return newCall;
+}
+
+const SUPPORTED_TYPES = [
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_TASKS,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_NOTES,
+];
+const UNSUPPORTED_TYPES = [
+  COLLECTION_TYPE_PREFERENCES,
+  COLLECTION_TYPE_LABEL_INDEX,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_SHARING_APPROVALS,
+  EXTERNAL_CALDAV_TYPE,
+  'example.unknown-type',
+];
+
+describe('invitation collection types', () => {
+  it.each(UNSUPPORTED_TYPES)('refuses an invitation for a %s collection before any request', async (collectionType) => {
+    const sender = fixtureAccount(61);
+    const recipient = fixtureAccount(62);
+    const invitation = await sdkInvitation(collectionType, sender, recipient);
+    const newCall = recordInvitationRequests(recipient);
+
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow();
+    expect(newCall).not.toHaveBeenCalled();
+  });
+
+  it.each(SUPPORTED_TYPES)('accepts an invitation for a %s collection under that type', async (collectionType) => {
+    const sender = fixtureAccount(63);
+    const recipient = fixtureAccount(64);
+    const invitation = await sdkInvitation(collectionType, sender, recipient);
+    const newCall = recordInvitationRequests(recipient);
+
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+
+    expect(newCall).toHaveBeenCalledTimes(1);
+    const [path, extra] = newCall.mock.calls[0];
+    expect(path).toEqual(['incoming', invitation.uid, 'accept']);
+    const { msgpackDecode } = createRequire(import.meta.url)('etebase/dist/lib-cjs/Helpers.js');
+    const body = msgpackDecode(extra!.body) as { collectionType: Uint8Array };
+    const expectedTypeUid = recipient._getCryptoManager().colTypeToUid(collectionType);
+    expect(Array.from(body.collectionType)).toEqual(Array.from(expectedTypeUid));
+  });
+});
 
 describe('sharing invitation wrappers', () => {
   it('lists incoming invitations across iterator pages', async () => {

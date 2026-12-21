@@ -198,10 +198,12 @@ internal class PendingNotesStore private constructor(
          * [moveNote]), kept while this handle is open and came to [target] by following its text ([openedOn]): such an
          * editor has no pinned item of the note, and once the delete lands the store keeps no item of it ([completeSend]),
          * so its next save builds on this one, as an editor opened on the note builds on its pin, and the push that meets
-         * the deleted note gives the text a note of its own ([replacedItem]). Null for any other handle; dropped when the
-         * handle moves to another note ([moveEditors]) or closes. Under the store lock; in memory only, like the handle.
+         * the deleted note gives the text a note of its own ([replacedItem]). It keeps the version of the entry or landed
+         * upload it was, which says whether it holds this editor's own text ([owns]): another editor may have saved into the
+         * note before it deleted it. Null for any other handle; dropped when the handle moves to another note
+         * ([moveEditors]) or closes. Under the store lock; in memory only, like the handle.
          */
-        internal var replaced: ByteArray? = null
+        internal var replaced: Replaced? = null
         internal val store get() = this@PendingNotesStore
 
         /** Whether the entry at [version] holds this editor's own text. Under the store lock. */
@@ -210,6 +212,13 @@ internal class PendingNotesStore private constructor(
         /** The note this editor's text belongs to now. */
         val noteUid: String get() = synchronized(lock) { target }
     }
+
+    /**
+     * An item a delete on this device replaced, kept for an editor that followed its text to the note
+     * ([EditorHandle.replaced]): [blob], and [version], the version of the entry or the landed upload it was. Whether it holds
+     * that editor's own text is [owns] of [version].
+     */
+    class Replaced internal constructor(val blob: ByteArray, val version: Long)
 
     /**
      * Originals that a conflict copy still links to after the last recovery: the removal failed, or the
@@ -1222,7 +1231,7 @@ internal class PendingNotesStore private constructor(
                         val landed = readLanded(noteUid)
                         val entry = fromLanded(PendingEntry(noteUid, notebookUid, PendingEntry.State.DELETE, nextVersion(), revision,
                             isCreate = false, blob = deleted), landed)
-                        keepForFollowers(noteUid, landed?.blob)
+                        keepForFollowers(noteUid, landed?.let { Replaced(it.blob, it.version) })
                         firstWrite = true
                         try {
                             writeAtomically(noteFile(noteUid), PendingCodec.encodeEntry(entry))
@@ -1269,7 +1278,7 @@ internal class PendingNotesStore private constructor(
                             // so this is only reached when its landed record could not be shown absent).
                             removeReplacedOriginal(e)
                             val version = nextVersion(above = e.version)
-                            keepForFollowers(noteUid, e.blob)
+                            keepForFollowers(noteUid, Replaced(e.blob, e.version))
                             try {
                                 writeAtomically(noteFile(noteUid), PendingCodec.encodeEntry(e.copy(state = PendingEntry.State.DELETE,
                                     version = version, revision = revision, blob = deleted, failureCount = 0, lastFailureAt = null,
@@ -1508,7 +1517,7 @@ internal class PendingNotesStore private constructor(
                 val target = PendingEntry.Move(moved.noteUid, moved.notebookUid)
                 val version = nextVersion(above = moved.version)
                 val landed = if (e == null) readLanded(noteUid) else null
-                keepForFollowers(noteUid, e?.blob ?: landed?.blob)
+                keepForFollowers(noteUid, e?.let { Replaced(it.blob, it.version) } ?: landed?.let { Replaced(it.blob, it.version) })
                 val delete = if (e == null) {
                     fromLanded(PendingEntry(noteUid, notebookUid, PendingEntry.State.DELETE, version, revision, isCreate = false,
                         blob = deleted, move = target), landed)
@@ -2015,21 +2024,23 @@ internal class PendingNotesStore private constructor(
 
     /**
      * The item a delete on this device of [noteUid] replaced, kept for [editor] since it followed its text to that note
-     * ([EditorHandle.replaced]), or null: none was kept, or the handle is on another note now. For a save, a delete or a
-     * move from an editor with no entry, no landed record and no pinned item of the note ([NoteEditorViewModel.attempt]).
+     * ([EditorHandle.replaced]), or null: none was kept, or the handle is on another note now. For an editor with no entry,
+     * no landed record and no pinned item of the note ([NoteEditorViewModel.attempt]). A save builds on it whoever's text it
+     * holds, since the save carries the editor's own text; a delete or a move builds on it only when it holds the editor's
+     * own ([owns] of [Replaced.version]), as for a landed record.
      */
-    fun replacedItem(editor: EditorHandle, noteUid: String): ByteArray? = locked {
+    fun replacedItem(editor: EditorHandle, noteUid: String): Replaced? = locked {
         require(editor.store === this) { "an editor of another store" }
         editor.replaced.takeIf { editor.target == noteUid }
     }
 
     /**
-     * Gives [item], what a delete of [noteUid] replaces (the entry's blob, else the landed record's), to each open editor on
-     * the note that came to it by following its text ([EditorHandle.openedOn]), which has no pinned item of it; an editor
-     * opened on the note gets none. Called before the delete's write: a write that fails leaves the entry or landed record
-     * there, which a save takes first, so the item is used only once neither is. With no item, a handle keeps what it had.
+     * Gives [item], what a delete of [noteUid] replaces (the entry, else the landed record, with its version), to each open
+     * editor on the note that came to it by following its text ([EditorHandle.openedOn]), which has no pinned item of it; an
+     * editor opened on the note gets none. Called before the delete's write: a write that fails leaves the entry or landed
+     * record there, which a save takes first, so the item is used only once neither is. With no item, a handle keeps what it had.
      */
-    private fun keepForFollowers(noteUid: String, item: ByteArray?) {
+    private fun keepForFollowers(noteUid: String, item: Replaced?) {
         if (item == null) return
         for (editor in editors) if (editor.target == noteUid && editor.openedOn != noteUid) editor.replaced = item
     }

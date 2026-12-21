@@ -507,7 +507,7 @@ internal class NoteEditorViewModel(
      * the save goes on the pin, the store does not count that save as this one's own ([PendingNotesStore.saveLocal]), and
      * the push that meets it on the server keeps both. Two cases still take another editor's text as the base, as before: an entry,
      * whoever saved it, and on a conflict copy this editor has no pin for, the copy's landed record. On such a copy with
-     * neither, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]).
+     * neither, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]), whoever saved it.
      */
     private fun attempt(draft: NoteEditorCore.Draft): Pair<SaveOutcome, Boolean> {
         val store = checkNotNull(session.store)
@@ -530,12 +530,12 @@ internal class NoteEditorViewModel(
                 // The landed record when this editor's own upload landed since the pin; otherwise the pin, which is at least
                 // as new as anything this editor showed. With no pin for the note (a conflict copy this editor's text moved
                 // to), the copy's landed record is the only item there is, and once a delete of the copy on this device has
-                // landed, the item that delete replaced: the push meets the deleted copy, and the text becomes a note of its
-                // own, as it does from a pin.
+                // landed, the item that delete replaced, whoever saved it: the save carries this editor's text, the push meets
+                // the deleted copy, and the text becomes a note of its own, as it does from a pin.
                 if (landed != null && (pinned == null || landed.revision != session.landedAtPin && store.owns(handle, landed.version))) {
                     landed.blob
                 } else {
-                    pinned ?: store.replacedItem(handle, target) ?: throw IOException("nothing to save the note onto")
+                    pinned ?: store.replacedItem(handle, target)?.blob ?: throw IOException("nothing to save the note onto")
                 }
             }
         }
@@ -662,9 +662,10 @@ internal class NoteEditorViewModel(
 
     /**
      * What the confirmation shows: the note the handle names now, and its entry, or with none the item the editor shows.
-     * It asks only over text this editor showed: an entry or a landed upload that holds another editor's save answers
-     * [DeleteAnswer.CHANGED] instead, and the screen loads the note again; with no entry, a landed record that does not
-     * decode answers [DeleteAnswer.LANDED_UNREADABLE]. Off the main thread.
+     * It asks only over text this editor showed: an entry, a landed upload, or the item a delete on this device replaced
+     * ([unshown]) that holds another editor's save answers [DeleteAnswer.CHANGED] instead, and the screen loads the note
+     * again; with no entry, a landed record that does not decode answers [DeleteAnswer.LANDED_UNREADABLE]. Off the main
+     * thread.
      */
     private fun readDelete(): DeleteStep {
         if (!current()) return DeleteStep.Answered(DeleteAnswer.STALE)
@@ -757,9 +758,9 @@ internal class NoteEditorViewModel(
      * The delete on IO: the note item the editor shows, marked deleted, goes to the store with what the confirmation
      * showed ([PendingNotesStore.deleteNote]), which checks it against what is there under its lock. The item is the
      * note's entry when there is one, else its landed record when an upload landed since the pin, whoever saved it, else
-     * the pinned item, else the item a delete on this device replaced ([baseWithoutEntry]); with no entry, an item that is
-     * not the revision the confirmation showed
-     * answers Changed. On the note it pinned, a save makes that choice only for this editor's own upload ([attempt]).
+     * the pinned item, else the item a delete on this device replaced when it holds this editor's own text
+     * ([baseWithoutEntry]); with no entry, no such item, or one that is not the revision the confirmation showed, answers
+     * Changed. On the note it pinned, a save makes that choice only for this editor's own upload ([attempt]).
      * With no entry, the landed record that choice read goes to the store too, which answers Changed unless it is still
      * the one there under its lock. A record that does not decode answers [DeleteAnswer.LANDED_UNREADABLE] here, before
      * anything is built, and the store answers the same for one that stops decoding after this read.
@@ -840,26 +841,35 @@ internal class NoteEditorViewModel(
     }
 
     /**
-     * Whether [landed], the landed record of [uid], holds a save this editor did not show: an upload that landed since the
-     * pin whose version is none of this editor's own ([PendingNotesStore.owns]), such as another editor's save, which
-     * this one loads only once the run that sent it ends. The record that was there at the pin is never newer than the pin.
+     * Whether the item the editor shows for [uid] with no entry holds a save this editor did not show. [landed], the landed
+     * record of [uid], does when it is an upload that landed since the pin whose version is none of this editor's own
+     * ([PendingNotesStore.owns]), such as another editor's save, which this one loads only once the run that sent it ends;
+     * the record that was there at the pin is never newer than the pin. With no landed record, the item a delete of the note
+     * on this device replaced, kept for an editor that followed its text there ([PendingNotesStore.replacedItem]), does when
+     * its version is none of this editor's own: another editor saved into the note, then deleted it.
      */
     private fun unshown(store: PendingNotesStore, handle: PendingNotesStore.EditorHandle, uid: String, landed: LandedRecord?): Boolean =
-        landed != null && !(uid == session.pinnedUid && landed.revision == session.landedAtPin) && !store.owns(handle, landed.version)
+        if (landed != null) {
+            !(uid == session.pinnedUid && landed.revision == session.landedAtPin) && !store.owns(handle, landed.version)
+        } else {
+            store.replacedItem(handle, uid)?.let { !store.owns(handle, it.version) } == true
+        }
 
     /**
      * The item the editor shows for a note with no entry: its landed record when an upload landed since the pin, else the
      * item it opened on, the same choice a save makes ([attempt]) for this editor's own upload, else, for an editor that
-     * followed its text to the note, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]),
-     * which a delete or a move then meets deleted on the server; null when it has none. A landed save of another editor is
-     * taken too, never the pin under it: a delete or a move built on it fails the check against the revision the user
-     * saw, and answers that the note changed. [landed] is the note's landed record, read once by a caller that needs it too.
+     * followed its text to the note, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem])
+     * when it holds this editor's own text, which a delete or a move then meets deleted on the server; null when it has
+     * none. Another editor's save that such a delete replaced is never taken: [unshown] answers that the note changed. A
+     * landed save of another editor is taken, never the pin under it: a delete or a move built on it fails the check
+     * against the revision the user saw, and answers that the note changed. [landed] is the note's landed record, read once
+     * by a caller that needs it too.
      */
     private fun baseWithoutEntry(store: PendingNotesStore, handle: PendingNotesStore.EditorHandle, uid: String,
         landed: LandedRecord? = store.landed(uid)): ByteArray? {
         val pinned = session.pinned.takeIf { uid == session.pinnedUid }
         return if (landed != null && (pinned == null || landed.revision != session.landedAtPin)) landed.blob
-            else pinned ?: store.replacedItem(handle, uid)
+            else pinned ?: store.replacedItem(handle, uid)?.takeIf { store.owns(handle, it.version) }?.blob
     }
 
     // ---- moving ----

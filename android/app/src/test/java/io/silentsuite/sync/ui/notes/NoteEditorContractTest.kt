@@ -82,11 +82,14 @@ class NoteEditorContractTest {
 
     @Test fun `with no entry, landed record or pin, an editor that followed its text builds on the item a delete replaced`() {
         // An editor that followed its text to a conflict copy has no pin of it, and once a delete of the copy on this device
-        // lands the store keeps no item of it. A save, a delete and a move then build on the item that delete replaced, only
-        // after the landed record and the pin, and the push meets the deleted copy.
+        // lands the store keeps no item of it. A save then builds on the item that delete replaced, whoever saved it, since it
+        // carries this editor's text; a delete and a move build on it only when it holds this editor's own text, else they
+        // answer that the note changed. Each comes only after the landed record and the pin, and the push meets the deleted copy.
         val attempt = function("attempt")
-        assertTrue(attempt.contains("pinned ?: store.replacedItem(handle, target) ?: throw IOException(\"nothing to save the note onto\")"))
-        assertTrue(function("baseWithoutEntry").contains("else pinned ?: store.replacedItem(handle, uid)"))
+        assertTrue(attempt.contains("pinned ?: store.replacedItem(handle, target)?.blob ?: throw IOException(\"nothing to save the note onto\")"))
+        assertTrue(function("baseWithoutEntry").contains(
+            "else pinned ?: store.replacedItem(handle, uid)?.takeIf { store.owns(handle, it.version) }?.blob"))
+        assertTrue(function("unshown").contains("store.replacedItem(handle, uid)?.let { !store.owns(handle, it.version) } == true"))
     }
 
     @Test fun `the editor writes metadata only through the codec, never a typed setMeta`() {

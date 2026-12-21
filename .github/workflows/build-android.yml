@@ -1549,6 +1549,25 @@ jobs:
           bash gradlew app:assembleDebug --no-daemon -PrequireEtebase16Kb=true
           test -s app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Set up pnpm for the refresh test fixture
+        if: steps.image.outputs.available == 'true'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Set up Node for the refresh test fixture
+        if: steps.image.outputs.available == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.23.5'
+          cache: 'pnpm'
+
+      - name: Bundle the refresh engine into the instrumentation APK
+        if: steps.image.outputs.available == 'true'
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          cd apps/web
+          node android-bundle/build-refresh-fixture.mjs
+
       - name: Enable KVM for the emulator
         if: steps.image.outputs.available == 'true'
         run: |

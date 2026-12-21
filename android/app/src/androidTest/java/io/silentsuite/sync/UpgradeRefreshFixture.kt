@@ -82,6 +82,7 @@ internal object UpgradeRefreshFixture {
         ActivityScenario.launch<WebAppActivity>(WebAppActivity.newIntent(context, account, REFRESH_ROW)).use {
             assertEquals(copy, offlineCopy(it, copy))
         }
+        refreshListing(context, account, interrupt = true)
         val owner = ReminderDelivery.Owner(row, profile.name)
         val schedule = writer {
             ReminderDelivery.enable(context, owner)
@@ -120,6 +121,7 @@ internal object UpgradeRefreshFixture {
             val schedule = checkNotNull(fixture.getString(SCHEDULE, null))
             assertEquals("FEATURE: the stored reminder schedule survives the upgrade", schedule, rebuiltSchedule(context, owner))
 
+            refreshListing(context, account, interrupt = false)
             assertEquals("the run starts (eligible ${EngineHost.eligibleRows(context)}, bootstrap " +
                 "${App.postLoginBootstrapSucceeded}, home ${onMain { WebHome.canOpen(context, row) }})",
                 RefreshPolicy.Start.RUN, onMain { RefreshHost.start(context) {} })
@@ -151,6 +153,39 @@ internal object UpgradeRefreshFixture {
             if (account in manager.getAccountsByType(App.accountType))
                 assertTrue("the refresh account was removed", manager.removeAccountExplicitly(account))
             assertTrue(fixture.edit().clear().commit())
+        }
+    }
+
+    // The registry runner force-stops the app between seed and check. Use the same profile
+    // and real refresh engine on either side, leaving the separate channel test unchanged.
+    private fun refreshListing(context: Context, account: Account, interrupt: Boolean) {
+        val settings = AccountSettings(context, account)
+        assertEquals(REFRESH_SESSION, settings.etebaseSession)
+        val script = InstrumentationRegistry.getInstrumentation().context.assets.open("refresh-fixture.js")
+            .bufferedReader().use { it.readText() }
+        settings.etebaseSession = "fixture-refresh-hold"
+        try {
+            assertEquals(RefreshPolicy.Start.RUN, onMain { RefreshHost.start(context) {} })
+            val page = await("refresh adoption") {
+                onMain { RefreshHost.active?.takeIf { it.adopted }?.view }
+            }
+            // Start on the page's next turn so feature probes see its real CSP during initialization.
+            evaluate(page, """
+                setTimeout(async () => {
+                    try {
+                        $script
+                        ;await RefreshFixture.run($interrupt)
+                    } catch (error) { window.refreshState = String(error) }
+                }, 0)
+                void 0
+            """.trimIndent())
+            val state = await("the item listing", 60_000) { evaluate(page, "window.refreshState") as String? }
+            assertEquals(if (interrupt) "between pages" else "complete", state)
+        } finally {
+            // Destroy the first document while its second request is outstanding. Neither
+            // fixture run sends a channel report, so only the reporting run owns the log.
+            onMain { RefreshHost.active?.finish(RefreshPolicy.HostCode.CANCELLED.code, keepLog = false) }
+            settings.etebaseSession = REFRESH_SESSION
         }
     }
 
@@ -208,7 +243,7 @@ internal object UpgradeRefreshFixture {
         val answer = AtomicReference<String>()
         val latch = CountDownLatch(1)
         onMain { view.evaluateJavascript(script) { answer.set(it); latch.countDown() } }
-        assertTrue("The page did not answer: $script", latch.await(15, TimeUnit.SECONDS))
+        assertTrue("The page did not answer: ${script.take(80)}", latch.await(15, TimeUnit.SECONDS))
         return JSONTokener(answer.get()).nextValue().takeIf { it != JSONObject.NULL }
     }
 

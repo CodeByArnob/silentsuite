@@ -26,12 +26,18 @@ vi.mock('@silentsuite/core', async (importOriginal) => ({
   ...await importOriginal<typeof import('@silentsuite/core')>(),
   ...coreMock,
 }))
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => toastMock)
 
 import { AuthProvider } from '@/app/providers/auth-provider'
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useNoteStore } from '../use-note-store'
+import { useCalendarStore } from '../use-calendar-store'
+import { useTaskStore } from '../use-task-store'
+import { useContactStore } from '../use-contact-store'
+import { useNotebookStore } from '../use-notebook-store'
+import { useSyncStore } from '../use-sync-store'
 import { getAccountEpoch, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearQueue, enqueue, getAll, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
@@ -62,6 +68,8 @@ const NEWER_KEYS: Record<string, string> = {
   'silentsuite-task-lists': '{"state":{"owner":"synthetic-account-B"},"version":0}',
   'silentsuite-contact-lists': '{"state":{"owner":"synthetic-account-B"},"version":0}',
   'silentsuite-label-colors': '{"state":{"owner":"synthetic-account-B"},"version":0}',
+  // The device's synced preferences, saved by the newer account's tab.
+  'silentsuite-preferences': '{"state":{"owner":"synthetic-account-B"},"version":2}',
 }
 
 const billingFetch = vi.fn()
@@ -439,6 +447,33 @@ describe('explicit logout in another tab', () => {
     expect(getAccountEpoch()).toBeGreaterThan(epochBefore)
     expect(await sharedPersistence()).toEqual(NEWER_PERSISTED)
     expect(billingFetch).not.toHaveBeenCalled()
+  })
+
+  it('empties account A\'s items, names, sync time and toasts in this tab, and leaves the newer shared persistence untouched', async () => {
+    await openSignedInTab()
+    // Account A's decrypted items and names, as a loaded tab holds them.
+    useCalendarStore.setState({ events: [{ id: 'ev-a', title: 'Synthetic A appointment' }] } as never)
+    useTaskStore.setState({ tasks: [{ id: 'task-a', title: 'Synthetic A task' }] } as never)
+    useContactStore.setState({ contacts: [{ id: 'ct-a', fullName: 'Synthetic A contact' }] } as never)
+    useNotebookStore.setState({ lists: [{ id: 'nb-a', name: 'Synthetic A notebook', color: '#f59e0b', visible: true, accessLevel: 1 }], activeListId: 'nb-a' })
+    useSyncStore.setState({ lastSyncedAt: new Date(Date.now() - 5 * 60_000) })
+    toastMock.clearToasts.mockClear()
+    await seedNewerAccount()
+
+    localStorage.setItem(GENERATION, NEW_GENERATION)
+    storageEvent(GENERATION, OLD_GENERATION, NEW_GENERATION)
+
+    await waitFor(() => expect(useEtebaseStore.getState().account).toBeNull(), { timeout: 1500 })
+    expect(useAuthStore.getState().user).toBeNull()
+    expect({
+      events: useCalendarStore.getState().events.length,
+      tasks: useTaskStore.getState().tasks.length,
+      contacts: useContactStore.getState().contacts.length,
+      notebookNames: useNotebookStore.getState().lists.map((list) => list.name),
+      lastSyncedAt: useSyncStore.getState().lastSyncedAt,
+    }).toEqual({ events: 0, tasks: 0, contacts: 0, notebookNames: ['Personal Notes'], lastSyncedAt: null })
+    expect(toastMock.clearToasts).toHaveBeenCalledTimes(1)
+    expect(await sharedPersistence()).toEqual(NEWER_PERSISTED)
   })
 
   it('signs out an open tab whose auth user another path already cleared, and stops its engine', async () => {

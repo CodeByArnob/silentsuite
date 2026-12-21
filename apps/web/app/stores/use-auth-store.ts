@@ -14,14 +14,14 @@ import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { resetCalendarPreferencesInMemory, resetNamesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { PageNoteText } from '@/app/stores/use-note-store'
-import { showErrorToast } from '@/app/stores/use-toast-store'
+import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
 import { clearIOSReminders } from '@/app/lib/ios-reminders'
 import { isIOSStore } from '@/app/lib/ios-store'
@@ -1200,6 +1200,118 @@ function destroyEtebaseFor(owner: AccountBoundaryOwner, etebase: typeof EtebaseS
   }
 }
 
+/** The stores that hold an account's decrypted items, names, settings and messages in this tab. */
+function importAccountStores() {
+  return Promise.all([
+    import('@/app/stores/use-calendar-store'),
+    import('@/app/stores/use-task-store'),
+    import('@/app/stores/use-contact-store'),
+    import('@/app/stores/use-calendar-list-store'),
+    import('@/app/stores/use-task-list-store'),
+    import('@/app/stores/use-contact-list-store'),
+    import('@/app/stores/use-note-store'),
+    import('@/app/stores/use-notebook-store'),
+    import('@/app/stores/use-label-suggestions-store'),
+    import('@/app/stores/use-label-color-store'),
+    import('@/app/stores/use-preferences-store'),
+    import('@/app/stores/use-preferences-sync-store'),
+    import('@/app/stores/use-sync-store'),
+  ])
+}
+
+/**
+ * Every reset of the account stores, in order. 'elsewhere' ends this tab only, beside a newer sign-in
+ * (a Log out in another tab, or a refused session once another sign-in owns the device): it keeps the
+ * device's synced preferences, whose reset writes a key that the newer account may own.
+ */
+function accountStoreResets(
+  [
+    { useCalendarStore },
+    { useTaskStore },
+    { useContactStore, resetContactLifecycle },
+    { useCalendarListStore },
+    { useTaskListStore },
+    { useContactListStore },
+    { useNoteStore, resetNoteLifecycle },
+    { useNotebookStore },
+    { useLabelSuggestionsStore },
+    { useLabelColorStore },
+    { usePreferencesStore },
+    { usePreferencesSyncStore },
+    { useSyncStore },
+  ]: Awaited<ReturnType<typeof importAccountStores>>,
+  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
+): Array<() => void> {
+  const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
+  const resets = [
+    () => useCalendarStore.setState({
+      events: [],
+      syncStatus: 'synced',
+      selectedEventId: null,
+      searchQuery: '',
+    }),
+    () => useTaskStore.setState({ tasks: [], syncStatus: 'synced' }),
+    () => useContactStore.setState({ contacts: [], syncStatus: 'synced', searchQuery: '', contactSaveStates: {}, fileImport: null }),
+    // Contact draft ledgers and save chains hold draft vCards (#744).
+    () => resetContactLifecycle(),
+    () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
+    // Note obligations and editor registrations hold callbacks over draft text (#744).
+    () => resetNoteLifecycle(),
+    () => resetPreference(() => useCalendarListStore.setState({
+      calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
+      defaultCalendarId: 'default',
+    })),
+    () => useTaskListStore.setState({
+      lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
+      activeListId: 'all',
+    }),
+    () => useContactListStore.setState({
+      lists: [{ id: 'default', name: 'My Contacts', color: '#8b5cf6', visible: true }],
+      activeListId: 'all',
+    }),
+    () => useNotebookStore.setState({
+      lists: [{ id: 'default', name: 'Personal Notes', color: '#f59e0b', visible: true }],
+      activeListId: 'all',
+    }),
+    () => useLabelSuggestionsStore.getState().reset(),
+    () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
+    () => usePreferencesSyncStore.getState().destroy(),
+    () => { if (reason !== 'elsewhere') usePreferencesStore.getState().resetSyncedPreferences() },
+    // The last sync, queue counts and partial load shown are the departing account's.
+    () => useSyncStore.setState((state) => ({
+      syncStatus: state.isOnline ? 'synced' : 'offline',
+      lastSyncedAt: null,
+      error: null,
+      pendingQueueCount: 0,
+      failedQueueCount: 0,
+      heldQueueCount: 0,
+      partialLoad: false,
+      partialLoadDomainCount: 0,
+    })),
+    // A toast can quote the departing account's note titles or contact names.
+    () => clearToasts(),
+  ]
+  if (reason === 'restore') {
+    resets.push(
+      () => { void useCalendarListStore.persist?.rehydrate() },
+      () => { void useLabelColorStore.persist?.rehydrate() },
+    )
+  }
+  return resets
+}
+
+/**
+ * The 'elsewhere' resets, writing neither storage: the saved names are the newer sign-in's. False once
+ * `current` reports a newer boundary, which runs its own resets.
+ */
+function resetAccountStoresInMemory(stores: Awaited<ReturnType<typeof importAccountStores>>, current: () => boolean): boolean {
+  for (const reset of accountStoreResets(stores, 'elsewhere')) {
+    if (!current()) return false
+    resetNamesInMemory(reset)
+  }
+  return true
+}
+
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
   reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
@@ -1213,33 +1325,8 @@ async function resetInMemoryAccountState(
   resetNoteContactLinks()
   owner.etebaseDestroyed = false
   try {
-    const [
-      { useCalendarStore },
-      { useTaskStore },
-      { useContactStore, resetContactLifecycle },
-      { useCalendarListStore },
-      { useTaskListStore },
-      { useContactListStore },
-      { useNoteStore, resetNoteLifecycle },
-      { useNotebookStore },
-      { useLabelSuggestionsStore },
-      { useLabelColorStore },
-      { usePreferencesStore },
-      { usePreferencesSyncStore },
-      etebase,
-    ] = await Promise.all([
-      import('@/app/stores/use-calendar-store'),
-      import('@/app/stores/use-task-store'),
-      import('@/app/stores/use-contact-store'),
-      import('@/app/stores/use-calendar-list-store'),
-      import('@/app/stores/use-task-list-store'),
-      import('@/app/stores/use-contact-list-store'),
-      import('@/app/stores/use-note-store'),
-      import('@/app/stores/use-notebook-store'),
-      import('@/app/stores/use-label-suggestions-store'),
-      import('@/app/stores/use-label-color-store'),
-      import('@/app/stores/use-preferences-store'),
-      import('@/app/stores/use-preferences-sync-store'),
+    const [stores, etebase] = await Promise.all([
+      importAccountStores(),
       import('@/app/stores/use-etebase-store'),
     ])
 
@@ -1247,49 +1334,7 @@ async function resetInMemoryAccountState(
     destroyEtebaseFor(owner, etebase)
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
-    const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
-    const resets = [
-      () => useCalendarStore.setState({
-        events: [],
-        syncStatus: 'synced',
-        selectedEventId: null,
-        searchQuery: '',
-      }),
-      () => useTaskStore.setState({ tasks: [], syncStatus: 'synced' }),
-      () => useContactStore.setState({ contacts: [], syncStatus: 'synced', searchQuery: '', contactSaveStates: {}, fileImport: null }),
-      // Contact draft ledgers and save chains hold draft vCards (#744).
-      () => resetContactLifecycle(),
-      () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
-      // Note obligations and editor registrations hold callbacks over draft text (#744).
-      () => resetNoteLifecycle(),
-      () => resetPreference(() => useCalendarListStore.setState({
-        calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
-        defaultCalendarId: 'default',
-      })),
-      () => useTaskListStore.setState({
-        lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
-        activeListId: 'all',
-      }),
-      () => useContactListStore.setState({
-        lists: [{ id: 'default', name: 'My Contacts', color: '#8b5cf6', visible: true }],
-        activeListId: 'all',
-      }),
-      () => useNotebookStore.setState({
-        lists: [{ id: 'default', name: 'Personal Notes', color: '#f59e0b', visible: true }],
-        activeListId: 'all',
-      }),
-      () => useLabelSuggestionsStore.getState().reset(),
-      () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
-      () => usePreferencesSyncStore.getState().destroy(),
-      () => usePreferencesStore.getState().resetSyncedPreferences(),
-    ]
-    if (reason === 'restore') {
-      resets.push(
-        () => { void useCalendarListStore.persist?.rehydrate() },
-        () => { void useLabelColorStore.persist?.rehydrate() },
-      )
-    }
-    for (const reset of resets) {
+    for (const reset of accountStoreResets(stores, reason)) {
       if (!current()) return false
       reset()
     }
@@ -4124,15 +4169,15 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void import('@/app/stores/use-note-store').catch(() => null).then((notes) => {
+  void importAccountStores().catch(() => null).then((stores) => {
     // Only the account bound under the lost generation, and only while no newer boundary began.
     const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
     if (!current()) return
     try {
-      notes?.resetNoteLifecycle()
-      if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+      // The same resets as a Log out in this tab, in memory only: the saved names are a newer account's by now.
+      if (stores && !resetAccountStoresInMemory(stores, current)) return
     } catch {
-      logger.warn('[auth-store] Failed to clear notes after a logout elsewhere')
+      logger.warn('[auth-store] Failed to clear account state after a logout elsewhere')
     }
     const state = useEtebaseStore.getState()
     if (!current()) return
@@ -4432,6 +4477,14 @@ function endInThisTabOnly(): void {
   } catch (err) {
     logger.warn('[auth-store] Failed to end a session beside another account:', getSafeErrorDetails(err))
   }
+  // A sign-up here next runs no reset of its own, so the departing account's items, names and
+  // messages go now, in memory only, unless a newer boundary began meanwhile.
+  const epoch = getAccountEpoch()
+  void importAccountStores().then((stores) => {
+    resetAccountStoresInMemory(stores, () => getAccountEpoch() === epoch)
+  }).catch(() => {
+    logger.warn('[auth-store] Failed to clear account state at a session end beside another account')
+  })
 }
 
 /** Stores note text only in this page before a 401 signs it out; false when any of it was not stored. */

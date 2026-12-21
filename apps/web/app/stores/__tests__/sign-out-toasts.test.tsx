@@ -92,23 +92,33 @@ it('does not show the departing account\'s toast to the next account signed in i
   expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
   // Sign-out leaves for /login by a client-side route change, not a page load.
   expect(router.replace).toHaveBeenCalledWith('/login?returnTo=%2Fnotes')
-  // Signed out, the stack is gone from the page; the store is not.
+  // Signed out, the stack is gone from the page.
   expect(document.querySelector('[data-toast-stack]')).toBeNull()
-  console.info(`[N362 trigger] sign-out complete, user=${String(useAuthStore.getState().user)}, toasts held=${JSON.stringify(held())}`)
 
   // The toast's own 5 s timer went with its element, so time on the sign-in page removes nothing.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   await act(() => vi.advanceTimersByTimeAsync(60_000))
   vi.useRealTimers()
-  console.info(`[N362 trigger] 60 s later, before the next sign-in, toasts held=${JSON.stringify(held())}`)
 
   await act(() => useAuthStore.getState().login(userB.email, 'synthetic-password'))
   expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true })
   expect(etebaseLogIn.mock.calls.map(call => call[0])).toEqual([userB.email])
-  const session = await secureGet('etebase_session')
-  expect(session).toBe(SESSION_B)
-  console.info(`[N362 trigger] next account signed in, stored session=${session}, toast stack text=${JSON.stringify(shown())}`)
+  expect(await secureGet('etebase_session')).toBe(SESSION_B)
 
+  expect(held()).not.toContain(CONFLICT_TOAST)
+  expect(shown()).not.toContain(TITLE_A)
+})
+
+it('clears a toast raised after sign-out before the next account is shown', async () => {
+  renderWithIntl(<ProtectedRoute><ToastContainer /></ProtectedRoute>)
+  await act(() => useAuthStore.getState().logout())
+  expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+  // Late work of the departing account, after the sign-out's own reset.
+  act(() => showErrorToast(CONFLICT_TOAST))
+  expect(held()).toContain(CONFLICT_TOAST)
+
+  await act(() => useAuthStore.getState().login(userB.email, 'synthetic-password'))
+  expect(await secureGet('etebase_session')).toBe(SESSION_B)
   expect(held()).not.toContain(CONFLICT_TOAST)
   expect(shown()).not.toContain(TITLE_A)
 })

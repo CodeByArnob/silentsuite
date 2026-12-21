@@ -187,6 +187,7 @@ describe('invitation collection types', () => {
   const calendarContent = () => msgpackEncode({ encryptionKey: new Uint8Array(32).fill(5), collectionType: COLLECTION_TYPE_CALENDAR });
   it.each([
     ['no padding', () => calendarContent()],
+    ['a final byte that is not the padding byte', () => Uint8Array.from([...calendarContent(), 1])],
     ['a byte after the padding', () => Uint8Array.from([...padded(calendarContent(), 2), 1])],
     ['only zero bytes', () => new Uint8Array(16)],
     ['no content', () => new Uint8Array(0)],

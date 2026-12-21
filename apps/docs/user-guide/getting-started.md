@@ -5,9 +5,9 @@ Set up SilentSuite and start syncing your calendar, contacts, tasks, and notes w
 ## 1. Create an Account
 
 1. Go to [app.silentsuite.io](https://app.silentsuite.io).
-2. Click **Sign Up**, then enter your email and choose a strong password.
-3. Verify your email — hosted signup pauses while SilentSuite emails you a verification link. Open the link within 15 minutes. If you open it on another device or browser, enter your email address once when asked. The plan step stays locked until the link is opened, and your password is not saved while you wait.
-4. Re-enter your password, then choose your plan. New hosted billing is annual only: Early Adopter access is €36 annually (€3 per month, billed annually), while future Standard access is €48 annually (€4 per month, billed annually). Choose a 7-day no-card trial with no automatic charge or a 30-day card-backed trial. Billing shows the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting is free with every feature unlocked and skips the verification and billing steps entirely.
+2. Click **Sign Up** and enter your email address.
+3. Open the verification link in your email within 15 minutes. If you open it on another device or in another browser, enter your email address again when prompted.
+4. Choose a strong password, then choose your plan. New hosted billing is annual only: Early Adopter access is €36 annually (€3 per month, billed annually), while future Standard access is €48 annually (€4 per month, billed annually). Choose a 7-day no-card trial with no automatic charge or a 30-day card-backed trial. Billing shows the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting is free with every feature unlocked and skips the verification and billing steps entirely.
 
 Self-hosting your own server? Expand **Advanced Settings** on the signup page and enter your server URL before submitting. See the [Self-Hosting guide](/self-hosting/) for the server side.
 

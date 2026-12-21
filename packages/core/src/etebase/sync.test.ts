@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { SyncEngine, SyncPageDeferred } from './sync.js';
+import { SyncEngine, SyncListingTooLargeError, SyncPageDeferred } from './sync.js';
 import type { SyncStatus, SyncChangeEvent, SyncEngineOptions } from './types.js';
 import { COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_TASKS } from './constants.js';
 
@@ -426,6 +426,30 @@ describe('SyncEngine', () => {
     expect(peak).toBe(4);
     expect(mockItemManager.list).toHaveBeenCalledTimes(12);
     expect(applied).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR);
+    engine.stop();
+  });
+
+  it('abandons a listing that reaches maxListPages before anything of it is applied', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: 'metadata' });
+    let page = 0;
+    mockItemManager.list.mockImplementation(async () => createMockListResponse([createMockItem(`item-${page}`)], `cursor-${++page}`, false));
+    const apply = vi.fn(async () => ({ check: vi.fn(), publish: vi.fn() }));
+    const accepted = vi.fn();
+    const observeStage = vi.fn();
+    const engine = new SyncEngine(defaultOptions({ maxListPages: 3 }), undefined, {
+      begin: () => apply, accepted, observeStage, owns: () => true,
+    });
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+    engine.setStoken('col-1', 'kept-cursor');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    // The third page still says "not done": a fourth would be needed, so nothing is applied.
+    expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+    expect(apply).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
+    expect(engine.getStoken('col-1')).toBe('kept-cursor');
+    expect(observeStage).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR, 'download', false, expect.any(Number), expect.any(SyncListingTooLargeError));
     engine.stop();
   });
 

@@ -337,6 +337,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
           <>
             <SettingsGroup title={t('androidHome')}>
               <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
+              {account?.useWebHome && account.backgroundRefresh !== undefined && (
+                <Toggle label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+              )}
               {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
             </SettingsGroup>
             {account?.useWebHome && reminders === null && (

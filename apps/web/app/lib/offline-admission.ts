@@ -168,7 +168,10 @@ export async function canOfferOfflineCopy() {
 
 // Called only after normal authentication. This grants no sync or edit rights.
 // Only explicit opt-in and recovery of that same account may create a key.
-export async function admitOfflineCopy(enable = false) {
+// `verifyOnly` (the Android Background refresh) admits only a copy whose key, opt-in and
+// generation already match and changes nothing otherwise: no key, no rebuild, no deletion, no
+// name migration. The open app repairs or discards a copy as today; a run never does (B1, B9).
+export async function admitOfflineCopy(enable = false, verifyOnly = false) {
   const device = deviceContext()
   if (!device) return null
   const { owner, server, accountFingerprint } = device
@@ -177,6 +180,7 @@ export async function admitOfflineCopy(enable = false) {
   try {
     if (!eligible()) return null
     const marker = offlineGeneration()
+    if (verifyOnly && (enable || !marker || marker.startsWith('deleting:') || marker.startsWith('rebuild:'))) return null
     if (marker?.startsWith('deleting:')) {
       await removeReplica(marker.slice('deleting:'.length), eligible)
       return null
@@ -236,10 +240,12 @@ export async function admitOfflineCopy(enable = false) {
         }
         return names
       },
-    } : undefined, device.androidBinding ?? undefined)
+    } : undefined, device.androidBinding ?? undefined, verifyOnly)
     if (!entry || !current()) return null
     admitted = true
     const access = records(entry, current, accountFingerprint)
+    // The refresh document shows nothing, so it neither moves nor publishes the private names.
+    if (verifyOnly) return { ...access, disable: async () => false }
     for (const name of NAME_STORE_KEYS) {
       if (!current()) return null
       localStorage.removeItem(name)

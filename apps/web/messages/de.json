@@ -566,6 +566,7 @@
     "birthdaysCalendar": "Geburtstagskalender",
     "birthdaysUnavailable": "Die Einstellung für den Geburtstagskalender ist nicht verfügbar.",
     "widgets": "Startbildschirm-Widgets",
+    "backgroundRefresh": "Hintergrundaktualisierung",
     "widgetsUnavailable": "Widgets benötigen die Kalendersynchronisierung mit Android und die Kalenderberechtigung.",
     "account": "Konto",
     "switchAccount": "Android-Konto wechseln",

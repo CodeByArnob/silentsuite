@@ -132,6 +132,10 @@ internal class AndroidCurrentAccountSignOut(
 
     override fun clearStatus(main: ExactAccountIdentity) = runCatching { statusCleanup.clear(main) }.getOrDefault(false)
 
+    override fun stopBackgroundRefresh() {
+        io.silentsuite.sync.ui.webapp.BackgroundRefresh.set(context.applicationContext, false)
+    }
+
     private fun pendingNotes(main: ExactAccountIdentity) =
         PendingNotesStore.forIdentity(context, main.type, main.name, main.creationId)
 

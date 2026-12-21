@@ -566,6 +566,7 @@
     "birthdaysCalendar": "Birthdays calendar",
     "birthdaysUnavailable": "Birthdays state is unavailable.",
     "widgets": "Home screen widgets",
+    "backgroundRefresh": "Background refresh",
     "widgetsUnavailable": "Widgets require Calendar sync to Android and calendar permission.",
     "account": "Account",
     "switchAccount": "Switch Android account",

@@ -47,6 +47,7 @@ class DeviceSignOutCoordinatorTest {
         override fun mainGenerationAbsent(main: ExactAccountIdentity) = !present
         override fun clearCache(main: ExactAccountIdentity) = true.also { log += "cache" }
         override fun clearStatus(main: ExactAccountIdentity) = true.also { log += "status" }
+        override fun stopBackgroundRefresh() { log += "refresh" }
         override fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?) =
             ActiveAccountReconciliation(true, null).also { log += "active" }
         override fun removeAndVerifyChildren(snapshot: CurrentAccountSignOutSnapshot, callback: (Boolean) -> Unit) {
@@ -158,7 +159,7 @@ class DeviceSignOutCoordinatorTest {
         c.confirmDevice(main, nothing, emptySet())
         c.begin()
         assertEquals(listOf("marker", "cancel", "cancel", "keys", "markerNotes", "notesClear", "remove", "departing", "sessions",
-            "profile", "reminders", "cache", "status", "active", "children", "markerDelete"), fake.log)
+            "profile", "reminders", "refresh", "cache", "status", "active", "children", "markerDelete"), fake.log)
         assertEquals(CurrentAccountSignOutState.Complete(null, sessionsUnverified = false), c.state)
     }
 
@@ -178,6 +179,7 @@ class DeviceSignOutCoordinatorTest {
         assertEquals(CurrentAccountSignOutState.ChangesFound, c.state)
         assertFalse("notesClear" in fake.log)
         assertFalse("remove" in fake.log)
+        assertFalse("a sign-out that asks again keeps Background refresh", "refresh" in fake.log)
         assertTrue("markerDelete" in fake.log)
     }
 
@@ -214,7 +216,7 @@ class DeviceSignOutCoordinatorTest {
         c.begin()
         val failed = c.state as CurrentAccountSignOutState.RemovalFailed
         assertTrue(failed.notesCleared)
-        for (step in listOf("sessions", "profile", "cache", "status", "active", "children")) assertFalse(step in fake.log)
+        for (step in listOf("sessions", "profile", "refresh", "cache", "status", "active", "children")) assertFalse(step in fake.log)
         // Retry without a new tap asks again; it never reaches cleanup while the account exists.
         fake.log.clear()
         c.begin()

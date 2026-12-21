@@ -114,6 +114,11 @@ const sources = [
     ...page('fixture sync probe', '<script src="/sync-probe.js"></script>\n') },
   { urlPath: '/sync-probe.js', extension: '.js', contentType: 'text/javascript',
     content: readFileSync(path.join(here, 'sync-probe.js')) },
+  // Only the headless Background refresh host may load this page; the visible screen answers "not found".
+  { urlPath: '/background-refresh/', extension: '.html', contentType: 'text/html',
+    ...page('fixture background refresh', '<script src="/background-refresh.js"></script>\n') },
+  { urlPath: '/background-refresh.js', extension: '.js', contentType: 'text/javascript',
+    content: readFileSync(path.join(here, 'background-refresh.js')) },
   { urlPath: '/404.html', extension: '.html', contentType: 'text/html', ...page('fixture not found') },
   { urlPath: '/probe.js', extension: '.js', contentType: 'text/javascript', content: readFileSync(path.join(here, 'probe.js')) },
   { urlPath: '/overlay-back.js', extension: '.js', contentType: 'text/javascript', content: await buildOverlayFixture() },

@@ -577,6 +577,9 @@ internal class WebSettingsActions(
                                     SystemSyncPolicy.Result.UNAVAILABLE, SystemSyncPolicy.Result.STALE -> false
                                 }
                             }
+                            // Background refresh follows the account's interval: a job for the new one
+                            // now, or none for manual sync, not only at the next home resume.
+                            if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
                             if (allowed()) done(confirmed)
                         }
                         return
@@ -586,21 +589,26 @@ internal class WebSettingsActions(
                         .filter { settings.getSyncInterval(it) != null }
                     if (authorities.isEmpty()) unavailable()
                     else {
-                        done(authorities.all { authority ->
+                        val confirmed = authorities.all { authority ->
                             if (!allowed()) false
                             else {
                                 if (settings.getSyncInterval(authority) != seconds)
                                     settings.setSyncInterval(authority, seconds)
                                 settings.getSyncInterval(authority) == seconds
                             }
-                        })
+                        }
+                        if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
+                        done(confirmed)
                     }
                 }
                 WebSettingsProtocol.Operation.setSyncWifiOnly -> {
                     val settings = AccountSettings(activity, account)
                     settings.setSyncWiFiOnly(request.enabled)
+                    BackgroundRefresh.schedule(activity.applicationContext)
                     done(settings.syncWifiOnly == request.enabled)
                 }
+                WebSettingsProtocol.Operation.setBackgroundRefresh ->
+                    done(BackgroundRefresh.set(activity.applicationContext, request.enabled))
                 WebSettingsProtocol.Operation.clearLegacyWifiNetwork -> {
                     val settings = AccountSettings(activity, account)
                     val before = settings.syncWifiOnlySSID
@@ -818,6 +826,7 @@ internal class WebSettingsActions(
             }
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
+            .put("backgroundRefresh", BackgroundRefresh.enabled(activity))
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)

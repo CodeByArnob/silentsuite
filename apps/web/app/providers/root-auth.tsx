@@ -10,11 +10,13 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 export const ANDROID_SETUP_PATH = '/setup/'
 // The background sync probe gets its session from the Android host only and shows nothing.
 export const ANDROID_SYNC_PROBE_PATH = '/sync-probe/'
+// Background refresh, likewise: its headless host hands it the session and it shows nothing.
+export const ANDROID_BACKGROUND_REFRESH_PATH = '/background-refresh/'
 
 export function RootAuth({ children }: { children: React.ReactNode }) {
   const path = usePathname()
   const page = path?.replace(/\/?$/, '/')
-  if (isAndroidBundle && (page === ANDROID_SETUP_PATH || page === ANDROID_SYNC_PROBE_PATH)) return <>{children}</>
+  if (isAndroidBundle && (page === ANDROID_SETUP_PATH || page === ANDROID_SYNC_PROBE_PATH || page === ANDROID_BACKGROUND_REFRESH_PATH)) return <>{children}</>
   return (
     <AuthProvider>
       {children}

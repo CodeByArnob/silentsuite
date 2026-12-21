@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.job.JobScheduler
 import android.content.Context
 import android.content.DialogInterface
 import android.os.Build
@@ -32,6 +33,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.AccountAuthenticatorService
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.webapp.BackgroundRefresh
 import io.silentsuite.sync.utils.AndroidCompat
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
@@ -269,9 +271,15 @@ class AccountDrawerSignOutRuntimeTest {
                     completed.countDown()
                 }
             }
+            // Background refresh was on: the sign-out turns it off and leaves no job for the next sign-in.
+            assertTrue(BackgroundRefresh.set(target.context, true))
             coordinator.begin()
             assertTrue("sign-out did not complete", completed.await(15, TimeUnit.SECONDS))
             assertEquals(expectedReplacement, (finalState as CurrentAccountSignOutState.Complete).replacement)
+            assertFalse("FEATURE: sign-out turns Background refresh off", BackgroundRefresh.enabled(target.context))
+            assertNull("FEATURE: sign-out leaves no Background refresh job",
+                target.context.getSystemService(JobScheduler::class.java)!!.allPendingJobs
+                    .firstOrNull { it.id == BackgroundRefresh.JOB_ID })
             assertFalse(target.account in target.manager.getAccountsByType(target.account.type))
             assertFalse(child in target.manager.getAccountsByType(child.type))
             // Recreate the same exact generation temporarily. Any uncleared status would now be
@@ -286,6 +294,7 @@ class AccountDrawerSignOutRuntimeTest {
                 ActiveAccountManager.getActiveAccount(target.context),
             )
         } finally {
+            BackgroundRefresh.set(target.context, false)
             removeAccountAndWait(target.manager, child)
             sibling.close()
             target.close()

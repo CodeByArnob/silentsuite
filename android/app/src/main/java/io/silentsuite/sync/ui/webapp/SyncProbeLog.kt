@@ -15,7 +15,8 @@ internal class SyncProbeLog(private val file: File) {
     /** [next]: the collection a capped run stopped at, where the next run starts. */
     data class State(val cursors: Map<String, String>, val runs: List<Run>, val next: String? = null)
 
-    private val CODE = Regex("[a-z_]{1,16}")
+    // Room for every fixed code, the longest being Background refresh's "membership_changed" (18).
+    private val CODE = Regex("[a-z_]{1,24}")
 
     fun read(row: ExactAccountIdentity): State = runCatching {
         val lines = file.readLines()

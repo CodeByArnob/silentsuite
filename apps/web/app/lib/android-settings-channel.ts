@@ -67,6 +67,7 @@ export interface AndroidSettingsArgs {
   setNotesSyncNowNetwork: { policy: NotesNetwork }
   setBirthdaysEnabled: { enabled: boolean }
   setWidgetsEnabled: { enabled: boolean }
+  setBackgroundRefresh: { enabled: boolean }
   setSystemSync: { type: Integration; mode: IntegrationMode }
   openIntegrationPermissions: { type: Integration }
   setSyncInterval: { seconds: SyncInterval }
@@ -171,6 +172,7 @@ export const androidSettingsReadResults = {
     notesAutomaticNetwork: z.enum(notesNetworkPolicies),
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),
     widgetsEnabled: z.boolean(),
+    backgroundRefresh: z.boolean().optional(),
     calendarWidgetsAvailable: z.boolean(),
     repairs: z.object({
       unreadable: z.boolean(),

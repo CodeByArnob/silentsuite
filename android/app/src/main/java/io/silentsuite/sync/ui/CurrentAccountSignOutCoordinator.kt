@@ -153,6 +153,11 @@ internal class CurrentAccountSignOutCoordinator(
         fun departingOutcomeNow(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.peekOutcome(main)
         /** After completion, without blocking: tells the user once if the outcome still unknown is not an end. */
         fun announceLateOutcome(main: ExactAccountIdentity) = Unit
+        /**
+         * After the row is gone: turns the device-wide Background refresh switch off and cancels its job, so a
+         * later sign-in starts with it off (Experimental, off by default). Never fails the sign-out.
+         */
+        fun stopBackgroundRefresh() = Unit
         fun clearCache(main: ExactAccountIdentity): Boolean
         fun clearStatus(main: ExactAccountIdentity): Boolean
         fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?): ActiveAccountReconciliation
@@ -432,6 +437,7 @@ internal class CurrentAccountSignOutCoordinator(
     }
 
     private fun essentialCleanup(captured: CurrentAccountSignOutSnapshot) {
+        runCatching { seams.stopBackgroundRefresh() }
         val replacement = AccountSwitcherPolicy.replacement(captured.main, captured.eligibleSiblings)
         val essentialCleanup = runCatching {
             if (!seams.clearCache(captured.main) || !seams.clearStatus(captured.main)) null

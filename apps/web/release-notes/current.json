@@ -7,7 +7,6 @@
       "On phones, messages appear above the navigation bar."
     ],
     "experimental": [
-      { "text": "Add a second sign-in step with an authenticator app.", "href": "/settings/experimental#enable-2fa-settings" },
       { "text": "Share several calendars, task lists, address books or notebooks at once. Choose read-only access to prevent edits.", "href": "/settings/experimental#external-calendar-sharing" },
       { "text": "Create a note directly from a notebook in the sidebar.", "href": "/settings/experimental#enable-notes" }
     ]
@@ -19,7 +18,6 @@
       "Sul telefono i messaggi appaiono sopra la barra di navigazione."
     ],
     "experimental": [
-      { "text": "Aggiungi un secondo passaggio all’accesso con un’app di autenticazione.", "href": "/settings/experimental#enable-2fa-settings" },
       { "text": "Condividi più calendari, elenchi di attività, rubriche o blocchi appunti insieme. Puoi consentire la sola lettura.", "href": "/settings/experimental#external-calendar-sharing" },
       { "text": "Crea una nota direttamente da un blocco appunti nella barra laterale.", "href": "/settings/experimental#enable-notes" }
     ]
@@ -31,7 +29,6 @@
       "Auf dem Smartphone erscheinen Meldungen über der Navigationsleiste."
     ],
     "experimental": [
-      { "text": "Ergänze die Anmeldung um einen zweiten Schritt mit einer Authenticator-App.", "href": "/settings/experimental#enable-2fa-settings" },
       { "text": "Teile mehrere Kalender, Aufgabenlisten, Adressbücher oder Notizbücher auf einmal. Du kannst auch nur Leserechte vergeben.", "href": "/settings/experimental#external-calendar-sharing" },
       { "text": "Erstelle eine Notiz direkt über ein Notizbuch in der Seitenleiste.", "href": "/settings/experimental#enable-notes" }
     ]

@@ -1,0 +1,538 @@
+// @vitest-environment node
+// The pinned Etebase SDK and libsodium reject byte arrays from the jsdom realm, so this file runs in
+// node like the web744 suites.
+import 'fake-indexeddb/auto'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay, type QueueEntry } from '@/app/lib/offline-queue'
+import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
+import { serializeCalendarEvent, type CalendarEvent } from '@silentsuite/core'
+
+// Set before any module reads it (the sync store captures it at load); restored after the file.
+const onLineDescriptor = vi.hoisted(() => {
+  const original = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')
+  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+  return original
+})
+afterAll(() => {
+  if (onLineDescriptor) Object.defineProperty(globalThis.navigator, 'onLine', onLineDescriptor)
+  else delete (globalThis.navigator as any).onLine
+})
+
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => toastMock)
+vi.mock('@/app/stores/use-label-suggestions-store', () => ({
+  useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
+}))
+
+import { useEtebaseStore } from '../use-etebase-store'
+import { markNoteObligation, resetNoteLifecycle, useNoteStore } from '../use-note-store'
+import { useNotebookStore } from '../use-notebook-store'
+import { useCalendarStore } from '../use-calendar-store'
+import { useSyncStore } from '../use-sync-store'
+import { useAuthStore } from '../use-auth-store'
+import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
+import {
+  EtebaseRequest,
+  FINGERPRINT,
+  ReferenceServer,
+  deleteDatabase,
+  installNoteAccount,
+  makeSavedNote,
+  queueGuard,
+  respond,
+} from './web744-sdk-fixture'
+
+/**
+ * A move creates the copy in the target and then deletes the source. When the server applies
+ * that delete but its answer is lost (a 5xx from a proxy), the move keeps the copy and queues the
+ * source delete, as an offline move does; only a definite refusal takes the copy back. Synthetic
+ * data only.
+ */
+
+vi.setConfig({ testTimeout: 20_000 })
+
+const BASE_TITLE = 'Base title'
+const BASE_BODY = 'BASE BODY R0'
+const NOTE_MOVE_FAILED = 'Failed to move note. Please try again.'
+const NOTE_MOVE_UNCONFIRMED = 'Move not confirmed: the note may now be in both notebooks. Check after the next sync before you move it again.'
+
+/** What the server holds for one item: its text, 'deleted' for a tombstone, or 'absent'. */
+async function serverState(account: any, collection: any, uid: string): Promise<string> {
+  const response = await account.getCollectionManager().getItemManager(collection).list()
+  const found = response.data.find((candidate: any) => candidate.uid === uid)
+  if (!found) return 'absent'
+  if (found.isDeleted) return 'deleted'
+  return new TextDecoder().decode(await found.getContent())
+}
+
+async function liveTexts(account: any, collection: any): Promise<string[]> {
+  const response = await account.getCollectionManager().getItemManager(collection).list()
+  const live = response.data.filter((candidate: any) => !candidate.isDeleted)
+  return Promise.all(live.map(async (candidate: any) => new TextDecoder().decode(await candidate.getContent())))
+}
+
+/** Another device deletes the item at the revision it holds. */
+async function peerDeletes(account: any, collection: any, item: any) {
+  const peer = item._clone()
+  peer.delete()
+  await account.getCollectionManager().getItemManager(collection).transaction([peer])
+}
+
+async function peerWrites(account: any, collection: any, item: any, body: string) {
+  const peer = item._clone()
+  await peer.setContent(body)
+  await account.getCollectionManager().getItemManager(collection).transaction([peer])
+}
+
+/** A request path as the fixture matches it: no leading or trailing slash. */
+const requestPath = (url: string) => new URL(url).pathname.split('/').filter(Boolean).map(decodeURIComponent).join('/')
+
+const isWriteTo = (collection: any) => (method: string, path: string) => (
+  method === 'post' && path.includes(collection.uid) && (path.endsWith('item/transaction') || path.endsWith('item/batch'))
+)
+
+const queued = (entries: QueueEntry[]) => entries.map((entry) => [entry.type, entry.collectionUid, entry.itemUid, entry.expectedEtag])
+
+function calendarEvent(calendarId: string, title = 'Planning'): CalendarEvent {
+  return {
+    id: 'event-n434',
+    uid: 'vevent-n434',
+    title,
+    description: '',
+    location: '',
+    startDate: new Date('2026-06-01T09:00:00Z'),
+    endDate: new Date('2026-06-01T09:30:00Z'),
+    allDay: false,
+    recurrenceRule: null,
+    exceptions: [],
+    alarms: [],
+    calendarId,
+    created: new Date('2026-06-01T08:00:00Z'),
+    updated: new Date('2026-06-01T08:00:00Z'),
+  } as CalendarEvent
+}
+
+describe('a move whose answer is lost keeps the copy', () => {
+  const originalRequest = EtebaseRequest.default
+  const originalReplay = useSyncStore.getState().replayOfflineQueue
+  let server: ReferenceServer
+  let replayRuns: Promise<number>[]
+  let queuedAtReplay: QueueEntry[][]
+
+  beforeEach(async () => {
+    await resetOfflineQueue()
+    await resetDataCache()
+    await deleteDatabase('silentsuite-offline-queue')
+    await deleteDatabase('silentsuite-data-cache')
+    resetNoteLifecycle()
+    toastMock.showErrorToast.mockReset()
+    server = new ReferenceServer()
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+    useAuthStore.setState({ canWrite: () => true } as any)
+    // Every queue replay a move starts is recorded with the queue it starts from.
+    replayRuns = []
+    queuedAtReplay = []
+    useSyncStore.setState({
+      replayOfflineQueue: () => {
+        const run = getAll(queueGuard()).then((entries) => {
+          queuedAtReplay.push(entries)
+          return originalReplay()
+        })
+        replayRuns.push(run)
+        return run
+      },
+    })
+  })
+
+  afterEach(async () => {
+    await Promise.allSettled(replayRuns)
+    useSyncStore.setState({ replayOfflineQueue: originalReplay })
+    EtebaseRequest.default = originalRequest
+    resetNoteLifecycle()
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useNoteStore.setState({ notes: [] })
+    useCalendarStore.setState({ events: [] })
+    useBirthdayMarkerStore.setState({ snapshot: null } as any)
+  })
+
+  /** One replay started by the move, finished. */
+  async function startedReplay() {
+    await vi.waitFor(() => expect(replayRuns).toHaveLength(1))
+    await Promise.all(replayRuns)
+  }
+
+  async function replayAll() {
+    const guard = queueGuard()
+    await replay((entry, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(entry, guard, checkpoint), guard)
+  }
+
+  /**
+   * The first write to `collection` (a transaction or a batch) is answered with `status`. With
+   * `applied`, the server applies it first, as when a proxy loses the server's answer.
+   */
+  function answerFirstWrite(collection: any, status: number, applied: boolean): string[] {
+    const sent: string[] = []
+    const matches = isWriteTo(collection)
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      if (sent.length === 0 && matches(method, requestPath(url))) {
+        sent.push(applied ? `applied ${(await server.handle(url, options)).status}` : 'not applied')
+        return respond(status, { detail: `Answer ${status}` })
+      }
+      return server.handle(url, options)
+    }
+    return sent
+  }
+
+  function answerNormally() {
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+  }
+
+  async function shownNote() {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    server.seed(collection, [item])
+    installNoteAccount(account, collection, item)
+    useNotebookStore.setState({ lists: [{ id: collection.uid, name: 'Notebook', color: '#fff', visible: true, accessLevel: 2 }] } as any)
+    const at = new Date(1000)
+    useNoteStore.setState({
+      notes: [{ id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: item.etag }],
+    } as any)
+    const target = await account.getCollectionManager().create('etebase.md.note', { name: 'Target', mtime: 1 }, '')
+    target.encryptedCollection.__markSaved()
+    server.seed(target, [])
+    const { collections } = useEtebaseStore.getState()
+    useEtebaseStore.setState({ collections: { ...collections, notes: [...collections.notes, target] } } as any)
+    useNotebookStore.setState((state: any) => ({ lists: [...state.lists, { id: target.uid, name: 'Target', color: '#fff', visible: true, accessLevel: 2 }] }))
+    return { account, collection, item, target }
+  }
+
+  async function shownEvent() {
+    const { account } = await makeSavedNote('unused', '')
+    const collectionManager = account.getCollectionManager()
+    const source = await collectionManager.create('etebase.vevent', { name: 'Calendar', mtime: 1 }, '')
+    source.encryptedCollection.__markSaved()
+    const target = await collectionManager.create('etebase.vevent', { name: 'Target calendar', mtime: 1 }, '')
+    target.encryptedCollection.__markSaved()
+    const event = calendarEvent(source.uid)
+    const content = serializeCalendarEvent(event)
+    const item = await collectionManager.getItemManager(source).create({ mtime: 1 }, content)
+    item.encryptedItem.__markSaved()
+    server.seed(source, [item])
+    server.seed(target, [])
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useEtebaseStore.setState({
+      account,
+      accountFingerprint: FINGERPRINT,
+      collections: { calendar: [source, target], tasks: [], contacts: [], notes: [], preferences: [] },
+      itemCache: new Map([[item.uid, item]]),
+      itemTypeMap: new Map([[item.uid, 'calendar']]),
+      itemCollectionMap: new Map([[item.uid, source.uid]]),
+      domainLoadState: { calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded', preferences: 'unknown' },
+      isInitialized: true,
+      syncEngine: null,
+    } as any)
+    // Neither calendar is a Birthdays calendar: its markers were read for this account.
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: FINGERPRINT, activeIds: [], retiredIds: [] } } as any)
+    useCalendarStore.setState({ events: [{ ...event, id: item.uid }] })
+    return { account, source, target, item, event, content }
+  }
+
+  describe('note moves', () => {
+    /**
+     * moveItem used to take the copy back at its own revision after any error that was not
+     * offline, so a source delete applied on the server left the note in neither notebook.
+     */
+    it.each([502, 500, 504])('keeps the note in the target when the source delete lands but answers %i, and finishes the move at once', async (status) => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, status, true)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      // Precondition: the source delete reached the server and was applied there.
+      expect(sourceWrites).toEqual(['applied 200'])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      // The note's text is still live, in the target notebook.
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(moved).not.toBeNull()
+      expect(useNoteStore.getState().notes.map((note) => [note.id, note.notebookId])).toEqual([[moved, target.uid]])
+      // The source delete was queued at the revision the move was authorized at and sent at once;
+      // replay finds it already deleted and records it as done, with no toast.
+      await startedReplay()
+      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it.each([503, 500])('keeps the copy when the source delete answers %i without landing, and deletes the source at once', async (status) => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, status, false)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(moved).not.toBeNull()
+      // No reconnect and no replay of the test's own: the move sends the queued delete itself.
+      await startedReplay()
+      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    // A 409 (a source changed after the move was authorized) is web744-destructive.test.ts's own test.
+    it.each([403, 404])('takes the copy back when the source delete is refused with %i', async (status) => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, status, false)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(moved).toBeNull()
+      expect(await liveTexts(account, target)).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_FAILED]])
+    })
+
+    it.each([
+      [502, true],
+      [502, false],
+      [500, true],
+    ])('an obligated note whose source delete answers %i (applied: %s) keeps both, queues nothing and says so', async (status, applied) => {
+      const { account, collection, item, target } = await shownNote()
+      // An owed reconciliation (#744 section 5): its source delete may never be queued.
+      markNoteObligation(item.uid)
+      const sourceWrites = answerFirstWrite(collection, status, applied)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(sourceWrites).toEqual([applied ? 'applied 200' : 'not applied'])
+      // The copy is not taken back: a duplicate is possible here, a loss is not.
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(await serverState(account, collection, item.uid)).toBe(applied ? 'deleted' : BASE_BODY)
+      expect(moved).toBeNull()
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
+    })
+
+    it.each([
+      ['a 502 that did not land', 'server'],
+      ['a network error', 'offline'],
+    ])('a full disk while queuing the source delete after %s keeps both and says so', async (_label, answer) => {
+      const { account, collection, item, target } = await shownNote()
+      let sourceWrites: string[] = []
+      let sourceDelete: { arrived: Promise<void>; release: (networkFailure: boolean) => void } | null = null
+      if (answer === 'server') sourceWrites = answerFirstWrite(collection, 502, false)
+      else sourceDelete = server.holdNext(isWriteTo(collection))
+      const disk = failCommits('QuotaExceededError', { storeName: 'mutations' })
+
+      try {
+        const moving = useNoteStore.getState().moveNote(item.uid, target.uid)
+        if (sourceDelete) {
+          await sourceDelete.arrived
+          sourceDelete.release(true)
+        }
+        expect(await moving).toBeNull()
+      } finally {
+        disk.restore()
+        answerNormally()
+      }
+
+      // Preconditions: the source delete did not land, and the queue write met the full disk.
+      if (answer === 'server') expect(sourceWrites).toEqual(['not applied'])
+      expect(disk.log.map((failure) => failure.storeNames)).toEqual([['mutations']])
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+    })
+  })
+
+  describe('queued deletes on replay', () => {
+    it('a queued source delete whose source is already deleted replays as done, with no toast', async () => {
+      const { account, collection, item } = await shownNote()
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )).toBe(true)
+      await peerDeletes(account, collection, item)
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      // Found deleted when read, so no delete is sent: a 409 and the read after it are not needed.
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    /** The statuses the server gave to writes to `collection`, in the order they were answered. */
+    function recordWrites(collection: any): number[] {
+      const statuses: number[] = []
+      const matches = isWriteTo(collection)
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const response = await server.handle(url, options)
+        if (matches(String(options?.method ?? 'get').toLowerCase(), requestPath(url))) statuses.push(response.status)
+        return response
+      }
+      return statuses
+    }
+
+    it('a queued conditional delete whose item is deleted after replay read it finishes quietly', async () => {
+      const { account, collection, item } = await shownNote()
+      await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )
+      const statuses = recordWrites(collection)
+      const replayDelete = server.holdNext(isWriteTo(collection))
+
+      const replaying = replayAll()
+      await replayDelete.arrived
+      // Another device's delete (or this move's own, answered late) lands between replay's read and its delete.
+      await peerDeletes(account, collection, item)
+      replayDelete.release(false)
+      await replaying
+
+      // Precondition: the peer delete landed and replay's own delete was answered 409.
+      expect(statuses).toEqual([200, 409])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('a queued conditional delete whose item changed after replay read it still says it was restored', async () => {
+      const { account, collection, item } = await shownNote()
+      await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )
+      const statuses = recordWrites(collection)
+      const replayDelete = server.holdNext(isWriteTo(collection))
+
+      const replaying = replayAll()
+      await replayDelete.arrived
+      await peerWrites(account, collection, item, 'NEWER PEER BODY')
+      replayDelete.release(false)
+      await replaying
+
+      expect(statuses).toEqual([200, 409])
+      expect(await serverState(account, collection, item.uid)).toBe('NEWER PEER BODY')
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[`Couldn't delete "${BASE_TITLE}" because it changed after you deleted it. It's been restored.`]])
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+  })
+
+  describe('calendar moves', () => {
+    async function liveEventCount(account: any, collection: any): Promise<number> {
+      return (await liveTexts(account, collection)).length
+    }
+
+    it('a single event move whose source delete lands but answers 502 keeps the event in the new calendar and sends the delete at once', async () => {
+      const { account, source, target, item } = await shownEvent()
+      const sourceWrites = answerFirstWrite(source, 502, true)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['applied 200'])
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      // The new copy stays: before, it was deleted and the event was in neither calendar.
+      expect(await liveEventCount(account, target)).toBe(1)
+      const [shown] = useCalendarStore.getState().events
+      expect([shown?.calendarId, shown?.id === item.uid]).toEqual([target.uid, false])
+      await startedReplay()
+      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', source.uid, item.uid, undefined]])
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it('a single event move whose source delete answers 503 without landing deletes the source at once', async () => {
+      const { account, source, target, item } = await shownEvent()
+      const sourceWrites = answerFirstWrite(source, 503, false)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveEventCount(account, target)).toBe(1)
+      await startedReplay()
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it.each([409, 403])('a single event move whose source delete is refused with %i deletes the copy as before', async (status) => {
+      const { account, source, target, item, content } = await shownEvent()
+      const sourceWrites = answerFirstWrite(source, status, false)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveEventCount(account, target)).toBe(0)
+      expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+    })
+
+    // The scoped series move (saveScopedCalendarEdit) calls moveItem with exactly these options.
+    it('the scoped series move keeps its copy when the source delete lands but answers 502', async () => {
+      const { account, source, target, item, content } = await shownEvent()
+      const sourceWrites = answerFirstWrite(source, 502, true)
+      let destinationRevision: string | null = null
+
+      const movedUid = await useEtebaseStore.getState().moveItem('calendar', item.uid, content, target.uid, source.uid, undefined, {
+        sourceRevision: item.etag,
+        offlineAllowed: false,
+        suppressErrorToast: true,
+        onSaved: (etag) => { destinationRevision = etag },
+      })
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['applied 200'])
+      expect(await liveEventCount(account, target)).toBe(1)
+      // Not confirmed: the caller keeps saying "The move could not be confirmed", which stays true.
+      expect([movedUid, destinationRevision]).toEqual([null, null])
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it('an offline single event move queues its source delete at the shown revision, so replay keeps a newer edit', async () => {
+      const { account, source, target, item, event } = await shownEvent()
+      // An offline-copy session whose collections were discovered: deleteProof records revisions.
+      useEtebaseStore.setState({ offlineReplayBlocked: false })
+      const sourceDelete = server.holdNext(isWriteTo(source))
+
+      const saving = useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      await sourceDelete.arrived
+      server.offline = true
+      sourceDelete.release(true)
+      await saving
+      server.offline = false
+
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', source.uid, item.uid, item.etag]])
+      expect(useEtebaseStore.getState().itemCache.get(item.uid)?.isDeleted).toBe(false)
+      const peerContent = serializeCalendarEvent({ ...event, title: 'Peer title' })
+      await peerWrites(account, source, item, peerContent)
+
+      await replayAll()
+
+      expect(await serverState(account, source, item.uid)).toBe(peerContent)
+      expect(await liveEventCount(account, target)).toBe(1)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+  })
+})

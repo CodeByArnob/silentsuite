@@ -314,6 +314,12 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(moved).not.toBeNull()
       expect(queued(queuedAtReplay[0]!)).toEqual([['delete', collection.uid, item.uid, item.etag]])
       expect(offlineToasts).toEqual([])
+      // The move lets go of the note: a delete of it queued later shows the toast.
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )).toBe(true)
+      expect(offlineToasts).toEqual([{ type: 'delete', collectionType: 'notes', itemUid: item.uid }])
     })
 
     it('a source delete that loses its connection still shows the Saved offline toast', async () => {

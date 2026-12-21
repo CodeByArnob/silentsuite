@@ -255,7 +255,7 @@ export function CollectionListItem({
             }}
             aria-label={t('renameNamed', { name })}
             {...(renameWritingAidsOff ? WRITING_AIDS_OFF : {})}
-            className={`-mx-1 w-[calc(100%+0.5rem)] rounded bg-transparent px-1 text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
+            className={`-mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded bg-transparent px-1 py-0.5 text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
               renameInputClassName ? ` ${renameInputClassName}` : ''
             }`}
           />
@@ -291,7 +291,7 @@ export function CollectionListItem({
             aria-describedby={selection && !visible ? hiddenHintId : undefined}
             className={`block min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]${
               // The inset gives the ring room around the name; the matching negative margin keeps the name where it was.
-              selection ? ' -mx-1 rounded px-1 max-md:flex max-md:min-h-[44px] max-md:items-center' : ''
+              selection ? ' -mx-1 -my-0.5 rounded px-1 py-0.5 max-md:flex max-md:min-h-[44px] max-md:items-center' : ''
             }`}
           >
             <span className={`flex min-w-0 items-baseline gap-1.5${selection ? ' w-full' : ''}`}>

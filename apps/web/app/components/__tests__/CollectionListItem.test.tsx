@@ -317,6 +317,8 @@ describe('CollectionListItem with a selection', () => {
     // The inset and the matching negative margin leave the name where it was.
     expect(name.className).toMatch(/(^|\s)px-1(\s|$)/)
     expect(name.className).toMatch(/(^|\s)-mx-1(\s|$)/)
+    expect(name.className).toMatch(/(^|\s)py-0\.5(\s|$)/)
+    expect(name.className).toMatch(/(^|\s)-my-0\.5(\s|$)/)
   })
 
   it('selects on a click of the name, adding with Ctrl or Cmd, and never hides', () => {

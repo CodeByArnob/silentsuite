@@ -175,27 +175,14 @@ describe('NoteMarkdownPreview', () => {
     expect(table.parentElement).toHaveClass('overflow-x-auto')
   })
 
-  it('lets the keyboard reach a table that scrolls sideways, and names it', () => {
-    renderWithIntl(<NoteMarkdownPreview content={'| a | b |\n|---|---|\n| 1 | 2 |'} />)
-
-    // A scroll box with no focusable child cannot be scrolled with the keyboard
-    // unless it is focusable itself. The name is one fixed string: the profile
-    // forbids note text in an attribute.
-    const region = screen.getByRole('region', { name: 'Table, scrolls sideways' })
-    expect(region).toHaveAttribute('tabindex', '0')
-    expect(region).toContainElement(screen.getByRole('table'))
-    expect(region).toHaveClass('overflow-x-auto')
-    // The global focus rule draws its outline outside the box, where an
-    // ancestor's scroll area can clip it, so the box draws an inset one.
-    expect(region).toHaveClass('focus-visible:outline-[rgb(var(--focus-ring))]', 'focus-visible:-outline-offset-2')
-  })
-
-  // jsdom lays nothing out, so a code block's widths are stubbed. `resize` is the callback the
+  // jsdom lays nothing out, so the widths of a box are stubbed. `resize` is the callback the
   // component gave its ResizeObserver, to be called after the widths change.
-  describe('a code block that scrolls sideways', () => {
+  describe('a box that scrolls sideways', () => {
     const widths = { scroll: 0, client: 0 }
     let resize: (() => void) | null = null
     let disconnected = 0
+    let observed: Element[] = []
+    const tableBody = '| a | b |\n|---|---|\n| 1 | 2 |'
     const body = ['```', `const long = "${'x'.repeat(200)}"`, '```'].join('\n')
     const setWidths = (scroll: number, client: number) => { widths.scroll = scroll; widths.client = client }
     const block = () => document.querySelector('pre') as HTMLElement
@@ -203,12 +190,13 @@ describe('NoteMarkdownPreview', () => {
     beforeEach(() => {
       resize = null
       disconnected = 0
+      observed = []
       setWidths(0, 0)
       Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => widths.scroll })
       Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => widths.client })
       vi.stubGlobal('ResizeObserver', class {
         constructor(callback: () => void) { resize = callback }
-        observe() {}
+        observe(element: Element) { observed.push(element) }
         unobserve() {}
         disconnect() { disconnected += 1 }
       })
@@ -299,6 +287,91 @@ describe('NoteMarkdownPreview', () => {
       vi.stubGlobal('ResizeObserver', undefined)
       renderWithIntl(<NoteMarkdownPreview content={body} />)
       expect(block()).toHaveAttribute('tabindex', '0')
+    })
+
+    it('makes a table that is wider than its box a named Tab stop with an inset outline', () => {
+      setWidths(900, 540)
+      renderWithIntl(<NoteMarkdownPreview content={tableBody} />)
+
+      // A scroll box with no focusable child cannot be scrolled with the keyboard
+      // unless it is focusable itself. The name is one fixed string: the profile
+      // forbids note text in an attribute.
+      const region = screen.getByRole('region', { name: 'Table, scrolls sideways' })
+      expect(region).toHaveAttribute('tabindex', '0')
+      expect(region).toContainElement(screen.getByRole('table'))
+      expect(region).toHaveClass('overflow-x-auto')
+      // The global focus rule draws its outline outside the box, where an
+      // ancestor's scroll area can clip it, so the box draws an inset one.
+      expect(region).toHaveClass('focus-visible:outline-[rgb(var(--focus-ring))]', 'focus-visible:-outline-offset-2')
+    })
+
+    it('leaves a table that fits out of the Tab order, with no role, name or focus outline', () => {
+      setWidths(540, 540)
+      renderWithIntl(<NoteMarkdownPreview content={tableBody} />)
+
+      const box = screen.getByRole('table').parentElement as HTMLElement
+      expect(box).not.toHaveAttribute('tabindex')
+      expect(box).not.toHaveAttribute('role')
+      expect(box).not.toHaveAttribute('aria-label')
+      expect(box.className).not.toContain('focus-visible')
+      // It still scrolls if it later needs to, and keeps its spacing.
+      expect(box).toHaveClass('overflow-x-auto', 'mb-2')
+      expect(screen.queryByRole('region', { name: 'Table, scrolls sideways' })).toBeNull()
+    })
+
+    it('gives a table the Tab stop as the box is resized, and watches the table inside it', () => {
+      setWidths(540, 540)
+      renderWithIntl(<NoteMarkdownPreview content={tableBody} />)
+      const box = screen.getByRole('table').parentElement as HTMLElement
+      expect(box).not.toHaveAttribute('tabindex')
+      expect(observed).toEqual([box, screen.getByRole('table')])
+
+      setWidths(900, 400)
+      act(() => resize?.())
+      expect(box).toHaveAttribute('tabindex', '0')
+      expect(box).toHaveAttribute('role', 'region')
+      expect(box).toHaveAttribute('aria-label', 'Table, scrolls sideways')
+
+      setWidths(900, 1000)
+      act(() => resize?.())
+      expect(box).not.toHaveAttribute('tabindex')
+      expect(box).not.toHaveAttribute('role')
+      expect(box).not.toHaveAttribute('aria-label')
+    })
+
+    it('keeps a table box in the Tab order while it has focus, so focus never drops to the page', () => {
+      setWidths(900, 540)
+      renderWithIntl(<NoteMarkdownPreview content={tableBody} />)
+      const box = screen.getByRole('table').parentElement as HTMLElement
+      act(() => box.focus())
+      expect(document.activeElement).toBe(box)
+
+      setWidths(540, 540)
+      act(() => resize?.())
+      expect(box).toHaveAttribute('tabindex', '0')
+      expect(document.activeElement).toBe(box)
+
+      act(() => box.blur())
+      expect(box).not.toHaveAttribute('tabindex')
+    })
+
+    it('does not make a table that fits a Tab stop while a link inside it has focus', () => {
+      setWidths(540, 540)
+      renderWithIntl(<NoteMarkdownPreview content={'| site | b |\n|---|---|\n| [home](https://example.com) | 2 |'} />)
+      const box = screen.getByRole('table').parentElement as HTMLElement
+      const link = screen.getByRole('link', { name: 'home' })
+
+      act(() => link.focus())
+      expect(document.activeElement).toBe(link)
+      expect(box).not.toHaveAttribute('tabindex')
+      expect(box).not.toHaveAttribute('role')
+      expect(box).not.toHaveAttribute('aria-label')
+    })
+
+    it('names each table that overflows, and each alone', () => {
+      setWidths(900, 540)
+      renderWithIntl(<NoteMarkdownPreview content={`${tableBody}\n\nbetween\n\n${tableBody}`} />)
+      expect(screen.getAllByRole('region', { name: 'Table, scrolls sideways' })).toHaveLength(2)
     })
 
     it('names an indented block as well, and each block alone', () => {

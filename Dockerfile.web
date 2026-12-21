@@ -38,6 +38,9 @@ ARG NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=false
 ARG NEXT_PUBLIC_SENTRY_DSN=
 # Page-speed ratings on public pages (hosted production only). Default off.
 ARG NEXT_PUBLIC_WEB_VITALS_ENABLED=false
+# Only the hosted web origin has a registered Google callback.
+ARG NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=
+ENV NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID
 # Self-host build mode. With NEXT_PUBLIC_ETEBASE_SERVER_URL set empty, the web app
 # talks to the Etebase server on the browser's own origin.
 ARG NEXT_PUBLIC_SELF_HOSTED=false

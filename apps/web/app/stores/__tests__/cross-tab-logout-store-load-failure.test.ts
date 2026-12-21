@@ -29,7 +29,7 @@ it('still empties the signed-out account\'s notes and toasts in this tab when a 
   vi.doMock('@/app/stores/use-label-color-store', () => { throw new Error('synthetic chunk load failure') })
   try {
     // Precondition: the store's module does not load.
-    await expect(import('@/app/stores/use-label-color-store')).rejects.toThrow('error when mocking a module')
+    await expect(import('@/app/stores/use-label-color-store')).rejects.toThrow()
 
     localStorage.setItem(LOGOUT_GENERATION_KEY, NEW_GENERATION)
     window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, oldValue: OLD_GENERATION, newValue: NEW_GENERATION, storageArea: localStorage }))

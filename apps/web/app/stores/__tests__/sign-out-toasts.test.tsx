@@ -111,6 +111,31 @@ it('does not show the departing account\'s toast to the next account signed in i
   expect(shown()).not.toContain(TITLE_A)
 })
 
+it('empties the toasts at Log out even when an earlier reset in the list fails', async () => {
+  renderWithIntl(<ProtectedRoute><ToastContainer /></ProtectedRoute>)
+  act(() => showErrorToast(CONFLICT_TOAST))
+  expect(held()).toContain(CONFLICT_TOAST)
+  // A full localStorage refuses the synced preferences write that Log out's reset makes before its toast clear.
+  const realSetItem = Storage.prototype.setItem
+  const refused: string[] = []
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === 'silentsuite-preferences') {
+      refused.push(key)
+      throw new DOMException('synthetic full storage', 'QuotaExceededError')
+    }
+    realSetItem.call(this, key, value)
+  })
+  try {
+    await act(() => useAuthStore.getState().logout())
+  } finally {
+    setItem.mockRestore()
+  }
+  expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+  // Precondition: Log out's reset ran into the refused write.
+  expect(refused).not.toEqual([])
+  expect(held()).toEqual([])
+})
+
 it('clears a toast raised after sign-out before the next account is shown', async () => {
   renderWithIntl(<ProtectedRoute><ToastContainer /></ProtectedRoute>)
   await act(() => useAuthStore.getState().logout())

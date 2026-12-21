@@ -1301,15 +1301,29 @@ function accountStoreResets(
 }
 
 /**
+ * Runs the resets in order, false once `current` reports a newer boundary. A reset that throws (a full
+ * localStorage refusing a write) ends the list, but a toast can quote the departing account's note titles
+ * or contact names, so the toasts still go before the error is passed on.
+ */
+function runAccountStoreResets(resets: Array<() => void>, current: () => boolean, run: (reset: () => void) => void): boolean {
+  try {
+    for (const reset of resets) {
+      if (!current()) return false
+      run(reset)
+    }
+    return true
+  } catch (err) {
+    if (current()) clearToasts()
+    throw err
+  }
+}
+
+/**
  * The 'elsewhere' resets, writing neither storage: the saved names are the newer sign-in's. False once
  * `current` reports a newer boundary, which runs its own resets.
  */
 function resetAccountStoresInMemory(stores: Awaited<ReturnType<typeof importAccountStores>>, current: () => boolean): boolean {
-  for (const reset of accountStoreResets(stores, 'elsewhere')) {
-    if (!current()) return false
-    resetNamesInMemory(reset)
-  }
-  return true
+  return runAccountStoreResets(accountStoreResets(stores, 'elsewhere'), current, resetNamesInMemory)
 }
 
 /**
@@ -1352,10 +1366,7 @@ async function resetInMemoryAccountState(
     destroyEtebaseFor(owner, etebase)
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
-    for (const reset of accountStoreResets(stores, reason)) {
-      if (!current()) return false
-      reset()
-    }
+    if (!runAccountStoreResets(accountStoreResets(stores, reason), current, (reset) => reset())) return false
     return current()
   } catch (err) {
     logger.error(`[auth-store] Failed to reset decrypted account state during ${reason}:`, err)

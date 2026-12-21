@@ -64,9 +64,8 @@ export function createRefreshRun(eligible: readonly RefreshType[], now: () => nu
       const name = (error as { name?: unknown } | null)?.name
       // A listing past the page cap was abandoned before anything was applied; the app catches up.
       if (name === 'SyncListingTooLargeError') return stop(collectionType, 'too_large')
-      // A 404 means the collection was deleted or unshared: the consumer already stopped the type as
-      // "membership changed" (`collectionDeleted`), which is not a run failure (B6).
-      if (name === 'NotFoundError') return
+      // Access can disappear during item listing, after the collection fetch reported it live.
+      if (name === 'NotFoundError') return stop(collectionType, 'membership_changed')
       // Recorded only: the open app handles a refused session or a key-pin mismatch as it does today.
       const code = classifyFailure(error)
       failure ??= code

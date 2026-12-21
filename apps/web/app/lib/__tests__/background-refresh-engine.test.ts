@@ -176,6 +176,18 @@ it.each([
   expect(run.remindersReplaceable('calendar', 'install:1')).toBe(false)
 })
 
+it('records lost membership during item listing without committing the completed sibling', async () => {
+  io.calendars = ['home', 'work']
+  const { run, done } = await start(['calendar'])
+  list('home')
+  await settle()
+  io.responses.get('fetch:work')!.resolve(collection('work'))
+  io.responses.get('list:work')!.reject(Object.assign(new Error('Not found'), { name: 'NotFoundError' }))
+  await done
+  expect(io.written).toEqual([])
+  expect(run.result()).toMatchObject({ code: 'membership_changed', types: { calendar: { state: 'membership_changed' } } })
+})
+
 it('a type with two collections commits both listings in one write once both listed', async () => {
   io.calendars = ['home', 'work']
   const { run, done } = await start()

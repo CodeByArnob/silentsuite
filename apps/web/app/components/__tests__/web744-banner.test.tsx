@@ -395,6 +395,70 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
     }
   })
 
+  it('a Discard of a held note row shown at an older revision deletes the record when it still holds exactly the text this page knows, and that text is not sent', async () => {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    const [record] = await queueRecords()
+    expect(record?.held).toBe('retry-exhausted')
+    renderBanner()
+    await settle()
+    try {
+      // The record moves on with the same text in it (as another tab's write of that text again); the row still shows the older revision.
+      expect(await casStub(record!.id, record!.rev, { retryCount: 1 }, queueGuard())).toBe(true)
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(await queueRecords()).toEqual([])
+      const notSent = vi.fn()
+      expect(await useNoteStore.getState().updateNote(item.uid, draft, { base, onNotSent: notSent })).toBe(false)
+      expect({ notSent: notSent.mock.calls, transactions: server.transactions, onServer: await serverText(account, collection, item.uid) })
+        .toEqual({ notSent: [[true]], transactions: [], onServer: BASE_BODY })
+    } finally {
+      resetNoteLifecycle()
+    }
+  })
+
+  it('a Discard of a held note row shown at an older revision leaves the record when this page stored newer text in it while the Discard ran', async () => {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const newer = { title: BASE_TITLE, content: `${HELD_BODY} NEWER` }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    const [record] = await queueRecords()
+    expect(record?.held).toBe('retry-exhausted')
+    renderBanner()
+    await settle()
+    const cas = offlineQueue.casStub
+    let storedBeforeDelete: number[] | undefined
+    const held = vi.spyOn(offlineQueue, 'casStub').mockImplementation(async (id, rev, change, guard) => {
+      if (change === 'delete' && storedBeforeDelete === undefined) {
+        // This page stores newer text in the record after the row was read, before the row's delete reaches it.
+        holdNoteDraft(item.uid, { draft: newer, base, failed: 'error' })
+        await settleNoteTextForCount()
+        storedBeforeDelete = (await queueRecords()).map((stored) => stored.rev)
+      }
+      return cas(id, rev, change, guard)
+    })
+    try {
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(storedBeforeDelete).toEqual([record!.rev + 1])
+      expect((await queueRecords()).map((stored) => [stored.id, stored.rev])).toEqual([[record!.id, record!.rev + 1]])
+      // The newer text is not let go of: its save goes out.
+      expect(await useNoteStore.getState().updateNote(item.uid, newer, { base })).toBe(true)
+      expect(await serverText(account, collection, item.uid)).toBe(newer.content)
+    } finally {
+      held.mockRestore()
+      resetNoteLifecycle()
+    }
+  })
+
   it('#744 ignores a held-row action after the account changed', async () => {
     const { held } = await noteWithHeldEdit()
     renderBanner()

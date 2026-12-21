@@ -875,6 +875,11 @@ function heldRecordPayloadDigest(plaintext: string): Promise<string> {
   return cacheSealedPayloadDigest(['held-note-record', JSON.stringify([body.meta.name, body.content, base.revision, base.digest, copy ?? null])])
 }
 
+/** A digest of a held note text's title and content, as sealed (HeldNoteRecordRef.unconfirmed). In memory only. */
+function heldTextDigest(payload: SealedNotePayload): Promise<string> {
+  return cacheSealedPayloadDigest(['held-note-unconfirmed', JSON.stringify([payload.body.meta.name, payload.body.content])])
+}
+
 /**
  * A held note record this page wrote or reopened: the queue record's id at its revision,
  * and the digest of the exact plaintext this page last sealed into it or opened from it.
@@ -883,6 +888,12 @@ export interface HeldNoteRecordRef {
   id: string
   rev: number
   payload: string
+  /**
+   * Set when this page's write found the record held as not confirmed ('base-changed', as for a copy that
+   * may have landed) with exactly the text it wrote: a digest of that text's title and content. While the
+   * page writes that same text, the record stays held as not confirmed.
+   */
+  unconfirmed?: string
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -921,10 +932,12 @@ function base64ToBytes(text: string): Uint8Array {
  * revision and digest, and the prepared copy, all inside the AES-GCM payload bound
  * to `<fingerprint>|notes|<itemUid>`. Replay never sends it until the user retries
  * it, and no display record is written. Resolves the record now holding this text;
- * null when nothing was written and `known`, if given, is gone; 'other-tab' when
- * `known` now holds what another tab of this browser stored there, which is never
- * replaced; 'blocked' when `known` still exists but could not be updated, so it may
- * hold older text or copy.
+ * null when nothing was written and `known`, if given, is gone; 'gone' when it stored
+ * the text in a new record that a read right after no longer finds (another tab
+ * discarded it, or stored its own text there, before this page learned its ID);
+ * 'other-tab' when `known` now holds what another tab of this browser stored there,
+ * which is never replaced; 'blocked' when `known` still exists but could not be updated,
+ * or nothing could be sealed, so it may hold older text or copy.
  */
 export async function writeHeldNoteRecord(
   itemUid: string,
@@ -934,7 +947,7 @@ export async function writeHeldNoteRecord(
   copy: SealedNoteCopy | undefined,
   known: HeldNoteRecordRef | undefined,
   reason: HeldTextReason = 'base-changed',
-): Promise<HeldNoteRecordRef | null | 'blocked' | 'other-tab'> {
+): Promise<HeldNoteRecordRef | null | 'blocked' | 'other-tab' | 'gone'> {
   const accountEpoch = getAccountEpoch()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
@@ -942,7 +955,8 @@ export async function writeHeldNoteRecord(
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
   assertGuard()
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+  // Without the envelope nothing is sealed or written: a record this page knows stays known ('blocked').
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return known ? 'blocked' : null
   assertGuard()
   const core = await import('@silentsuite/core')
   assertGuard()
@@ -964,19 +978,26 @@ export async function writeHeldNoteRecord(
   const plaintext = JSON.stringify(payload)
   const written = await heldRecordPayloadDigest(plaintext)
   assertGuard()
+  // Text another tab held as not confirmed (a copy of it may have landed) stays so while this page writes
+  // exactly that text: held as failed, it would save itself once it reopens.
+  const unconfirmed = await heldTextDigest(payload)
+  assertGuard()
+  const stillUnconfirmed = known?.unconfirmed !== undefined && known.unconfirmed === unconfirmed
+  const held: HeldTextReason = stillUnconfirmed ? 'base-changed' : reason
+  const mark = stillUnconfirmed ? { unconfirmed } : {}
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
   const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
   assertGuard()
-  if (!sealed) return known && afterSessionEnd ? 'blocked' : null
+  if (!sealed) return known ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
-    const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard, { newNoteText: true })
+    const updated = await casStub(known.id, known.rev, { sealed, held }, guard, { newNoteText: true })
     assertGuard()
-    if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
+    if (updated) return { id: known.id, rev: known.rev + 1, payload: written, ...mark }
     // The record moved on. The banner's Retry and replay holding it again change only how it is
     // held, so a record of this note that still opens to exactly what this page last wrote or
     // opened is updated at its current revision. One that opens to anything else was written by
@@ -999,28 +1020,43 @@ export async function writeHeldNoteRecord(
       }
       assertGuard()
       if (holds !== known.payload) return 'other-tab'
-      // A write landing since the read moves the revision on, so this update fails.
-      if (!await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
+      // Held as not confirmed there (another tab's copy of it may have landed) with exactly the text written
+      // now: it stays so, here and in this page's later writes of that text. Held otherwise (a Retry since),
+      // the record's state decides.
+      const parsed = current.held === 'base-changed' ? parseSealedNotePayload(opened) : null
+      const keep = parsed !== null && await heldTextDigest(parsed) === unconfirmed
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1, payload: written }
+      // A write landing since the read moves the revision on, so this update fails.
+      if (!await casStub(current.id, current.rev, { sealed, held: keep ? 'base-changed' : reason }, guard, { newNoteText: true })) return 'blocked'
+      assertGuard()
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}) }
     }
   }
   const inserted = await insertIfNoOutstanding(
-    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held: reason },
+    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
     guard,
     undefined,
     afterSessionEnd,
   )
   assertGuard()
   if (!inserted) return null
-  // The record just inserted is found by its own random IV.
-  const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
-  assertGuard()
-  const ours = outstanding.find((entry) => (
-    entry.sealed && typeof entry.rev === 'number'
-    && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
-  ))
-  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written } : null
+  // The record just inserted is found by its own random IV. A read that fails or misses it is made once
+  // more: a page that never learns the record's ID cannot let go of its text when it is discarded. That
+  // read, made without failing, finds every record of the note in this account: when it misses the
+  // record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  const findOurs = async () => {
+    const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    return outstanding.find((entry) => (
+      entry.sealed && typeof entry.rev === 'number'
+      && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
+    ))
+  }
+  const ours = await findOurs().catch((err: unknown) => {
+    if (err instanceof AccountBoundaryChangedError) throw err
+    return undefined
+  }) ?? await findOurs()
+  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written, ...mark } : 'gone'
 }
 
 /**
@@ -1159,8 +1195,11 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
       assertGuard()
       rev += 1
     }
+    // Held as not confirmed: this page's writes of exactly that text keep it so (HeldNoteRecordRef.unconfirmed).
+    const unconfirmed = reason === 'base-changed' ? { unconfirmed: await heldTextDigest(payload) } : {}
+    assertGuard()
     reopened.push({
-      ref: { id: entry.id, rev, payload: digest },
+      ref: { id: entry.id, rev, payload: digest, ...unconfirmed },
       itemUid: entry.itemUid,
       collectionUid: entry.collectionUid,
       draft: { title: payload.body.meta.name, content: payload.body.content },

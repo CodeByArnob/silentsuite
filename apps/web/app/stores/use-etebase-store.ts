@@ -815,6 +815,17 @@ async function replaceNoteStubWithDescendant(
  */
 export type HeldTextReason = 'base-changed' | 'retry-exhausted'
 
+/**
+ * Asked by a note save that may send text a held record holds (#1113 D1). `readAgain` reads that record
+ * again before each write and before the save is queued offline. `wanted` is asked with nothing awaited
+ * after it, as the write goes out or the edit enters the queue. Once it says no (a Discard, or newer text
+ * another tab stored there), nothing is sent or queued, and the save resolves false without a refusal.
+ */
+export interface HeldTextCheck {
+  readAgain: () => Promise<unknown>
+  wanted: () => boolean
+}
+
 function isHeldTextReason(held: QueueEntry['held']): held is HeldTextReason {
   return held === 'base-changed' || held === 'retry-exhausted'
 }
@@ -849,11 +860,16 @@ async function openHeldRefusedTextRecord(
 }
 
 /**
- * The token a page compares a held record's payload by: the SHA-256 of its exact
- * plaintext. In memory only, with the ref; never stored or sent.
+ * The token a page compares a held record's payload by: the SHA-256 of the title, text, base and
+ * copy it holds. Not of when it was written, nor of the digests of text it replaced (`prior`): the
+ * same text stored again by another tab, or taken over from a queued edit, is still the same text.
+ * In memory only, with the ref; never stored or sent.
  */
 function heldRecordPayloadDigest(plaintext: string): Promise<string> {
-  return cacheSealedPayloadDigest(['held-note-record', plaintext])
+  const payload = parseSealedNotePayload(plaintext)
+  if (!payload) return cacheSealedPayloadDigest(['held-note-record', plaintext])
+  const { body, base, copy } = payload
+  return cacheSealedPayloadDigest(['held-note-record', JSON.stringify([body.meta.name, body.content, base.revision, base.digest, copy ?? null])])
 }
 
 /**
@@ -1451,6 +1467,9 @@ export async function _settleDeletedNotebookReconcileForTests(): Promise<void> {
   while (deletedNotebookReconcile) await deletedNotebookReconcile.running
 }
 
+/** Thrown as a note's write would go out, when its held text was discarded or replaced meanwhile: nothing is sent. */
+class HeldTextNotWantedError extends Error {}
+
 /**
  * A sealed-intent note save (#744 §7). It dispatches only at the captured
  * base revision, through a clone, and never borrows the cached item's own
@@ -1510,6 +1529,7 @@ async function updateNoteAtCapturedBase(
   // The server refused this save's write itself with 403 (not a read before it).
   let writeRefused = false
   const admitOffline = async (): Promise<'queued' | false> => {
+    await options.heldText?.readAgain()
     let storageFailed = false
     const queued = await queueOfflineUpdate(
       'notes',
@@ -1522,6 +1542,7 @@ async function updateNoteAtCapturedBase(
       accountEpoch,
       get,
     )
+    if (queued !== 'queued' && options.heldText?.wanted() === false) return false
     // Storage that did not take the text (a full disk) is a failed save, not a refusal: the
     // editor says "Not saved" and tries again, and no conflict is named.
     return queued === 'queued' ? 'queued' : storageFailed ? false : refuse()
@@ -1637,10 +1658,15 @@ async function updateNoteAtCapturedBase(
     // through that notebook.
     const dispatch = async (source: any, etag: string) => {
       try {
+        await options.heldText?.readAgain()
+        assertGuard()
         return await core.updateItemIfUnchanged(account, collection, source, content, meta, {
           etagOverride: etag,
           deps: [notebook.item],
-          beforeDispatch: assertGuard,
+          beforeDispatch: () => {
+            assertGuard()
+            if (options.heldText?.wanted() === false) throw new HeldTextNotWantedError()
+          },
         })
       } catch (err) {
         if (sdkErrorNamed(err, 'PermissionDeniedError')) writeRefused = true
@@ -1725,6 +1751,7 @@ async function updateNoteAtCapturedBase(
     }
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+    if (err instanceof HeldTextNotWantedError) return false
     // A refused session token (401) ends the session and keeps this text (#1267): the sign-in
     // page says what was kept, with no message to try again.
     if (isSyncSessionRefusal(err) && await endSessionOnSyncRefusal(err)) return false
@@ -2827,7 +2854,7 @@ async function queueSealedNoteUpdate(
   collectionUid: string,
   content: string,
   meta: ItemMeta | undefined,
-  options: { sealIntent?: SealIntent; base?: SealedEditingBase; admissionRevision?: string | null },
+  options: { sealIntent?: SealIntent; base?: SealedEditingBase; admissionRevision?: string | null; heldText?: HeldTextCheck },
   offlineQueueGuard: OfflineQueueAccountGuard,
   accountEpoch: number,
   getState: () => EtebaseState,
@@ -2878,6 +2905,7 @@ async function queueSealedNoteUpdate(
     if (!isCurrentAccountEpoch(accountEpoch)) return false
     const state = getState()
     if (!state.account || state.accountFingerprint !== offlineQueueGuard.accountFingerprint) return false
+    if (options.heldText?.wanted() === false) return false
     const current = state.itemCache.get(itemUid)
     return admissionRevision ? core.savedRevisionOf(current) === admissionRevision : current === observed
   }
@@ -2928,6 +2956,7 @@ async function queueOfflineUpdate(
     sealIntent?: SealIntent
     base?: SealedEditingBase
     admissionRevision?: string | null
+    heldText?: HeldTextCheck
     /** Called when storage refused the queue write (a full disk), as opposed to a refusal. */
     onStorageFailure?: () => void
   } | undefined,
@@ -3864,6 +3893,8 @@ interface EtebaseActions {
       obligated?: boolean
       /** Called when the save gate observes outstanding custody for this note (#744 T1). */
       onCustodyObserved?: () => void
+      /** For a note save: whether its text, when a held record holds it, is still to be sent. */
+      heldText?: HeldTextCheck
       /** A contact save's captured record base (#744 §8); contacts save only through it. */
       contactBase?: ContactEditingBase
     },

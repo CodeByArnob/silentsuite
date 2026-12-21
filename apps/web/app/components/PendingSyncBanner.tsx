@@ -19,7 +19,7 @@ import {
   type QueueEntry,
 } from '@/app/lib/offline-queue'
 import { isNotebookKnownDeleted, useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { heldNoteRecordDiscarded, useNoteStore } from '@/app/stores/use-note-store'
+import { discardHeldNoteRecord, useNoteStore } from '@/app/stores/use-note-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { captureAndroidNotesAccess, useAndroidNotesVisible } from '@/app/lib/android-presentation'
@@ -218,9 +218,10 @@ export function PendingSyncBanner() {
   const handleDiscardHeld = (guard: OfflineQueueAccountGuard, notice: QueueNotice) => runNoticeAction(guard, async () => {
     const notesAccess = captureAndroidNotesAccess(notice.collectionType, guard.accountFingerprint)
     if (!notesAccess()) return
-    const discarded = await casStub(notice.id, notice.rev, 'delete', { ...guard, notesAccess })
-    // Refused note text still open here is then only in this page (#1113 D1).
-    if (discarded && notice.collectionType === 'notes' && notice.itemUid) heldNoteRecordDiscarded(notice.itemUid, notice.id)
+    const remove = () => casStub(notice.id, notice.rev, 'delete', { ...guard, notesAccess })
+    // Refused note text still open here is then only in this page (#1113 D1), and no save sends it from the press on.
+    if (notice.collectionType === 'notes' && notice.itemUid) await discardHeldNoteRecord(notice.itemUid, notice.id, remove)
+    else await remove()
   })
 
   const handleDismissLegacy = (guard: OfflineQueueAccountGuard, notice: QueueNotice) => runNoticeAction(guard, async () => {

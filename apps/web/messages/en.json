@@ -17,7 +17,14 @@
     "offline": "You're offline. Reconnect to load this list.",
     "retry": "Try again"
   },
+  "Onboarding": {
+    "connect": "Connect your phone or computer"
+  },
+  "Signup": {
+    "suggestDomain": "Did you mean {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",
     "setupSignInFailed": "Sign-in failed.",
     "setupStaysSignedIn": "This device stays signed in.",

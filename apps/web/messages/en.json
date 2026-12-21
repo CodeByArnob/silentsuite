@@ -17,7 +17,14 @@
     "offline": "You're offline. Reconnect to load this list.",
     "retry": "Try again"
   },
+  "Onboarding": {
+    "connect": "Connect your phone or computer"
+  },
+  "Signup": {
+    "suggestDomain": "Did you mean {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",
     "setupSignInFailed": "Sign-in failed.",
     "setupStaysSignedIn": "This device stays signed in.",
@@ -63,6 +70,7 @@
     "mapTitle": "Contacts map",
     "showCities": "Show cities",
     "planningTitle": "Planning view",
+    "googleImport": "Import from Google",
     "referralsTitle": "Invite a friend",
     "referrals": "Shows your invitation code under Subscription. This setting applies to this browser.",
     "eventInvitationsTitle": "Event invitations",
@@ -1431,13 +1439,33 @@
     "notNow": "Not now",
     "dontAskAgain": "Don't ask again"
   },
+  "SecurityKeys": {
+    "nameHint": "Use 1 to 40 printable characters.",
+    "uncertain": "Couldn’t confirm the change. Check the list before trying again.",
+    "title": "Security keys",
+    "experiment": "Use a security key after your password in this browser. Set up an authenticator app first in Settings → Security, then add a key there. Turning this off hides keys here. Remove keys in Security first if you want to unregister them. Codes still work.",
+    "storage": "Couldn’t save this setting. Check browser storage.",
+    "description": "Keep your authenticator app and recovery codes. You need a code to add or remove a key. Turning off two-factor authentication removes all keys.",
+    "name": "Key name",
+    "add": "Add security key",
+    "remove": "Remove",
+    "removeNamed": "Remove {name}",
+    "warning": "Removing “{name}” signs out all other devices. You’ll need to sign in again when this session expires.",
+    "ready": "Connect “{name}” and choose the button below. Your browser may ask for a PIN.",
+    "refused": "Try again with your security key or cancel setup.",
+    "added": "Added {date}",
+    "used": "Last used {date}",
+    "obsolete": "This key belongs to another site. You can remove it here.",
+    "backup": "Consider adding a second key as a backup.",
+    "limit": "You can register up to five keys."
+  },
   "TwoFactor": {
+    "useKey": "Use a security key",
+    "touchKey": "Touch your security key",
+    "keyFailed": "Try your security key again or enter a code.",
     "title": "Two-factor authentication",
-    "expTitle": "Two-factor authentication (2FA)",
-    "expHint": "Show settings for authenticator apps.",
-    "androidHint": "Set up 2FA in the web app under Settings → Experimental.",
-    "unavailableHint": "This server isn’t accepting new 2FA setups.",
-    "offHint": "Ask for a code from an authenticator app when you sign in on a new device.",
+    "androidHint": "Manage 2FA in the web app under Settings → Security.",
+    "offHint": "An authenticator code protects sign-in, and your password still unlocks your encrypted data.",
     "turnOn": "Turn on",
     "turnOff": "Turn off",
     "on": "On",
@@ -1461,7 +1489,7 @@
     "codesNotShown": "Recovery codes may have been created without being shown. Create new codes and save them.",
     "newCodes": "New recovery codes",
     "newCodesWarn": "Your old recovery codes stop working, and you are signed out on all your other devices.",
-    "offWarn": "Turning off 2FA signs you out on all your other devices.",
+    "offWarn": "Turning off 2FA signs you out on all your other devices. This also removes any registered security keys.",
     "confirmTitle": "Confirm with a code",
     "confirm": "Confirm",
     "verify": "Verify",
@@ -1479,8 +1507,7 @@
     "errUnreachable": "Couldn't reach the server. Check your connection and try again.",
     "errUnavailable": "Two-factor sign-in isn't available right now. Try again later.",
     "errEnrollExpired": "This setup took too long. Start again.",
-    "errFailed": "Something went wrong. Try again.",
-    "errStorage": "Could not save this setting. Check that browser storage is available and try again."
+    "errFailed": "Something went wrong. Try again."
   },
   "SyncSetup": {
     "title": "Where should these live?",

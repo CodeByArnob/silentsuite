@@ -478,6 +478,7 @@ def login_email_commit(payload: LoginEmailCommitIn, x_etebase_billing_key: str |
                     user.save(update_fields=["username", "email", "first_name"])
             except IntegrityError:
                 return refuse(row, "taken")
+            mfa_service.invalidate_pending_logins(user)
             info.login_version = row.from_version + 1
             info.save(update_fields=["login_version"])
             # Returning to a name you hold ends that hold; the name you leave is held for you for good.

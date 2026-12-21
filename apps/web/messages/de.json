@@ -17,7 +17,14 @@
     "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
     "retry": "Erneut versuchen"
   },
+  "Onboarding": {
+    "connect": "Handy oder Computer verbinden"
+  },
+  "Signup": {
+    "suggestDomain": "Meintest du {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Passwort vergessen?",
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
@@ -63,6 +70,7 @@
     "mapTitle": "Kontaktkarte",
     "showCities": "Städte anzeigen",
     "planningTitle": "Planungsansicht",
+    "googleImport": "Aus Google importieren",
     "referralsTitle": "Freunde einladen",
     "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
     "eventInvitationsTitle": "Termineinladungen",
@@ -1431,13 +1439,33 @@
     "notNow": "Nicht jetzt",
     "dontAskAgain": "Nicht mehr fragen"
   },
+  "SecurityKeys": {
+    "nameHint": "Verwende 1 bis 40 druckbare Zeichen.",
+    "uncertain": "Die Änderung konnte nicht bestätigt werden. Prüfe die Liste, bevor du es erneut versuchst.",
+    "title": "Sicherheitsschlüssel",
+    "experiment": "Verwende in diesem Browser nach dem Passwort einen Sicherheitsschlüssel. Richte unter Einstellungen → Sicherheit zuerst eine Authenticator-App ein und füge dort einen Schlüssel hinzu. Wenn du diese Option ausschaltest, werden Schlüssel hier ausgeblendet. Um sie abzumelden, entferne sie vorher unter Sicherheit. Codes funktionieren weiterhin.",
+    "storage": "Die Einstellung konnte nicht gespeichert werden. Prüfe den Browserspeicher.",
+    "description": "Bewahre deine Authenticator-App und Wiederherstellungscodes auf. Zum Hinzufügen oder Entfernen eines Schlüssels brauchst du einen Code. Wenn du die Zwei-Faktor-Authentifizierung ausschaltest, werden alle Schlüssel entfernt.",
+    "name": "Schlüsselname",
+    "add": "Sicherheitsschlüssel hinzufügen",
+    "remove": "Entfernen",
+    "removeNamed": "{name} entfernen",
+    "warning": "Wenn du „{name}“ entfernst, wirst du auf allen anderen Geräten abgemeldet. Sobald diese Sitzung abläuft, musst du dich erneut anmelden.",
+    "ready": "Schließe „{name}“ an und wähle die Schaltfläche unten. Dein Browser fragt eventuell nach einer PIN.",
+    "refused": "Versuche es erneut mit deinem Sicherheitsschlüssel oder brich die Einrichtung ab.",
+    "added": "Hinzugefügt am {date}",
+    "used": "Zuletzt verwendet am {date}",
+    "obsolete": "Dieser Schlüssel gehört zu einer anderen Website. Du kannst ihn hier entfernen.",
+    "backup": "Füge als Ersatz einen zweiten Schlüssel hinzu.",
+    "limit": "Du kannst bis zu fünf Schlüssel registrieren."
+  },
   "TwoFactor": {
+    "useKey": "Sicherheitsschlüssel verwenden",
+    "touchKey": "Berühre deinen Sicherheitsschlüssel",
+    "keyFailed": "Versuche es erneut mit dem Sicherheitsschlüssel oder gib einen Code ein.",
     "title": "Zwei-Faktor-Authentifizierung",
-    "expTitle": "Zwei-Faktor-Authentifizierung (2FA)",
-    "expHint": "Einstellungen für Authenticator-Apps anzeigen.",
-    "androidHint": "Richte 2FA in der Web-App unter Einstellungen → Experimentell ein.",
-    "unavailableHint": "Auf diesem Server lässt sich 2FA derzeit nicht einrichten.",
-    "offHint": "Beim Anmelden auf einem neuen Gerät wird ein Code aus einer Authenticator-App abgefragt.",
+    "androidHint": "Verwalte 2FA in der Web-App unter Einstellungen → Sicherheit.",
+    "offHint": "Ein Code aus deiner Authenticator-App schützt die Anmeldung. Dein Passwort entschlüsselt weiterhin deine Daten.",
     "turnOn": "Aktivieren",
     "turnOff": "Deaktivieren",
     "on": "Aktiv",
@@ -1461,7 +1489,7 @@
     "codesNotShown": "Eventuell wurden Wiederherstellungscodes erstellt, ohne dass sie angezeigt wurden. Erstelle neue Codes und speichere sie.",
     "newCodes": "Neue Wiederherstellungscodes",
     "newCodesWarn": "Deine alten Wiederherstellungscodes werden ungültig und du wirst auf allen anderen Geräten abgemeldet.",
-    "offWarn": "Wenn du 2FA deaktivierst, wirst du auf allen anderen Geräten abgemeldet.",
+    "offWarn": "Wenn du 2FA deaktivierst, wirst du auf allen anderen Geräten abgemeldet. Dabei werden auch alle registrierten Sicherheitsschlüssel entfernt.",
     "confirmTitle": "Mit einem Code bestätigen",
     "confirm": "Bestätigen",
     "verify": "Prüfen",
@@ -1479,8 +1507,7 @@
     "errUnreachable": "Der Server ist nicht erreichbar. Prüf deine Verbindung und versuch es erneut.",
     "errUnavailable": "Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.",
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
-    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",
-    "errStorage": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
+    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal."
   },
   "SyncSetup": {
     "title": "Wo sollen diese Daten liegen?",

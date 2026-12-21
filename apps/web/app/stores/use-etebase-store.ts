@@ -3460,6 +3460,7 @@ interface EtebaseState {
   itemTypeMap: Map<string, CollectionTypeKey>
   // Tracks the concrete collection UID each item belongs to for update/delete routing
   itemCollectionMap: Map<string, string>
+  applyingInitialCalendar: boolean
   // Whether initial data load from server is complete
   isInitialized: boolean
   // True when the encrypted session could not be restored on this browser
@@ -3805,6 +3806,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   itemCache: new Map(),
   itemTypeMap: new Map(),
   itemCollectionMap: new Map(),
+  applyingInitialCalendar: false,
   isInitialized: false,
   restoreBlocked: false,
   domainLoadState: unknownDomainLoadState(),
@@ -4032,16 +4034,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (!current()) continue
             set(state => ({
               ...buildInitialDomainPublish(state, key, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
+              applyingInitialCalendar: key === 'calendar',
               collections: { ...state.collections, [key]: localCollections },
             }))
             await hydrateListStores(get().collections, accountEpoch, key, current)
             assertSession()
-            if (!current()) continue
+            if (!current()) {
+              if (key === 'calendar') set({ applyingInitialCalendar: false })
+              continue
+            }
             const applied = await options?.onDomainLoaded?.({
               type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
               collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
             })
             assertSession()
+            if (key === 'calendar') set({ applyingInitialCalendar: false })
             if (!current()) continue
             if (!applied) {
               set(state => ({ domainLoadState: { ...state.domainLoadState, [key]: 'failed' } }))
@@ -4205,7 +4212,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
         const persist = status === 'loaded' && capture
           ? offline?.prepare(domain, capture, typedCollections.map(c => c.uid)) : undefined
-        set((state) => buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status))
+        // The downloaded cache is visible before the provider has parsed events for the grid.
+        set((state) => ({
+          ...buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status),
+          applyingInitialCalendar: key === 'calendar' && status === 'loaded',
+        }))
 
         const applyStartedAt = Date.now()
         let applied: boolean | void
@@ -4223,6 +4234,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           throw error
         }
+        if (key === 'calendar' && isCurrentAccountEpoch(accountEpoch)) set({ applyingInitialCalendar: false })
         if (status === 'loaded' && typeof applied === 'boolean') {
           recordWebSyncStep(accountEpoch, 'apply', applied ? 'recovered' : 'failed', applyStartedAt, key)
         }
@@ -4280,7 +4292,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       const isSessionRestoreFailure =
         !isOfflineError(err) && (failedPhase === 'sessionRead' || failedPhase === 'restoreSession')
-      set({ isInitialized: true, restoreBlocked: isSessionRestoreFailure })
+      set({ applyingInitialCalendar: false, isInitialized: true, restoreBlocked: isSessionRestoreFailure })
       if (!isOfflineError(err)) {
         showErrorToast('Failed to restore session. Please try signing in again.')
       }
@@ -6797,6 +6809,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         itemCache: new Map(),
         itemTypeMap: new Map(),
         itemCollectionMap: new Map(),
+        applyingInitialCalendar: false,
         isInitialized: false,
         restoreBlocked: false,
         domainLoadState: unknownDomainLoadState(),

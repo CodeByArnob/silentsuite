@@ -80,7 +80,7 @@ const loginSchema = z.object({
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema) as any,
-    mode: 'onBlur',
+    mode: 'onSubmit',
   })
 
   useEffect(() => {
@@ -271,18 +271,27 @@ const loginSchema = z.object({
             {...register('email')}
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
-          {errors.email && (
-            <p id="email-error" role="alert" className="text-xs text-red-400">{errors.email.message}</p>
-          )}
+          <div className="min-h-4">
+            {errors.email && (
+              <p id="email-error" role="alert" className="text-xs text-red-400">{errors.email.message}</p>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2">
-          <label
-            htmlFor="password"
-            className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
-          >
-            {t('password')}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <label htmlFor="password" className="text-sm font-medium text-[rgb(var(--foreground))]/80">
+              {t('password')}
+            </label>
+            <a
+              href="https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-[rgb(var(--primary-text))] underline"
+            >
+              {t('forgotPassword')}
+            </a>
+          </div>
           <Input
             id="password"
             type="password"
@@ -291,9 +300,11 @@ const loginSchema = z.object({
             {...register('password')}
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
-          {errors.password && (
-            <p id="password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>
-          )}
+          <div className="min-h-4">
+            {errors.password && (
+              <p id="password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>
+            )}
+          </div>
         </div>
 
         {androidSetup && (

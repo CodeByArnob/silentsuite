@@ -45,10 +45,10 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 
 **Settings → Export** offers:
 
-- **Calendar (`.ics`)**: all calendar events as a single iCalendar file
-- **Everything (`.zip`)**: calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
+- **Export Calendar**: saves all calendar events as a single iCalendar `.ics` file
+- **Export All Data (.zip)**: saves calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
 
-Both are built from the data already decrypted on your device, so they work offline once your data is loaded. When your account has notebooks, **Everything** also lists your notes from the server again, so it then needs a connection.
+Both are built from the data already decrypted on your device, so they work offline once your data is loaded. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection.
 
 ## Time Zones
 
@@ -97,7 +97,7 @@ Sharing gives another account access to a whole calendar. To invite someone to a
 
 Turn on **Settings → Experimental → Event invitations** (off by default, per browser). Events in calendars you own then have **Invite people** below the location. An event with guests cannot be moved to a calendar someone shared with you. Enter up to 10 email addresses and save the event. Once the server has confirmed the save, choose how to tell your guests:
 
-- **Send invitation** (Premium on SilentSuite's hosted service): SilentSuite emails each guest an invitation file. **This is not end-to-end encrypted.** SilentSuite, its email provider and each guest's mail and calendar providers can read the title, time, place and, if you include it, the description. Replies go to your own inbox.
+- **Send invitation** (Premium on SilentSuite's hosted service): SilentSuite emails each guest an invitation file. The app marks this option **Not end-to-end encrypted.** SilentSuite, its email provider and each guest's mail and calendar providers can read the title, time, place and, if you include it, the description. Replies go to your own inbox.
 - **Use my email app**: your device creates one `invite.ics` file per guest. Download or share it, select **Email** and attach the file. SilentSuite never receives the invitation, but your and your guests' email and calendar providers can read it. This option is not offered in the Android and iOS apps. Self-hosted servers offer only this option.
 
 Each guest receives only their own address, never the other guests'. The description is sent only when you select **Include description**. The guest list is stored inside the encrypted event, so anyone with access to the calendar can see it.

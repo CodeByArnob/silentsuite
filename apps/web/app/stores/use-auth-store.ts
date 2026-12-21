@@ -1200,9 +1200,15 @@ function destroyEtebaseFor(owner: AccountBoundaryOwner, etebase: typeof EtebaseS
   }
 }
 
-/** The stores that hold an account's decrypted items, names, settings and messages in this tab. */
-function importAccountStores() {
-  return Promise.all([
+type LoadedModules<T extends readonly unknown[]> = { [K in keyof T]: T[K] extends PromiseSettledResult<infer M> ? M | undefined : never }
+
+/**
+ * The stores that hold an account's decrypted items, names, settings and messages in this tab. A store whose
+ * module fails to load (offline, or a chunk gone after a new deploy) is undefined, and `failure` is the first
+ * such error, so the stores that did load are still reset.
+ */
+async function importAccountStores() {
+  const settled = await Promise.allSettled([
     import('@/app/stores/use-calendar-store'),
     import('@/app/stores/use-task-store'),
     import('@/app/stores/use-contact-store'),
@@ -1217,68 +1223,76 @@ function importAccountStores() {
     import('@/app/stores/use-preferences-sync-store'),
     import('@/app/stores/use-sync-store'),
   ])
+  const failed = settled.find((result) => result.status === 'rejected')
+  return {
+    stores: settled.map((result) => result.status === 'fulfilled' ? result.value : undefined) as LoadedModules<typeof settled>,
+    failure: failed ? { error: failed.reason as unknown } : null,
+  }
 }
 
+type AccountStores = Awaited<ReturnType<typeof importAccountStores>>['stores']
+
 /**
- * Every reset of the account stores, in order. 'elsewhere' ends this tab only, beside a newer sign-in
- * (a Log out in another tab, or a refused session once another sign-in owns the device): it keeps the
- * device's synced preferences, whose reset writes a key that the newer account may own.
+ * Every reset of the account stores that loaded, in order. 'elsewhere' ends this tab only, beside a newer
+ * sign-in (a Log out in another tab, or a refused session once another sign-in owns the device): it keeps
+ * the device's synced preferences, whose reset writes a key that the newer account may own.
  */
 function accountStoreResets(
   [
-    { useCalendarStore },
-    { useTaskStore },
-    { useContactStore, resetContactLifecycle },
-    { useCalendarListStore },
-    { useTaskListStore },
-    { useContactListStore },
-    { useNoteStore, resetNoteLifecycle },
-    { useNotebookStore },
-    { useLabelSuggestionsStore },
-    { useLabelColorStore },
-    { usePreferencesStore },
-    { usePreferencesSyncStore },
-    { useSyncStore },
-  ]: Awaited<ReturnType<typeof importAccountStores>>,
+    calendar,
+    task,
+    contact,
+    calendarList,
+    taskList,
+    contactList,
+    note,
+    notebook,
+    labelSuggestions,
+    labelColor,
+    preferences,
+    preferencesSync,
+    sync,
+  ]: AccountStores,
   reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
 ): Array<() => void> {
   const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
+  // A store whose module did not load has no entry here.
   const resets = [
-    () => useCalendarStore.setState({
+    calendar && (() => calendar.useCalendarStore.setState({
       events: [],
       syncStatus: 'synced',
       selectedEventId: null,
       searchQuery: '',
-    }),
-    () => useTaskStore.setState({ tasks: [], syncStatus: 'synced' }),
-    () => useContactStore.setState({ contacts: [], syncStatus: 'synced', searchQuery: '', contactSaveStates: {}, fileImport: null }),
+    })),
+    task && (() => task.useTaskStore.setState({ tasks: [], syncStatus: 'synced' })),
+    contact && (() => contact.useContactStore.setState({ contacts: [], syncStatus: 'synced', searchQuery: '', contactSaveStates: {}, fileImport: null })),
     // Contact draft ledgers and save chains hold draft vCards (#744).
-    () => resetContactLifecycle(),
-    () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
+    contact && (() => contact.resetContactLifecycle()),
+    note && (() => note.useNoteStore.setState({ notes: [], syncStatus: 'synced' })),
     // Note obligations and editor registrations hold callbacks over draft text (#744).
-    () => resetNoteLifecycle(),
-    () => resetPreference(() => useCalendarListStore.setState({
+    note && (() => note.resetNoteLifecycle()),
+    calendarList && (() => resetPreference(() => calendarList.useCalendarListStore.setState({
       calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
       defaultCalendarId: 'default',
-    })),
-    () => useTaskListStore.setState({
+    }))),
+    taskList && (() => taskList.useTaskListStore.setState({
       lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
       activeListId: 'all',
-    }),
-    () => useContactListStore.setState({
+    })),
+    contactList && (() => contactList.useContactListStore.setState({
       lists: [{ id: 'default', name: 'My Contacts', color: '#8b5cf6', visible: true }],
       activeListId: 'all',
-    }),
-    () => useNotebookStore.setState({
+    })),
+    notebook && (() => notebook.useNotebookStore.setState({
       lists: [{ id: 'default', name: 'Personal Notes', color: '#f59e0b', visible: true }],
       activeListId: 'all',
-    }),
-    () => useLabelSuggestionsStore.getState().reset(),
-    () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
-    () => usePreferencesSyncStore.getState().destroy(),
-    () => { if (reason !== 'elsewhere') usePreferencesStore.getState().resetSyncedPreferences() },
+    })),
+    labelSuggestions && (() => labelSuggestions.useLabelSuggestionsStore.getState().reset()),
+    labelColor && (() => resetPreference(() => labelColor.useLabelColorStore.setState({ colors: {} }))),
+    preferencesSync && (() => preferencesSync.usePreferencesSyncStore.getState().destroy()),
+    preferences && (() => { if (reason !== 'elsewhere') preferences.usePreferencesStore.getState().resetSyncedPreferences() }),
     // The last sync, queue counts and partial load shown are the departing account's.
-    () => useSyncStore.setState((state) => ({
+    sync && (() => sync.useSyncStore.setState((state) => ({
       syncStatus: state.isOnline ? 'synced' : 'offline',
       lastSyncedAt: null,
       error: null,
@@ -1287,17 +1301,17 @@ function accountStoreResets(
       heldQueueCount: 0,
       partialLoad: false,
       partialLoadDomainCount: 0,
-    })),
+    }))),
     // A toast can quote the departing account's note titles or contact names.
     () => clearToasts(),
   ]
   if (reason === 'restore') {
     resets.push(
-      () => { void useCalendarListStore.persist?.rehydrate() },
-      () => { void useLabelColorStore.persist?.rehydrate() },
+      calendarList && (() => { void calendarList.useCalendarListStore.persist?.rehydrate() }),
+      labelColor && (() => { void labelColor.useLabelColorStore.persist?.rehydrate() }),
     )
   }
-  return resets
+  return resets.filter((reset): reset is () => void => reset !== undefined)
 }
 
 /**
@@ -1322,26 +1336,19 @@ function runAccountStoreResets(resets: Array<() => void>, current: () => boolean
  * The 'elsewhere' resets, writing neither storage: the saved names are the newer sign-in's. False once
  * `current` reports a newer boundary, which runs its own resets.
  */
-function resetAccountStoresInMemory(stores: Awaited<ReturnType<typeof importAccountStores>>, current: () => boolean): boolean {
+function resetAccountStoresInMemory(stores: AccountStores, current: () => boolean): boolean {
   return runAccountStoreResets(accountStoreResets(stores, 'elsewhere'), current, resetNamesInMemory)
 }
 
 /**
- * The 'elsewhere' resets once the stores are loaded. A store module that fails to load (offline, a new deploy)
- * still lets the toasts and the notes go, as the notes did before the shared list.
+ * The 'elsewhere' resets of the stores that load. A store whose module fails to load (offline, a new deploy)
+ * is passed on as an error once the others, the toasts among them, are reset.
  */
 async function resetAccountStoresElsewhere(current: () => boolean): Promise<void> {
-  const stores = await importAccountStores().catch(() => null)
+  const { stores, failure } = await importAccountStores()
   if (!current()) return
-  if (stores) {
-    resetAccountStoresInMemory(stores, current)
-    return
-  }
-  clearToasts()
-  const notes = await import('@/app/stores/use-note-store').catch(() => null)
-  if (!current()) return
-  notes?.resetNoteLifecycle()
-  if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+  resetAccountStoresInMemory(stores, current)
+  if (failure) throw failure.error
 }
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
@@ -1357,7 +1364,7 @@ async function resetInMemoryAccountState(
   resetNoteContactLinks()
   owner.etebaseDestroyed = false
   try {
-    const [stores, etebase] = await Promise.all([
+    const [{ stores, failure }, etebase] = await Promise.all([
       importAccountStores(),
       import('@/app/stores/use-etebase-store'),
     ])
@@ -1367,6 +1374,8 @@ async function resetInMemoryAccountState(
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
     if (!runAccountStoreResets(accountStoreResets(stores, reason), current, (reset) => reset())) return false
+    // The stores that loaded are reset; one that did not fails the reset, as before.
+    if (failure) throw failure.error
     return current()
   } catch (err) {
     logger.error(`[auth-store] Failed to reset decrypted account state during ${reason}:`, err)

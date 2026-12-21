@@ -125,6 +125,8 @@ In the Android app, open the note, open the menu in the top bar, and choose **Mo
 
 A note cannot change notebooks on the server, so a move creates the note again in the other notebook and then deletes the original. Other devices see the note appear in the new notebook and leave the old one, and its revision history starts over.
 
+In the web app, if the server cannot confirm the original's delete, for example because it answered with a server error, the original may already be gone. The web app keeps the new note and sends the original's delete again, which deletes the original only if it has not changed since you moved it. If it cannot queue that delete in this browser, a message says the move was not confirmed and the note may now be in both notebooks. Check after the next sync before you move it again.
+
 ## Saving
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.

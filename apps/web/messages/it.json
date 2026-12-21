@@ -20,6 +20,9 @@
   "Onboarding": {
     "connect": "Collega il telefono o il computer"
   },
+  "Signup": {
+    "suggestDomain": "Intendevi {domain}?"
+  },
   "Login": {
     "forgotPassword": "Password dimenticata?",
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",

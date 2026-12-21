@@ -20,6 +20,7 @@ import {
   fetchUserProfile,
   getPublicKeyFingerprint,
   InvalidSharingInvitationError,
+  InvalidSharingKeyError,
   invitationCollectionType,
   inviteToCollection,
   isSupportedInvitationType,
@@ -380,13 +381,20 @@ describe('sharing invitation wrappers', () => {
   });
 
   it('refuses to accept when the confirmed sender key does not match', async () => {
-    const accept = vi.fn();
-    const account = { getInvitationManager: vi.fn().mockReturnValue({ accept }) } as any;
+    const recipient = fixtureAccount(80);
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, fixtureAccount(79), recipient);
+    const otherKey = fixtureAccount(81)._getIdentityCryptoManager().pubkey;
+    const shortSenderKey = { ...invitation, fromPubkey: new Uint8Array(3) } as Etebase.SignedInvitation;
+    const newCall = recordInvitationRequests(recipient);
 
-    await expect(acceptInvitation(account, signedInvitation(), sharingKey(41))).rejects.toThrow();
-    await expect(acceptInvitation(account, signedInvitation(), undefined as unknown as Uint8Array)).rejects.toThrow();
-    await expect(acceptInvitation(account, signedInvitation({ fromPubkey: new Uint8Array(3) }), sharingKey(40))).rejects.toThrow();
-    expect(accept).not.toHaveBeenCalled();
+    await expect(acceptInvitation(recipient, invitation, otherKey)).rejects.toThrow(InvalidSharingKeyError);
+    await expect(acceptInvitation(recipient, invitation, undefined as unknown as Uint8Array)).rejects.toThrow(InvalidSharingKeyError);
+    await expect(acceptInvitation(recipient, shortSenderKey, invitation.fromPubkey)).rejects.toThrow(InvalidSharingKeyError);
+    expect(newCall).not.toHaveBeenCalled();
+
+    // The same invitation is accepted with the key that sealed it.
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+    expect(newCall).toHaveBeenCalledTimes(1);
   });
 });
 

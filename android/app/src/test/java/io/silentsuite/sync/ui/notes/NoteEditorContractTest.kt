@@ -86,10 +86,27 @@ class NoteEditorContractTest {
         // carries this editor's text; a delete and a move build on it only when it holds this editor's own text, else they
         // answer that the note changed. Each comes only after the landed record and the pin, and the push meets the deleted copy.
         val attempt = function("attempt")
-        assertTrue(attempt.contains("pinned ?: store.replacedItem(handle, target)?.blob ?: throw IOException(\"nothing to save the note onto\")"))
+        assertTrue(attempt.contains("val replaced = if (pinned == null) store.replacedItem(handle, target) else null"))
+        assertTrue(attempt.contains("pinned ?: replaced?.blob ?: throw IOException(\"nothing to save the note onto\")"))
         assertTrue(function("baseWithoutEntry").contains(
             "else pinned ?: store.replacedItem(handle, uid)?.takeIf { store.owns(handle, it.version) }?.blob"))
         assertTrue(function("unshown").contains("store.replacedItem(handle, uid)?.let { !store.owns(handle, it.version) } == true"))
+    }
+
+    @Test fun `a save on the item a delete replaced names it as a copy of this editor's text when that item holds another editor's`() {
+        // The name in that item is the other editor's, maybe a rename it then discarded with the delete. A save keeps the
+        // base's name only over this editor's own text, which is the copy's name; over another editor's it writes the
+        // conflicted-copy name of the title this editor shows, the same name, so the other editor's name never reaches the
+        // new note, or a notebook a move then picks. A title the user changed is written as typed, as on any copy.
+        val attempt = function("attempt")
+        assertTrue(attempt.contains("unowned = replaced != null && !store.owns(handle, replaced.version)"))
+        assertTrue(attempt.contains("val built = build(access.itemMgr, base, draft, target, first, unowned)"))
+        val build = function("build")
+        val typed = "target == session.titleUid || draft.titleChanged -> NoteEditing.nameToWrite(draft.title, first)"
+        val copyName = "unowned -> NotePushPolicy.conflictCopyTitle(draft.title, EtebasePushRemote.UNTITLED, EtebasePushRemote.CONFLICTED_COPY)"
+        val kept = "else -> NoteMetaCodec.peek(before)?.name ?: draft.title"
+        for (line in listOf(typed, copyName, kept)) assertTrue(line, build.contains(line))
+        assertTrue("in that order", build.indexOf(typed) < build.indexOf(copyName) && build.indexOf(copyName) < build.indexOf(kept))
     }
 
     @Test fun `the editor writes metadata only through the codec, never a typed setMeta`() {

@@ -5120,8 +5120,8 @@ class NotesSyncBoundaryRuntimeTest {
      * An editor whose text a conflict moved to a conflicted copy while its screen was stopped follows its text there, but
      * pins no item of the copy: its screen loads the copy again only once it starts. Another window deletes the copy
      * meanwhile, and that delete lands. Back on the editor, its load of the deleted copy fails and it stays as it was; what
-     * the user types is saved on this device, and the next run gives it a note of its own (apps/docs android.md, "a window
-     * that saves nothing until the delete has synced"). The copy stays deleted.
+     * the user types is saved on this device, and the next run gives it a note of its own, under the copy's name (apps/docs
+     * android.md, "a window that saves nothing until the delete has synced"). The copy stays deleted.
      */
     @Test fun anEditorThatFollowedItsTextToACopyKeepsWhatItTypesAsANewNoteOnceAnotherWindowsDeleteOfTheCopyLands() {
         val generation = "gen-follower-copy-deleted"
@@ -5183,7 +5183,8 @@ class NotesSyncBoundaryRuntimeTest {
                 syncNow(account, generation)
                 val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
                 val made = itemManager(notebook).fetch(newUid)
-                assertEquals("the text has a note of its own", "Typed after the delete", made.contentString)
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    listOf(NoteMetaCodec.peek(made.metaRaw)?.name, made.contentString))
                 assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
                 assertEquals("the other device's version stays", "Edited on the web", itemManager(notebook).fetch(note.uid).contentString)
                 waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
@@ -5199,10 +5200,10 @@ class NotesSyncBoundaryRuntimeTest {
     }
 
     /**
-     * As above, but the other window saved its own text into the copy, and that save landed, before it deleted the copy: the
-     * item the delete replaced is that window's save, which the editor never showed. Its Delete and Move offer nothing over
-     * it: each says the note changed, and nothing is recorded or moved. What the user types is still saved on this device,
-     * and the next run gives it a note of its own.
+     * As above, but the other window renamed the copy and saved its own text into it, and that save landed, before it deleted
+     * the copy: the item the delete replaced is that window's save, which the editor never showed. Its Delete and Move offer
+     * nothing over it: each says the note changed, and nothing is recorded or moved. What the user types is still saved on
+     * this device, and the next run gives it a note of its own under the copy's name, as above, never the other window's.
      */
     @Test fun aFollowerOffersNoDeleteOrMoveOverAnotherWindowsSaveOnceThatWindowsDeleteOfTheCopyLands() {
         val generation = "gen-follower-copy-saved-deleted"
@@ -5233,11 +5234,12 @@ class NotesSyncBoundaryRuntimeTest {
                 val copyUid = (fake.itemUids(notebook) - note.uid).single()
                 assertNotNull("the copy's upload landed while the editor was open on it", store.landed(copyUid))
 
-                // Another window opens the copy and saves its own text into it, and the next run sends that save. Then it
-                // deletes the copy, over that save, and the next run sends the delete.
-                saveInAnotherWindow(account, generation, notebook, copyUid, "Typed in another window")
+                // Another window opens the copy, renames it and saves its own text into it, and the next run sends that save.
+                // Then it deletes the copy, over that save, and the next run sends the delete.
+                saveInAnotherWindow(account, generation, notebook, copyUid, "Renamed in another window", "Typed in another window")
                 syncNow(account, generation)
-                assertEquals("Typed in another window", itemManager(notebook).fetch(copyUid).contentString)
+                assertEquals(listOf("Renamed in another window", "Typed in another window"),
+                    itemManager(notebook).fetch(copyUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
                 deleteInAnotherWindow(account, generation, notebook, copyUid)
                 syncNow(account, generation)
                 assertTrue("the copy is deleted on the server", itemManager(notebook).fetch(copyUid).isDeleted)
@@ -5267,7 +5269,10 @@ class NotesSyncBoundaryRuntimeTest {
                 assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(copyUid))
                 assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
 
-                // What the user types is still saved on this device, and the next run gives it a note of its own.
+                // What the user types is still saved on this device, and the next run gives it a note of its own, named as a
+                // copy of the title the editor shows, as over the editor's own text. The other window's name stays with the
+                // deleted copy.
+                assertEquals("the editor's title", "Plan", onEditor(scenario) { it.editorModel.core.title })
                 scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed after the delete") }
                 var answer: SaveResult? = null
                 waitUntil("the editor's save after the delete to answer") {
@@ -5277,7 +5282,8 @@ class NotesSyncBoundaryRuntimeTest {
                 assertTrue("saved on this device: $answer", answer is SaveResult.Saved)
                 syncNow(account, generation)
                 val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
-                assertEquals("the text has a note of its own", "Typed after the delete", itemManager(notebook).fetch(newUid).contentString)
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    itemManager(notebook).fetch(newUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
                 assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
                 assertTrue("nothing was moved", fake.itemUids(home).isEmpty())
                 waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
@@ -5293,10 +5299,10 @@ class NotesSyncBoundaryRuntimeTest {
     }
 
     /**
-     * Another window's save of [body] into [note], which has no entry: that window opens on the note and builds on the item
-     * it shows, the note's landed record. Its handle closes after it.
+     * Another window's save of [title] and [body] into [note], which has no entry: that window opens on the note and builds
+     * on the item it shows, the note's landed record. Its handle closes after it.
      */
-    private fun saveInAnotherWindow(account: Account, generation: String, notebook: String, note: String, body: String) {
+    private fun saveInAnotherWindow(account: Account, generation: String, notebook: String, note: String, title: String, body: String) {
         val store = pending(account, generation)
         val window = store.editorOpened(note)
         try {
@@ -5307,6 +5313,7 @@ class NotesSyncBoundaryRuntimeTest {
             val itemMgr = colMgr.getItemManager(col)
             val item = itemMgr.cacheLoad(landed.blob)
             item.setContent(body)
+            item.setMetaRaw((NoteMetaCodec.merge(item.metaRaw, title, 4_000L) as NoteMetaCodec.Merge.Merged).bytes)
             val blob = itemMgr.cacheSaveWithContent(item)
             val saved = store.saveLocal(window, note, notebook, item.etag, blob, isCreate = false)
             assertTrue("the other window's save: $saved", saved is PendingNotesStore.SaveOutcome.Saved)

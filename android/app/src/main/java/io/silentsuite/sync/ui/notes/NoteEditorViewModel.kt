@@ -507,7 +507,8 @@ internal class NoteEditorViewModel(
      * the save goes on the pin, the store does not count that save as this one's own ([PendingNotesStore.saveLocal]), and
      * the push that meets it on the server keeps both. Two cases still take another editor's text as the base, as before: an entry,
      * whoever saved it, and on a conflict copy this editor has no pin for, the copy's landed record. On such a copy with
-     * neither, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]), whoever saved it.
+     * neither, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]), whoever saved it; over
+     * another editor's text there, the save does not keep that item's name ([build]).
      */
     private fun attempt(draft: NoteEditorCore.Draft): Pair<SaveOutcome, Boolean> {
         val store = checkNotNull(session.store)
@@ -517,6 +518,8 @@ internal class NoteEditorViewModel(
         store.removalOf(handle)?.let { return it to false }
         val target = handle.noteUid
         val read = store.read(target)
+        // Set when the base is the item a delete replaced and that item holds another editor's text ([build]).
+        var unowned = false
         val base = when (read) {
             is PendingNotesStore.Read.Present -> {
                 if (read.entry.notebookUid != notebookUid) throw IOException("the note's entry is in another notebook")
@@ -531,17 +534,21 @@ internal class NoteEditorViewModel(
                 // as new as anything this editor showed. With no pin for the note (a conflict copy this editor's text moved
                 // to), the copy's landed record is the only item there is, and once a delete of the copy on this device has
                 // landed, the item that delete replaced, whoever saved it: the save carries this editor's text, the push meets
-                // the deleted copy, and the text becomes a note of its own, as it does from a pin.
+                // the deleted copy, and the text becomes a note of its own, as it does from a pin. Over another editor's text
+                // the save does not keep that item's name, which is the other editor's, maybe a rename it discarded with the
+                // delete ([build]).
                 if (landed != null && (pinned == null || landed.revision != session.landedAtPin && store.owns(handle, landed.version))) {
                     landed.blob
                 } else {
-                    pinned ?: store.replacedItem(handle, target)?.blob ?: throw IOException("nothing to save the note onto")
+                    val replaced = if (pinned == null) store.replacedItem(handle, target) else null
+                    unowned = replaced != null && !store.owns(handle, replaced.version)
+                    pinned ?: replaced?.blob ?: throw IOException("nothing to save the note onto")
                 }
             }
         }
         val access = notebook(store.notebook(notebookUid))
         val first = session.newNote && target == session.pinnedUid
-        val built = build(access.itemMgr, base, draft, target, first)
+        val built = build(access.itemMgr, base, draft, target, first, unowned)
         // The cache and the settings are read by account name: a same-name account must not get this save.
         if (!current()) throw StaleGeneration()
         val outcome = store.saveLocal(handle, target, notebookUid, built.revision, built.blob, isCreate = first,
@@ -559,14 +566,20 @@ internal class NoteEditorViewModel(
      * ([NoteEditing.metadataToWrite]), never through a typed setMeta. What was written must read back as
      * [EtebasePushRemote.requireReadBack] checks it; metadata that cannot be merged, or a merge that does not read
      * back, is kept as it was, with the new text. In a conflict copy the copy's own name stays, unless the user changed
-     * the title since it was loaded.
+     * the title since it was loaded. [unowned]: [base] is the item a delete replaced and holds another editor's text, so its
+     * name is that editor's; unless the user changed the title, the save writes the conflicted-copy name of the draft's
+     * title instead, the name a copy of this editor's own text has.
      */
-    private fun build(itemMgr: ItemManager, base: ByteArray, draft: NoteEditorCore.Draft, target: String, first: Boolean): Built {
+    private fun build(itemMgr: ItemManager, base: ByteArray, draft: NoteEditorCore.Draft, target: String, first: Boolean,
+        unowned: Boolean): Built {
         val item = itemMgr.cacheLoad(base)
         item.setContent(draft.body)
         val before = item.metaRaw
-        val name = if (target == session.titleUid || draft.titleChanged) NoteEditing.nameToWrite(draft.title, first)
-            else NoteMetaCodec.peek(before)?.name ?: draft.title
+        val name = when {
+            target == session.titleUid || draft.titleChanged -> NoteEditing.nameToWrite(draft.title, first)
+            unowned -> NotePushPolicy.conflictCopyTitle(draft.title, EtebasePushRemote.UNTITLED, EtebasePushRemote.CONFLICTED_COPY)
+            else -> NoteMetaCodec.peek(before)?.name ?: draft.title
+        }
         val mtime = System.currentTimeMillis()
         val merged = NoteEditing.metadataToWrite(before, name, mtime)
         var kept = merged == null

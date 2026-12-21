@@ -569,6 +569,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     // Captured now, before the chain: the text, the lineage it was typed on and any obligation.
     const lineage = lineageRef.current
     const obligation = getNoteObligation(note.id)
+    // Held text this save waits behind another to send is not sent once the page lets go of it or releases it.
+    const heldNow = getHeldNoteDraft(note.id)?.draft
+    const heldWhenCaptured = heldNow !== undefined && matches(heldNow)
     let refusedWith: NoteRefusal | undefined
     // The store sent nothing: this page let go of exactly this text (a Discard, or newer text another tab kept).
     let notSent = false
@@ -659,6 +662,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
         const saved = await updateNote(note.id, draft, {
           base: lineage.base,
           obligation,
+          heldWhenCaptured,
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
           onQueued: () => { queued = true },

@@ -1059,14 +1059,37 @@ export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteReco
   return await heldRecordPayloadDigest(plaintext) === known.payload ? 'kept' : 'gone'
 }
 
-/** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */
-export async function deleteHeldNoteRecord(known: HeldNoteRecordRef): Promise<boolean> {
+/**
+ * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
+ * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
+ * storing the same text again move its revision on without changing its text. When it still opens to exactly
+ * what `known` names, it is deleted at its current revision. One extra try; anything else stays.
+ */
+export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: string): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
   if (!guard) return false
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   const deleted = await casStub(known.id, known.rev, 'delete', guard)
-  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  return deleted
+  assertGuard()
+  if (deleted || itemUid === undefined) return deleted
+  const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
+  assertGuard()
+  if (!current || typeof current.rev !== 'number') return false
+  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch)
+  assertGuard()
+  if (opened === null) return false
+  let holds: string
+  try {
+    holds = await heldRecordPayloadDigest(opened)
+  } catch {
+    return false
+  }
+  assertGuard()
+  if (holds !== known.payload) return false
+  const again = await casStub(current.id, current.rev, 'delete', guard)
+  assertGuard()
+  return again
 }
 
 /**

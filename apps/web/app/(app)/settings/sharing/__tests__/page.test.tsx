@@ -1489,6 +1489,21 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
     expect(invitationManager.reject).toHaveBeenCalledTimes(1)
     expect(invitationManager.accept).not.toHaveBeenCalled()
   })
+
+  it('offers only Decline, after one line, for an invitation for a collection type the app does not use', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation({ collectionType: 'silentsuite.preferences' })])
+
+    const line = await screen.findByText('This invitation is for a kind of collection the app does not use. You can decline it.')
+    expect(screen.getByText('friend@example.com · Read/write')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+    expect(screen.queryByText('Sender key unavailable')).toBeNull()
+    const decline = screen.getByRole('button', { name: 'Decline' })
+    expect(line.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(decline)
+    await screen.findByText('Declined the invitation from friend@example.com.')
+    expect(invitationManager.reject).toHaveBeenCalledTimes(1)
+    expect(invitationManager.accept).not.toHaveBeenCalled()
+  })
 })
 
 describe('SharingSettingsPage copy', () => {

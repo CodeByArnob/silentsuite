@@ -683,20 +683,24 @@ export default function SharingSettingsPage() {
                   <p className="truncate text-sm text-[rgb(var(--foreground))]">
                     {invitationTitle(invitation)} · {accessLabel(invitation.accessLevel)}
                   </p>
-                  {!invitation.senderFingerprint && <p className="text-xs text-red-400">{t('missingKey')}</p>}
+                  {!invitation.supported
+                    ? <p className="text-xs text-[rgb(var(--muted))]">{t('unsupportedType')}</p>
+                    : !invitation.senderFingerprint && <p className="text-xs text-red-400">{t('missingKey')}</p>}
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => handleReject(invitation)} className={secondaryButton}>
                     {t('decline')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAccept(invitation)}
-                    disabled={!invitation.senderFingerprint}
-                    className={primaryButton}
-                  >
-                    {t('review')}
-                  </button>
+                  {invitation.supported && (
+                    <button
+                      type="button"
+                      onClick={() => handleAccept(invitation)}
+                      disabled={!invitation.senderFingerprint}
+                      className={primaryButton}
+                    >
+                      {t('review')}
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

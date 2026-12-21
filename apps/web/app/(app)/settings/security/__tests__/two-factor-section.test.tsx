@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
 
 const platform = vi.hoisted(() => ({ isAndroidBundle: false }))
@@ -19,6 +19,7 @@ vi.mock('@/app/stores/use-etebase-store', () => {
   return { useEtebaseStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }
 })
 
+import { SecurityKeysExperiment } from '../security-keys-section'
 import { TwoFactorSection, useMfaStatus } from '../two-factor-section'
 import type { MfaStatus } from '@/app/lib/mfa'
 
@@ -216,5 +217,148 @@ describe('TwoFactorSection', () => {
       expectNeitherOnNorCount()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     })
+  })
+})
+
+const sign = vi.hoisted(() => vi.fn())
+vi.mock('@silentsuite/core', () => ({
+  signMfaAction: sign,
+  encodeMfaRequest: JSON.stringify, encodeLoginEmailChangeRequest: JSON.stringify, decodeMfaResponse: (body: Uint8Array) => JSON.parse(new TextDecoder().decode(body)),
+}))
+vi.mock('@/app/lib/session-renewal', () => ({
+  fetchWithSessionRenewal: (account: { authToken: string }, send: (token: string) => unknown) => send(account.authToken),
+}))
+
+describe('security keys', () => {
+  const create = vi.fn()
+  const key = { keyId: 7, name: '<backup>', createdAt: '2026-01-01', lastUsedAt: null, usable: true }
+  const status = (count = 1) => new Response(JSON.stringify({
+    canRegister: count < 5, keys: Array.from({ length: count }, (_, keyId) => ({ ...key, keyId: keyId + 7 })),
+  }))
+  const fetch = vi.fn()
+  beforeEach(() => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PublicKeyCredential', class {})
+    vi.stubGlobal('navigator', { credentials: { create: create.mockReset(), get: vi.fn() } })
+    fetch.mockReset()
+    const nativeFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('data:') ? nativeFetch(url, init) : fetch(url, init))
+    localStorage.setItem('silentsuite-experimental-security-keys-v1', 'on')
+    sign.mockReset().mockResolvedValue({ response: 'proof', signature: 'signed' })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('warns before removing the last key, signs the target only after confirmation and refreshes', async () => {
+    fetch.mockResolvedValueOnce(status()).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(status(0))
+    const reload = renderCard(ON)
+    fireEvent.click(await screen.findByText('Remove'))
+    expect(screen.getByText(/signs out all other devices/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('Remove'))
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(sign).toHaveBeenCalledWith(expect.anything(), 'mfaWebauthnRemove', { method: 'totp', code: '123456' }, 7)
+    expect(fetch.mock.calls[1][0]).toMatch(/webauthn\/remove\/$/)
+    expect(screen.queryByText('<backup>')).toBeNull()
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('requires a separate touch after signed begin and refreshes the recovery count even on cancellation', async () => {
+    fetch.mockResolvedValueOnce(status(0)).mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: {
+      challenge: 'AQ', rp: { id: location.hostname }, user: { id: 'Ag' }, pubKeyCredParams: [],
+    } })))
+    const reload = renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'Travel' } })
+    fireEvent.click(screen.getByText('Use a recovery code'))
+    fireEvent.change(screen.getByLabelText(/Enter one of your recovery/), { target: { value: 'BACKUP' } })
+    fireEvent.click(screen.getByText('Continue'))
+    const touch = await screen.findByText('Touch your security key')
+    expect(create).not.toHaveBeenCalled()
+    expect(sign).toHaveBeenCalledWith(expect.anything(), 'mfaWebauthnRegister', { method: 'recovery', code: 'BACKUP' })
+    expect(reload).toHaveBeenCalled()
+    fireEvent.click(touch)
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(create.mock.calls[0][0].signal.aborted).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows removal but no more additions at five keys', async () => {
+    fetch.mockResolvedValueOnce(status(5))
+    renderCard(ON)
+    expect(await screen.findAllByText('Remove')).toHaveLength(5)
+    expect(screen.queryByText('Add security key')).toBeNull()
+  })
+
+  it('starts off even with the legacy switch and stores only the independent browser preference', async () => {
+    localStorage.clear()
+    localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
+    fetch.mockResolvedValueOnce(status(0))
+    render(<NextIntlClientProvider locale="en" messages={en}><SecurityKeysExperiment /></NextIntlClientProvider>)
+    const toggle = await screen.findByRole('switch', { name: 'Security keys' })
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    expect(localStorage.getItem('silentsuite-experimental-security-keys-v1')).toBe('on')
+    expect(localStorage.getItem('silentsuite-experimental-2fa-v1')).toBe('on')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(toggle)
+    expect(toggle).not.toBeChecked()
+  })
+
+  it.each([204, 503])('finishes with a trimmed name and filtered transports, then rechecks status (%i)', async code => {
+    fetch.mockResolvedValueOnce(status(0)).mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: {
+      challenge: 'AQ', rp: { id: location.hostname }, user: { id: 'Ag' }, pubKeyCredParams: [],
+    } }))).mockResolvedValueOnce(new Response(null, { status: code })).mockResolvedValueOnce(status(code === 204 ? 1 : 0))
+    const bytes = Uint8Array.of(251, 255).buffer
+    create.mockResolvedValueOnce({ type: 'public-key', rawId: bytes, id: '-_8', response: {
+      clientDataJSON: bytes, attestationObject: bytes, getTransports: () => ['usb', 'unknown'],
+    } })
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: ' Travel ' } })
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Continue'))
+    fireEvent.click(await screen.findByText('Touch your security key'))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+    expect(create.mock.calls[0][0].publicKey.authenticatorSelection.authenticatorAttachment).toBe('cross-platform')
+    expect(fetch.mock.calls[2][0]).toMatch(/register\/finish\/$/)
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({
+      name: 'Travel', credential: { rawId: '-_8', response: { attestationObject: '-_8', transports: ['usb'] } },
+    })
+    expect(fetch.mock.calls[3][0]).toMatch(/webauthn\/status\/$/)
+    if (code === 503) expect(await screen.findByRole('alert')).toHaveTextContent(/check the list/i)
+  })
+
+  it('explains a name over forty characters before consuming a code', async () => {
+    fetch.mockResolvedValueOnce(status(0))
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'x'.repeat(41) } })
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    expect(screen.getByText('Continue')).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('40')
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it('does not send a proof that finished after logout', async () => {
+    const proof = deferred<unknown>()
+    sign.mockReturnValueOnce(proof.promise)
+    fetch.mockResolvedValueOnce(status())
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Remove'))
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(sign).toHaveBeenCalled())
+    localStorage.setItem('silentsuite-logout-generation', 'other-tab')
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'silentsuite-logout-generation' }))
+      proof.resolve({ response: 'proof', signature: 'signed' })
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Confirm')).toBeNull()
   })
 })

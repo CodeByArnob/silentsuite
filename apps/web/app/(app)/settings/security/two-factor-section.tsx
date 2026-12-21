@@ -1,5 +1,6 @@
 'use client'
 
+import { SecurityKeysSection } from './security-keys-section'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { QRCodeSVG } from 'qrcode.react'
@@ -226,6 +227,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
   const buttonClass = 'max-md:min-h-[44px]'
 
   return (
+    <>
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4" aria-label={t('title')}>
       <div className="flex items-start justify-between gap-4">
         <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
@@ -338,5 +340,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         </form>
       )}
     </section>
+    {known && status.enabled && view.kind === 'idle' && <SecurityKeysSection status={status} reload={reload} />}
+    </>
   )
 }

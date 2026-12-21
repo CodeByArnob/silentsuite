@@ -17,7 +17,14 @@
     "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
     "retry": "Riprova"
   },
+  "Onboarding": {
+    "connect": "Collega il telefono o il computer"
+  },
+  "Signup": {
+    "suggestDomain": "Intendevi {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Password dimenticata?",
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",
     "setupSignInFailed": "Accesso non riuscito.",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
@@ -63,6 +70,7 @@
     "mapTitle": "Mappa dei contatti",
     "showCities": "Mostra città",
     "planningTitle": "Vista pianificazione",
+    "googleImport": "Importa da Google",
     "referralsTitle": "Invita un amico",
     "referrals": "Mostra il tuo codice di invito in Subscription. Vale per questo browser.",
     "eventInvitationsTitle": "Inviti agli eventi",

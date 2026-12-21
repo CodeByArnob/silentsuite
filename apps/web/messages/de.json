@@ -17,7 +17,14 @@
     "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
     "retry": "Erneut versuchen"
   },
+  "Onboarding": {
+    "connect": "Handy oder Computer verbinden"
+  },
+  "Signup": {
+    "suggestDomain": "Meintest du {domain}?"
+  },
   "Login": {
+    "forgotPassword": "Passwort vergessen?",
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
@@ -63,6 +70,7 @@
     "mapTitle": "Kontaktkarte",
     "showCities": "Städte anzeigen",
     "planningTitle": "Planungsansicht",
+    "googleImport": "Aus Google importieren",
     "referralsTitle": "Freunde einladen",
     "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
     "eventInvitationsTitle": "Termineinladungen",

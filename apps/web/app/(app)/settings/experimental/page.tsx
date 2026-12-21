@@ -18,6 +18,7 @@ import { CalendarViewsSetting } from './calendar-views-setting'
 import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-section'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
+import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
 
@@ -47,6 +48,7 @@ function ExperimentalSettings() {
       {!isAndroidBundle && (
         <>
           <AppearanceSetting />
+          {!isIOSStore && <GoogleImportSetting />}
           {!isIOSStore && <ExternalSharingSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}

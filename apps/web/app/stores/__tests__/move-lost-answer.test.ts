@@ -3,10 +3,11 @@
 // node like the web744 suites.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay, type QueueEntry } from '@/app/lib/offline-queue'
+import { _resetForTests as resetOfflineQueue, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, replay, type QueueEntry } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
+import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { serializeCalendarEvent, type CalendarEvent } from '@silentsuite/core'
 
 // Set before any module reads it (the sync store captures it at load); restored after the file.
@@ -57,6 +58,8 @@ const BASE_TITLE = 'Base title'
 const BASE_BODY = 'BASE BODY R0'
 const NOTE_MOVE_FAILED = 'Failed to move note. Please try again.'
 const NOTE_MOVE_UNCONFIRMED = 'Move not confirmed: the note may now be in both notebooks. Check after the next sync before you move it again.'
+const EVENT_MOVE_UNCONFIRMED = 'Move not confirmed: the event may now be in both calendars. Check after the next sync before you move it again.'
+const EVENT_RESTORED = 'Couldn\'t delete "event" because it changed after you deleted it. It\'s been restored.'
 
 /** What the server holds for one item: its text, 'deleted' for a tombstone, or 'absent'. */
 async function serverState(account: any, collection: any, uid: string): Promise<string> {
@@ -97,8 +100,8 @@ const queued = (entries: QueueEntry[]) => entries.map((entry) => [entry.type, en
 
 function calendarEvent(calendarId: string, title = 'Planning'): CalendarEvent {
   return {
-    id: 'event-n434',
-    uid: 'vevent-n434',
+    id: 'event-move',
+    uid: 'vevent-move',
     title,
     description: '',
     location: '',
@@ -169,16 +172,19 @@ describe('a move whose answer is lost keeps the copy', () => {
   }
 
   /**
-   * The first write to `collection` (a transaction or a batch) is answered with `status`. With
-   * `applied`, the server applies it first, as when a proxy loses the server's answer.
+   * The first write to `collection` (a transaction or a batch) after `skip` earlier ones is answered
+   * with `status`, or fails as a lost connection for 'network'. With `applied`, the server applies
+   * it first, as when a proxy loses the server's answer.
    */
-  function answerFirstWrite(collection: any, status: number, applied: boolean): string[] {
+  function answerFirstWrite(collection: any, status: number | 'network', applied: boolean, skip = 0): string[] {
     const sent: string[] = []
+    let earlier = 0
     const matches = isWriteTo(collection)
     EtebaseRequest.default = async (url: string, options: any) => {
       const method = String(options?.method ?? 'get').toLowerCase()
-      if (sent.length === 0 && matches(method, requestPath(url))) {
+      if (sent.length === 0 && matches(method, requestPath(url)) && earlier++ === skip) {
         sent.push(applied ? `applied ${(await server.handle(url, options)).status}` : 'not applied')
+        if (status === 'network') throw new TypeError('Network request failed')
         return respond(status, { detail: `Answer ${status}` })
       }
       return server.handle(url, options)
@@ -356,6 +362,31 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await getAll(queueGuard())).toEqual([])
       expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
     })
+
+    it('a queue that refuses the source delete after a 502 keeps both and says so', async () => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, 502, false)
+      // This account's session ended on this device (in another tab): the queue refuses its writes.
+      const uninstallLocks = installLocks()
+      try {
+        const hold = await holdQueueForSessionEnd(FINGERPRINT, 1000)
+        expect(hold).not.toBeNull()
+        hold!.release()
+
+        expect(await useNoteStore.getState().moveNote(item.uid, target.uid)).toBeNull()
+      } finally {
+        uninstallLocks()
+        answerNormally()
+      }
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+      // Not "Please try again": a second move would leave a third copy.
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+    })
   })
 
   describe('queued deletes on replay', () => {
@@ -453,7 +484,8 @@ describe('a move whose answer is lost keeps the copy', () => {
       const [shown] = useCalendarStore.getState().events
       expect([shown?.calendarId, shown?.id === item.uid]).toEqual([target.uid, false])
       await startedReplay()
-      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', source.uid, item.uid, undefined]])
+      // Queued at the revision the move was asked at, as a note move's is.
+      expect(queued(queuedAtReplay[0]!)).toEqual([['delete', source.uid, item.uid, item.etag]])
       expect(await getAll(queueGuard())).toEqual([])
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
     })
@@ -473,6 +505,51 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
     })
 
+    it('a single event move whose source delete answers 503 keeps an edit made before the queued delete is sent', async () => {
+      const { account, source, target, item, event } = await shownEvent()
+      const sourceWrites = answerFirstWrite(source, 503, false)
+      // The send at once loses its connection, so the delete stays queued and the event shows
+      // in its old calendar again, where another device edits it.
+      const sendAtOnce = server.holdNext(isWriteTo(source))
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      await sendAtOnce.arrived
+      sendAtOnce.release(true)
+      await startedReplay()
+      answerNormally()
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', source.uid, item.uid, item.etag]])
+      const peerContent = serializeCalendarEvent({ ...event, title: 'Peer title' })
+      await peerWrites(account, source, item, peerContent)
+
+      await replayAll()
+
+      // The edit stays: the event is in both calendars, and the user is told.
+      expect(await serverState(account, source, item.uid)).toBe(peerContent)
+      expect(await liveEventCount(account, target)).toBe(1)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[EVENT_RESTORED]])
+    })
+
+    it('a single event move whose source delete answers 503 at an unknown revision keeps both and says so', async () => {
+      const { account, source, target, item, content } = await shownEvent()
+      // A cached item whose saved revision is not known: no revision to queue the delete at.
+      item.encryptedItem.lastEtag = null
+      const sourceWrites = answerFirstWrite(source, 503, false)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveEventCount(account, target)).toBe(1)
+      expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(replayRuns).toEqual([])
+      // The calendar store adds its own "Failed to save event" after a move that returns nothing;
+      // that second message is a separate issue.
+      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED])
+    })
+
     it.each([409, 403])('a single event move whose source delete is refused with %i deletes the copy as before', async (status) => {
       const { account, source, target, item, content } = await shownEvent()
       const sourceWrites = answerFirstWrite(source, status, false)
@@ -487,24 +564,36 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(replayRuns).toEqual([])
     })
 
-    // The scoped series move (saveScopedCalendarEdit) calls moveItem with exactly these options.
-    it('the scoped series move keeps its copy when the source delete lands but answers 502', async () => {
-      const { account, source, target, item, content } = await shownEvent()
-      const sourceWrites = answerFirstWrite(source, 502, true)
-      let destinationRevision: string | null = null
+    // A scoped series edit saves both parts in the source calendar, then moves the new part.
+    it.each([
+      [502, true],
+      ['network', true],
+      ['network', false],
+    ] as const)('a scoped series move whose source delete answers %s (applied: %s) keeps the new part in the target', async (answer, applied) => {
+      const { account, source, target, item, event } = await shownEvent()
+      // The first write to the source saves both parts; the second is the move's source delete.
+      const sourceWrites = answerFirstWrite(source, answer, applied, 1)
+      const copyContent = serializeCalendarEvent({ ...event, uid: 'vevent-move-part', title: 'Planning from June' })
 
-      const movedUid = await useEtebaseStore.getState().moveItem('calendar', item.uid, content, target.uid, source.uid, undefined, {
-        sourceRevision: item.etag,
-        offlineAllowed: false,
-        suppressErrorToast: true,
-        onSaved: (etag) => { destinationRevision = etag },
+      const result = await useEtebaseStore.getState().saveScopedCalendarEdit({
+        masterUid: item.uid,
+        baseRevision: item.etag,
+        sourceCalendarUid: source.uid,
+        targetCalendarUid: target.uid,
+        masterContent: serializeCalendarEvent({ ...event, title: 'Planning until May' }),
+        copyContent,
+        intent: 'this-and-following',
       })
       answerNormally()
 
-      expect(sourceWrites).toEqual(['applied 200'])
-      expect(await liveEventCount(account, target)).toBe(1)
+      expect(sourceWrites).toEqual([applied ? 'applied 200' : 'not applied'])
+      // The new part stays in the target: before, a lost answer after a delete that landed took it
+      // back there too, and that part of the series was in neither calendar.
+      expect(await liveTexts(account, target)).toEqual([copyContent])
+      if (result.kind !== 'saved') throw new Error(`scoped edit ${result.kind}`)
+      expect(await serverState(account, source, result.copy.uid)).toBe(applied ? 'deleted' : copyContent)
       // Not confirmed: the caller keeps saying "The move could not be confirmed", which stays true.
-      expect([movedUid, destinationRevision]).toEqual([null, null])
+      expect([result.moveUnconfirmed, result.copy.collectionUid]).toEqual([true, source.uid])
       expect(await getAll(queueGuard())).toEqual([])
       expect(replayRuns).toEqual([])
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()

@@ -3897,8 +3897,11 @@ interface EtebaseActions {
     /**
      * #744 §9: remove the source only at `sourceRevision`. On a conflict the copy is
      * taken back; offline, the source delete is admitted only conditionally.
+     * `keepBothOnNetworkError`: when that delete cannot be admitted after a network error,
+     * keep both rather than take the copy back, since the answer to a delete that landed can
+     * be lost that way too.
      */
-    options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
+    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
   ) => Promise<string | null>
 
   /**
@@ -6501,6 +6504,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const movedUid = await get().moveItem('calendar', copy.uid, copy.content, destination.uid, source.uid, undefined, {
             sourceRevision: copy.revision,
             offlineAllowed: false,
+            keepBothOnNetworkError: true,
             suppressErrorToast: true,
             onSaved: (etag) => { destinationRevision = etag },
           })
@@ -6526,7 +6530,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
     if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
@@ -6673,22 +6677,29 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             if (sourceRevision !== undefined) {
               // The source delete is admitted only at the authorized revision. Refused, the source
-              // stays: offline the copy is taken back as before; after a server error the source
-              // may already be gone, so both stay.
+              // stays: offline the copy is taken back as before (unless the caller keeps both);
+              // after a server error the source may already be gone, so both stay.
               const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
                 { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision },
                 offlineQueueGuard,
               )
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-              if (!admitted) return offline ? await takeBackCopy() : keptBoth()
-            } else {
+              if (!admitted) return offline && !options?.keepBothOnNetworkError ? await takeBackCopy() : keptBoth()
+            } else if (offline) {
               await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            } else {
+              // After a server error the source can show again until this delete is sent, so it is
+              // removed only at the revision this move was asked at: a later edit to it stays.
+              const revision = core.savedRevisionOf(item)
+              if (!revision) return keptBoth()
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             }
           } catch (queueErr) {
             if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return null
-            // A full disk: the delete is not queued, and the copy stays.
-            if (isQueueStorageFailure(queueErr)) {
+            // A full disk or a queue that refused the write: the delete is not queued, and the copy stays.
+            if (isQueueStorageFailure(queueErr) || (queueErr instanceof Error && queueErr.name === 'OfflineQueueRefusedError')) {
               console.error(`[etebase-store] Failed to queue the source delete of a moved ${type} item`, getSafeErrorDetails(queueErr))
               return keptBoth()
             }

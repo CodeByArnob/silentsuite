@@ -1312,6 +1312,24 @@ function resetAccountStoresInMemory(stores: Awaited<ReturnType<typeof importAcco
   return true
 }
 
+/**
+ * The 'elsewhere' resets once the stores are loaded. A store module that fails to load (offline, a new deploy)
+ * still lets the toasts and the notes go, as the notes did before the shared list.
+ */
+async function resetAccountStoresElsewhere(current: () => boolean): Promise<void> {
+  const stores = await importAccountStores().catch(() => null)
+  if (!current()) return
+  if (stores) {
+    resetAccountStoresInMemory(stores, current)
+    return
+  }
+  clearToasts()
+  const notes = await import('@/app/stores/use-note-store').catch(() => null)
+  if (!current()) return
+  notes?.resetNoteLifecycle()
+  if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+}
+
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
   reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
@@ -4169,16 +4187,12 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void importAccountStores().catch(() => null).then((stores) => {
-    // Only the account bound under the lost generation, and only while no newer boundary began.
-    const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
-    if (!current()) return
-    try {
-      // The same resets as a Log out in this tab, in memory only: the saved names are a newer account's by now.
-      if (stores && !resetAccountStoresInMemory(stores, current)) return
-    } catch {
-      logger.warn('[auth-store] Failed to clear account state after a logout elsewhere')
-    }
+  // Only the account bound under the lost generation, and only while no newer boundary began.
+  const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
+  // The same resets as a Log out in this tab, in memory only: the saved names are a newer account's by now.
+  void resetAccountStoresElsewhere(current).catch(() => {
+    logger.warn('[auth-store] Failed to clear account state after a logout elsewhere')
+  }).then(() => {
     const state = useEtebaseStore.getState()
     if (!current()) return
     // Without a published account there is nothing to tear down; the binding still ends here.
@@ -4195,6 +4209,9 @@ function signedOutElsewhere(): void {
     logger.warn('[auth-store] Failed to finish a logout elsewhere:', err)
   }).finally(() => {
     signedOutElsewhereInFlight = false
+    // A logout elsewhere of an account bound here meanwhile was turned away above while this one ran; it ends now.
+    // Each rerun needs a newer binding, so this ends with the sign-ins that made them.
+    if (boundLogoutGeneration() !== generation) signedOutElsewhere()
   })
 }
 
@@ -4480,9 +4497,7 @@ function endInThisTabOnly(): void {
   // A sign-up here next runs no reset of its own, so the departing account's items, names and
   // messages go now, in memory only, unless a newer boundary began meanwhile.
   const epoch = getAccountEpoch()
-  void importAccountStores().then((stores) => {
-    resetAccountStoresInMemory(stores, () => getAccountEpoch() === epoch)
-  }).catch(() => {
+  void resetAccountStoresElsewhere(() => getAccountEpoch() === epoch).catch(() => {
     logger.warn('[auth-store] Failed to clear account state at a session end beside another account')
   })
 }

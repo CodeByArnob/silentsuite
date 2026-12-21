@@ -38,7 +38,7 @@ import { useTaskStore } from '../use-task-store'
 import { useContactStore } from '../use-contact-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useSyncStore } from '../use-sync-store'
-import { getAccountEpoch, releaseLogoutGeneration } from '@/app/lib/account-epoch'
+import { establishLogoutGeneration, getAccountEpoch, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearQueue, enqueue, getAll, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import {
@@ -52,6 +52,7 @@ import {
 const GENERATION = 'silentsuite-logout-generation'
 const OLD_GENERATION = 'synthetic-generation-old'
 const NEW_GENERATION = 'synthetic-generation-new'
+const LATER_GENERATION = 'synthetic-generation-later'
 const CUSTOM = 'https://synthetic-selfhost.invalid'
 const SESSION_A = 'SYNTHETIC-ETEBASE-SESSION-A'
 const SESSION_B = 'SYNTHETIC-ETEBASE-SESSION-B'
@@ -288,6 +289,31 @@ describe('the receiving tab while it ends its account', () => {
 
     expect(useEtebaseStore.getState().account).toBe(newer)
     expect(useEtebaseStore.getState().accountFingerprint).toBe(FP_B)
+  })
+
+  it('ends a newer account bound while it ends the old one, once another tab logs that one out too', async () => {
+    await openSignedInTab()
+    withCalendar()
+    const user = useAuthStore.getState().user
+    const newer = { synthetic: 'account-B' }
+
+    localStorage.setItem(GENERATION, NEW_GENERATION)
+    storageEvent(GENERATION, OLD_GENERATION, NEW_GENERATION)
+    // A sign-in here takes the boundary and binds account B before the receiver's store import resolves.
+    useEtebaseStore.getState().destroy()
+    useEtebaseStore.setState({ account: newer, accountFingerprint: FP_B } as any)
+    establishLogoutGeneration(NEW_GENERATION)
+    useAuthStore.setState({ user, isAuthenticated: true })
+    // Another tab then logs account B out too.
+    localStorage.setItem(GENERATION, LATER_GENERATION)
+    storageEvent(GENERATION, NEW_GENERATION, LATER_GENERATION)
+    // Precondition: that event came while the first teardown ran, so it signed nothing out yet.
+    expect(useAuthStore.getState().user).toBe(user)
+    expect(useEtebaseStore.getState().account).toBe(newer)
+
+    await waitFor(() => expect(useEtebaseStore.getState().account).toBeNull(), { timeout: 1500 })
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(localStorage.getItem(GENERATION)).toBe(LATER_GENERATION)
   })
 
   it('characterization: StrictMode installs one receiver, and an unmounted provider receives nothing', async () => {

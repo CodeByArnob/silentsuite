@@ -2548,6 +2548,29 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
         .toEqual({ saved: false, told: ['not sent, checked: true'], writes: [], onServer: BASE_BODY })
     })
 
+    it('the read right after a new record was stored fails once, and nothing discards it: the editor sends the text once write access is back', async () => {
+      const { account, shared, item, id, A, base } = await twoTabsOnSharedNote()
+      const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+      A.listNotebooks(0)
+      let storedAtFailedRead: (string | null)[] | undefined
+      vi.spyOn(A.queue, 'readOutstanding').mockImplementationOnce(async () => {
+        storedAtFailedRead = (await records()).map((r) => r.body)
+        throw new DOMException('read failed', 'UnknownError')
+      })
+      await readOnlySave(A, id, draft, base)
+      const [record] = await records()
+      expect(record).toMatchObject({ body: DRAFT_BODY })
+      // The read that failed came after the new record was stored.
+      expect(storedAtFailedRead).toEqual([DRAFT_BODY])
+      A.listNotebooks(2)
+      const writesBefore = server.writes().length
+
+      const result = await editorSaves(A, id, draft, base)
+
+      expect({ ...result, writes: server.writes().slice(writesBefore).map((r) => r.status), onServer: await serverText(account, shared, item.uid) })
+        .toEqual({ saved: true, told: [], writes: [200], onServer: DRAFT_BODY })
+    })
+
     it('the same text stored again by another tab, which holds it as not confirmed, then this tab\'s save of it is refused: it stays not confirmed, and nothing is sent after a reload', async () => {
       const setup = await bothTabsHoldReplayedText()
       const { account, shared, own, item, id, A, B, record } = setup

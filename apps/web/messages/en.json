@@ -685,6 +685,7 @@
     "readWrite": "Read/write",
     "unknownAccess": "Unknown access",
     "missingKey": "Sender key unavailable",
+    "unsupportedType": "This invitation is for a kind of collection the app does not use. You can decline it.",
     "decline": "Decline",
     "review": "Review",
     "refresh": "Refresh",

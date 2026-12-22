@@ -59,6 +59,8 @@ const coreMock = vi.hoisted(() => ({
   fetchUserProfile: vi.fn(),
   getPublicKeyFingerprint: vi.fn(),
   snapshotInvitation: vi.fn(),
+  invitationCollectionType: vi.fn(),
+  isSupportedInvitationType: vi.fn(),
   listCollectionMembers: vi.fn(),
   removeCollectionMember: vi.fn(),
   leaveCollection: vi.fn(),
@@ -143,6 +145,8 @@ beforeEach(() => {
   coreMock.fetchUserProfile.mockReset()
   coreMock.getPublicKeyFingerprint.mockReset()
   coreMock.snapshotInvitation.mockReset()
+  coreMock.invitationCollectionType.mockReset()
+  coreMock.isSupportedInvitationType.mockReset()
   coreMock.listCollectionMembers.mockReset()
   coreMock.removeCollectionMember.mockReset()
   coreMock.leaveCollection.mockReset()
@@ -1985,6 +1989,10 @@ describe('useEtebaseStore sharing key confirmation', () => {
       }
       return Object.freeze({ ...inv, fromPubkey: inv.fromPubkey.slice(), signedEncryptionKey: inv.signedEncryptionKey.slice() })
     })
+    coreMock.invitationCollectionType.mockReturnValue('etebase.vevent')
+    coreMock.isSupportedInvitationType.mockImplementation((type: string) => (
+      ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', 'etebase.md.note'].includes(type)
+    ))
     coreMock.inviteToCollection.mockResolvedValue(undefined)
     coreMock.acceptInvitation.mockResolvedValue(undefined)
     coreMock.rejectInvitation.mockResolvedValue(undefined)
@@ -2122,10 +2130,42 @@ describe('useEtebaseStore sharing key confirmation', () => {
     const views = await useEtebaseStore.getState().listIncomingInvitations()
 
     expect(views).toHaveLength(2)
-    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'senderFingerprint', 'senderName', 'uid'])
+    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'senderFingerprint', 'senderName', 'supported', 'uid'])
     expect(views.every((view) => Object.isFrozen(view))).toBe(true)
-    expect(views[0]).toMatchObject({ uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)) })
+    expect(views[0]).toMatchObject({
+      uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)), supported: true,
+    })
     expect(views[1].senderName).toBeNull()
+  })
+
+  it('offers only decline for an invitation for a collection type the app does not use', async () => {
+    const { account } = setupSharing()
+    coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation()])
+    coreMock.invitationCollectionType.mockReturnValueOnce('silentsuite.preferences')
+    const [view] = await useEtebaseStore.getState().listIncomingInvitations()
+
+    const [readAccount, readSnapshot] = coreMock.invitationCollectionType.mock.calls[0]
+    expect(readAccount).toBe(account)
+    expect(Object.isFrozen(readSnapshot)).toBe(true)
+    expect(view).toMatchObject({ uid: 'invite-1', senderName: 'friend@example.com', supported: false, senderFingerprint: null })
+    await expect(useEtebaseStore.getState().acceptInvitation(view, hex(sharingKey(70)))).resolves.toBe(false)
+    expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
+    await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)
+    expect(coreMock.rejectInvitation).toHaveBeenCalledTimes(1)
+    expect(coreMock.rejectInvitation.mock.calls[0][1]).toMatchObject({ uid: 'invite-1' })
+  })
+
+  it('fails closed for an invitation that cannot be opened while still allowing reject', async () => {
+    setupSharing()
+    coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation()])
+    coreMock.invitationCollectionType.mockImplementationOnce(() => { throw new Error('cannot open') })
+    const [view] = await useEtebaseStore.getState().listIncomingInvitations()
+
+    expect(view).toMatchObject({ uid: 'invite-1', senderFingerprint: null, supported: true })
+    await expect(useEtebaseStore.getState().acceptInvitation(view, hex(sharingKey(70)))).resolves.toBe(false)
+    expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
+    await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)
+    expect(coreMock.rejectInvitation).toHaveBeenCalledTimes(1)
   })
 
   it('accepts only the list-time snapshot, unaffected by mutation or a later refresh', async () => {

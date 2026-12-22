@@ -30,7 +30,8 @@ LOGIN_REPLY = msgpack.packb({"token": "fixture"}, use_bin_type=True)
 def _reply(handler, status, body, headers=()):
     payload = msgpack.packb(body, use_bin_type=True)
     handler.send_response(status)
-    handler.send_header("Content-Type", "application/msgpack")
+    for value in getattr(handler.server, "content_types", ("application/msgpack",)):
+        handler.send_header("Content-Type", value)
     for name, value in headers:
         handler.send_header(name, value)
     handler.send_header("Content-Length", str(len(payload)))
@@ -42,11 +43,7 @@ def _verify_reply(handler, body):
     """The server's /mfa/verify/ answers, keyed by the submitted code."""
     code = body["code"]
     if code in {"123456", "K7M2-QX9D-AAAA-BBBB"}:
-        handler.send_response(200)
-        handler.send_header("Content-Type", "application/msgpack")
-        handler.send_header("Content-Length", str(len(LOGIN_REPLY)))
-        handler.end_headers()
-        handler.wfile.write(LOGIN_REPLY)
+        _reply(handler, 200, {"token": "fixture"})
     elif code == "locked":
         _reply(handler, 429, {"code": "mfa_too_many_attempts", "detail": "Too many"}, [("Retry-After", "90")])
     elif code == "expired":
@@ -114,7 +111,7 @@ def _relayed_post(upstream, continuation, api_path):
             {"Host": target.netloc, "Content-Type": "application/msgpack"},
         )
         response = connection.getresponse()
-        return response.status, response.read()
+        return response.status, response.read(), response.headers.get_all("Content-Type", [])
     finally:
         relay.shutdown()
         relay.server_close()
@@ -124,12 +121,35 @@ def test_relay_answers_mfa_required_with_the_verify_reply(mfa_upstream):
     upstream, requests = mfa_upstream
     continuation = etebase_transport._MfaContinuation("totp", "123456")
 
-    assert _relayed_post(upstream, continuation, "api/v1/authentication/login/") == (200, LOGIN_REPLY)
+    assert _relayed_post(upstream, continuation, "api/v1/authentication/login/") == (
+        200, LOGIN_REPLY, ["application/msgpack"],
+    )
     assert continuation.error is None
     assert requests[1] == (
         "/base/api/v1/authentication/mfa/verify/",
         {"mfaToken": "pending-token", "method": "totp", "code": "123456"},
     )
+
+
+@pytest.mark.parametrize("endpoint", ["login", "login_challenge"])
+@pytest.mark.parametrize(("values", "valid"), [
+    ([r'application/msgpack; profile="a,b; c\"d"; charset=utf-8'], True),
+    (["application/msgpack\r\n ; charset=utf-8"], False),
+    (["application/msgpack", "text/plain"], False),
+    (['text/plain; name="a', 'b"'], False),
+    (["text/plain, application/msgpack"], False),
+    (['text/plain; name="a\x00b"'], False),
+])
+def test_relay_forwards_only_one_valid_content_type(mfa_upstream, endpoint, values, valid):
+    upstream, _ = mfa_upstream
+    upstream.content_types = values
+    continuation = etebase_transport._MfaContinuation("totp", "123456")
+
+    status, body, types = _relayed_post(upstream, continuation, f"api/v1/authentication/{endpoint}/")
+
+    expected = (200, LOGIN_REPLY) if endpoint == "login" else (201, msgpack.packb({"echo": True}))
+    assert (status, body) == expected
+    assert types == (values if valid else [])
 
 
 def test_relay_accepts_a_recovery_code(mfa_upstream):
@@ -149,7 +169,7 @@ def test_relay_records_why_the_code_failed(mfa_upstream, code, error_type, serve
     upstream, _ = mfa_upstream
     continuation = etebase_transport._MfaContinuation("totp", code)
 
-    status, _ = _relayed_post(upstream, continuation, "api/v1/authentication/login/")
+    status, _, _ = _relayed_post(upstream, continuation, "api/v1/authentication/login/")
 
     assert status in {401, 429}
     assert isinstance(continuation.error, error_type)
@@ -163,7 +183,7 @@ def test_relay_passes_other_requests_through(mfa_upstream):
     upstream, requests = mfa_upstream
     continuation = etebase_transport._MfaContinuation("totp", "123456")
 
-    status, body = _relayed_post(upstream, continuation, "api/v1/authentication/login_challenge/")
+    status, body, _ = _relayed_post(upstream, continuation, "api/v1/authentication/login_challenge/")
 
     assert (status, msgpack.unpackb(body)) == (201, {"echo": True})
     assert [path for path, _ in requests] == ["/base/api/v1/authentication/login_challenge/"]
@@ -856,6 +876,6 @@ def test_code_retry_reports_gateway_rate_limit(mfa_upstream, endpoint):
     upstream, _ = mfa_upstream
     upstream.throttled = True
     continuation = etebase_transport._MfaContinuation("totp", "123456")
-    status, _ = _relayed_post(upstream, continuation, f"api/v1/authentication/{endpoint}/")
+    status, _, _ = _relayed_post(upstream, continuation, f"api/v1/authentication/{endpoint}/")
     assert status == 429
     assert continuation.error.user_message == "Too many attempts. Try again in 1 minute."

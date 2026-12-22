@@ -16,6 +16,7 @@ import json
 import math
 import multiprocessing
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -52,6 +53,12 @@ _TIMEOUT = 120
 # The SDK's HTTP client gives up on a request after this many seconds.
 _SDK_TIMEOUT = 30
 _HEADERS = ("Accept", "Authorization", "Content-Type", "User-Agent")
+_HTTP_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+# Quoted parameters can contain commas, semicolons and escaped quotes.
+_QUOTED_VALUE = r'"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"'
+_CONTENT_TYPE = re.compile(
+    rf"{_HTTP_TOKEN}/{_HTTP_TOKEN}(?: *; *{_HTTP_TOKEN}=(?:{_HTTP_TOKEN}|{_QUOTED_VALUE}))* *"
+)
 _SESSION_PREFIX = "bridge-mtls-v1:"
 
 
@@ -878,6 +885,14 @@ def restore(account_class, client_class, server_url, session, *, offline=False):
     return account
 
 
+def _reply_content_type(response):
+    # getheader joins duplicate fields, which could look like one quoted value.
+    values = response.headers.get_all("Content-Type", [])
+    if len(values) == 1 and _CONTENT_TYPE.fullmatch(values[0]):
+        return values[0]
+    return None
+
+
 def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None):
     hostname, port, base_path = server
     capability = secrets.token_urlsafe(32)
@@ -912,7 +927,10 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
             payload = response.read(_MAX_MFA_REPLY + 1)
             if len(payload) > _MAX_MFA_REPLY:
                 raise ValueError("2FA reply is too large")
-            reply_headers = {name: response.getheader(name, "") for name in ("Content-Type", "Retry-After")}
+            reply_headers = {
+                "Content-Type": _reply_content_type(response),
+                "Retry-After": response.getheader("Retry-After", ""),
+            }
             return response.status, reply_headers, payload
         finally:
             connection.close()
@@ -993,11 +1011,11 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
                     upstream.close()
                     if len(challenge) <= _MAX_MFA_REPLY:
                         reply = mfa.finish(challenge, lambda target, data: _send(target, data, headers))
-                    reply = reply or (401, response.getheader("Content-Type"), challenge)
+                    reply = reply or (401, _reply_content_type(response), challenge)
                 elif grant is not None and is_password_login and response.status == 200:
                     body = response.read(_MAX_MFA_REPLY + 1)
                     upstream.close()
-                    reply = (200, response.getheader("Content-Type"), body)
+                    reply = (200, _reply_content_type(response), body)
                 if grant is not None and reply is not None and reply[0] == 200 and len(reply[2]) <= _MAX_MFA_REPLY:
                     # The login reply, or the /mfa/verify/ reply that stands in for it.
                     reply = (200, reply[1], grant.take(reply[2]))
@@ -1029,7 +1047,7 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
                 return
             try:
                 self.send_response(response.status)
-                if content_type := response.getheader("Content-Type"):
+                if content_type := _reply_content_type(response):
                     self.send_header("Content-Type", content_type)
                 if response.length is not None:
                     self.send_header("Content-Length", str(response.length))

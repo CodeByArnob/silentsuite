@@ -41,6 +41,8 @@ import {
   isOfflineError,
   isQueueStorageFailure,
   readOutstanding,
+  queueTaskEdit,
+  taskEditBinding,
   reopenAfterSessionEnd,
   hasSessionEnded,
   replaceStub,
@@ -55,6 +57,7 @@ import {
 import type { OfflineResume } from '@/app/lib/offline-resume'
 import type { AcceptedCollection, VerifiedItems } from '@/app/lib/offline-copy'
 import { offlineGeneration } from '@/app/lib/offline-generation'
+import { quietOfflineToastForDelete } from '@/app/lib/offline-save-notice'
 import { secureGet } from '@/app/lib/secure-storage'
 import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-renewal'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -1137,6 +1140,54 @@ export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteReco
 }
 
 /**
+ * Whether this browser keeps a held text record of the note that holds `text` without `copy` (#1113 D1),
+ * read afresh from the queue: true when a record of the note held as refused or failed text opens to
+ * exactly this title and body with no copy or another one (another UID, or this UID at another revision),
+ * or does not open to its own text (it may hold this one); false when the note has no such record, its
+ * record holds other text (another tab's held text or refused offline edit), or it holds this text with
+ * this copy, which a reload re-sends;
+ * 'unknown' when this account's queue cannot be read. The record is opened in this page only; nothing is sent.
+ */
+export async function heldRecordHoldsTextWithoutCopy(
+  itemUid: string,
+  text: { title: string; content: string },
+  copy: Pick<SealedNoteCopy, 'uid' | 'revision'> | undefined,
+): Promise<boolean | 'unknown'> {
+  const accountEpoch = getAccountEpoch()
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
+  if (!guard) return 'unknown'
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  let outstanding: QueueEntry[]
+  try {
+    outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+  } catch (err) {
+    if (isOfflineQueueBoundaryCancellation(err)) throw err
+    return 'unknown'
+  }
+  assertGuard()
+  // A missing note can still reopen its held text after reload, just like a refused edit.
+  if (!outstanding.some((entry) => isHeldTextReason(entry.held) || entry.held === 'target-missing')) return false
+  // Read as v1 or v2: an offline edit whose replay was refused stays held 'base-changed' with its v1
+  // payload, which holds its own text and no copy, so it is compared like the page's own record.
+  const record = outstanding.length === 1 ? outstanding[0] : undefined
+  let payload: SealedNotePayload | null = null
+  if (record && record.type === 'sealed-update' && record.sealed
+    && typeof record.rev === 'number' && record.itemUid === itemUid) {
+    try {
+      const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+      payload = opened.kind === 'opened' ? parseSealedNotePayload(opened.plaintext) : null
+    } catch (err) {
+      if (isOfflineQueueBoundaryCancellation(err)) throw err
+    }
+  }
+  assertGuard()
+  if (!payload) return true
+  if (payload.body.meta.name !== text.title || payload.body.content !== text.content) return false
+  return !copy || payload.copy?.uid !== copy.uid || payload.copy.revision !== copy.revision
+}
+
+/**
  * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
  * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
  * storing the same text again move its revision on without changing its text. When it still opens to exactly
@@ -2158,6 +2209,17 @@ function sdkErrorNamed(err: unknown, name: string): boolean {
 }
 
 /**
+ * The server refused a write, so it did not apply it: 401, 403, 404 and 409 (named SDK errors
+ * without a status) or any other 4xx. A 5xx, a network error or any other error says nothing about
+ * whether the write landed: a proxy can lose the answer to a write the server applied.
+ */
+function isDefiniteRefusal(err: unknown): boolean {
+  if (['ConflictError', 'UnauthorizedError', 'PermissionDeniedError', 'NotFoundError'].some((name) => sdkErrorNamed(err, name))) return true
+  const status = err instanceof Error ? (err as { status?: unknown }).status : undefined
+  return typeof status === 'number' && status >= 400 && status <= 499
+}
+
+/**
  * Reads a notebook fresh before a note is written into it. The read's deleted state and revision
  * decide whether the write is sent, and its main item is the write's dependency; the write itself
  * goes through the notebook object this browser already holds. A read whose uid is not the one
@@ -2684,6 +2746,21 @@ function pimUid(content: string): string | null {
   return match?.[1]?.trim() || null
 }
 
+async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
+  if (!entry.sealed || !entry.collectionUid || !entry.itemUid || !entry.expectedEtag) return undefined
+  const opened = await cacheOpenQueuePayload(entry.sealed,
+    taskEditBinding(guard.accountFingerprint, entry.itemUid), guard.accountEpoch)
+  if (opened.kind !== 'opened') return undefined
+  try {
+    const body = JSON.parse(opened.plaintext)
+    if (body?.v === 1 && body.collectionUid === entry.collectionUid && body.expectedEtag === entry.expectedEtag &&
+        typeof body.content === 'string') return body.content as string
+  } catch {
+    // An unreadable edit must never fall back to the display copy.
+  }
+  return undefined
+}
+
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
   if (!entry.sealed) return entry.content
   if (!entry.tempId || !entry.collectionUid) return undefined
@@ -2728,6 +2805,10 @@ async function withQueuedEdits(
       // A refresh may already include a create whose upload response was lost.
       const eventUid = content && pimUid(content)
       if (eventUid && items.some(item => item.collectionUid === collectionUid && pimUid(item.content) === eventUid)) continue
+    } else if (entry.type === 'sealed-update' && type === 'tasks') {
+      if (entry.held) continue
+      content = await taskEditContent(entry, guard)
+      check()
     } else if (entry.type === 'sealed-update') {
       // Held text and prepared copies have their own recovery UI. Never
       // substitute the display cache for a missing or unreadable seal.
@@ -3997,6 +4078,7 @@ interface EtebaseActions {
     options?: {
       suppressErrorToast?: boolean
       persistEncryptedOfflineContent?: boolean
+      taskBase?: string
       meta?: ItemMeta
       /**
        * Owning collection for an item that is not in memory, such as one known
@@ -4049,8 +4131,11 @@ interface EtebaseActions {
     /**
      * #744 §9: remove the source only at `sourceRevision`. On a conflict the copy is
      * taken back; offline, the source delete is admitted only conditionally.
+     * `keepBothOnNetworkError`: when that delete cannot be admitted after a network error,
+     * keep both rather than take the copy back, since the answer to a delete that landed can
+     * be lost that way too.
      */
-    options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
+    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
   ) => Promise<string | null>
 
   /**
@@ -5581,6 +5666,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
 
+    // Keep an edit that lost its list available for Retry or Discard.
+    // Incomplete discovery alone does not establish a loss of access.
+    if (entry.type === 'sealed-update' && entry.collectionType === 'tasks' &&
+        !canWriteCollection(resolveCollection(collections, 'tasks', entry.collectionUid))) {
+      if (get().domainLoadState.tasks === 'loaded') await checkpoint({ status: 'failed' })
+      throw new ReplayNotConfirmedError('Task list is unavailable')
+    }
+
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
       assertOfflineQueueAccountGuard(guard, get())
@@ -5679,6 +5772,39 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         stoken = nextStoken(response)
       } while (true)
     }
+    // A move's source delete (`movedCopy`) is sent only while the copy the move made is live, so a
+    // copy deleted meanwhile leaves the source in place instead of losing both. A read that fails is
+    // thrown as the source's own reads are; a record that names no usable copy counts as a copy gone.
+    const movedCopyLive = async (): Promise<boolean> => {
+      const copy = entry.movedCopy
+      if (!copy || typeof copy.collectionUid !== 'string' || !copy.collectionUid
+        || typeof copy.itemUid !== 'string' || !copy.itemUid
+        // A move's copy is a new item: a record naming the item itself names no copy.
+        || copy.itemUid === entry.itemUid) return false
+      // A delete of the copy waiting in this browser's queue is sent after this one: sending this
+      // one would delete both.
+      const copyDeleteQueued = async () => {
+        assertOfflineQueueAccountGuard(guard, get())
+        const queued = await getQueuedMutations(guard)
+        assertOfflineQueueAccountGuard(guard, get())
+        return queued.some((other) => other.id !== entry.id && other.type === 'delete'
+          && other.collectionType === entry.collectionType && other.itemUid === copy.itemUid)
+      }
+      if (await copyDeleteQueued()) return false
+      let copyCollection: any
+      try {
+        copyCollection = await core.getCollection(account, copy.collectionUid)
+      } catch (err) {
+        // A collection this account can no longer read holds no copy for it.
+        if (sdkErrorNamed(err, 'NotFoundError')) return false
+        throw err
+      }
+      assertOfflineQueueAccountGuard(guard, get())
+      if (copyCollection.isDeleted) return false
+      if (!(await findRemoteItemByUid(copyCollection, copy.itemUid))) return false
+      // Checked again after the reads: another tab can queue a delete of the copy meanwhile.
+      return !(await copyDeleteQueued())
+    }
 
     const publishConfirmedReplayItem = (
       item: any,
@@ -5713,7 +5839,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!entry.itemUid) throw new ReplayNotConfirmedError('Replay requires an item UID')
       if (!entry.collectionUid) throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
       const cached = itemCache.get(entry.itemUid)
-      if (cached && !resumed) {
+      if (cached && !resumed && !(entry.collectionType === 'tasks' && entry.expectedEtag)) {
         if (itemCollectionMap.get(entry.itemUid) !== entry.collectionUid) {
           throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
         }
@@ -5729,7 +5855,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     const requireItem = async () => {
       const item = await findItem()
-      if (!item) throw new ReplayNotConfirmedError('Replay item is unavailable')
+      if (!item) {
+        // Only a complete owner listing proves absence. A failed read
+        // throws above and leaves this edit pending for the next reconnect.
+        if (entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag) {
+          assertOfflineQueueAccountGuard(guard, get())
+          await checkpoint({ status: 'failed' })
+        }
+        throw new ReplayNotConfirmedError('Replay item is unavailable')
+      }
       return item
     }
 
@@ -5741,9 +5875,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
       if (result.kind === 'conflict') {
-        // Retrying the same event revision cannot resolve a competing edit.
+        // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
-        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+        if ((entry.type === 'update' && entry.collectionType === 'calendar') ||
+            (entry.type === 'sealed-update' && entry.collectionType === 'tasks' && entry.expectedEtag)) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -5821,6 +5956,24 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         return { remoteMutationConfirmed: true }
       }
       case 'sealed-update': {
+        if (entry.collectionType === 'tasks') {
+          const content = await taskEditContent(entry, guard)
+          assertOfflineQueueAccountGuard(guard, get())
+          if (content === undefined) throw new ReplayNotConfirmedError('Task edit is unavailable')
+          const collection = requireCollection(entry.collectionUid, 'owner')
+          const item = await requireItem()
+          assertOfflineQueueAccountGuard(guard, get())
+          // A lost response or a failed snapshot retirement can leave an
+          // already applied edit queued. Only the exact body proves success.
+          const raw = await item.getContent()
+          if ((typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) === content) {
+            publishConfirmedReplayItem(item, item.uid, collection.uid)
+            return { remoteMutationConfirmed: true }
+          }
+          await update(collection, item, content)
+          assertOfflineQueueAccountGuard(guard, get())
+          return { remoteMutationConfirmed: true }
+        }
         // #744 sealed replay (§12): write the accepted text only while the
         // server still holds the editing base it was typed on; otherwise hold.
         let rev = entry.rev
@@ -6057,18 +6210,48 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           // Loaded before the delete, so nothing can fail between the delete and its record.
           const noteStore = entry.collectionType === 'notes' ? await import('@/app/stores/use-note-store') : null
           assertOfflineQueueAccountGuard(guard, get())
+          // A moved note's contact links follow it to its copy once the original is deleted.
+          const moveLinksToCopy = (copyLive: boolean) => {
+            if (!copyLive || entry.collectionType !== 'notes' || !entry.movedCopy || !entry.collectionUid || !entry.itemUid) return
+            noteContactLinkMoveCommitted({
+              epoch: guard.accountEpoch,
+              source: { collectionUid: entry.collectionUid, itemUid: entry.itemUid },
+              destination: { collectionUid: entry.movedCopy.collectionUid, itemUid: entry.movedCopy.itemUid },
+            })
+          }
           if (child.isDeleted) {
             // Already deleted on the server (an earlier try's delete whose response was lost, or
             // another device's): recorded as this delete would be.
+            // The server already holds the end state: a copy read that fails leaves only the links
+            // where they are. A lost connection waits for the next replay, which reads it again.
+            const copyLive = noteStore !== null && entry.movedCopy !== undefined && await movedCopyLive().catch((err) => {
+              if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
+              return false
+            })
+            assertOfflineQueueAccountGuard(guard, get())
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+            moveLinksToCopy(copyLive)
             return { remoteMutationConfirmed: true }
           }
+          // Checked last, so that only the delete request itself follows the read of the copy.
+          const copyLive = entry.movedCopy !== undefined && await movedCopyLive()
+          assertOfflineQueueAccountGuard(guard, get())
+          if (entry.movedCopy !== undefined && !copyLive) return { remoteMutationConfirmed: true }
           const result = await core.deleteItemIfUnchanged(account, owner, child, {
             etagOverride: entry.expectedEtag,
             beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
           })
           assertOfflineQueueAccountGuard(guard, get())
           if (result.kind === 'conflict') {
+            // A delete that landed after the read above (another device's, or a move's own whose
+            // answer was lost) also answers 409: read once more, and a tombstone is done as above.
+            const reread = await findRemoteItemByUid(owner, entry.itemUid, true)
+            assertOfflineQueueAccountGuard(guard, get())
+            if (reread?.isDeleted) {
+              noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+              moveLinksToCopy(copyLive)
+              return { remoteMutationConfirmed: true }
+            }
             if (entry.collectionType === 'contacts') {
               let name: string | undefined
               try {
@@ -6087,6 +6270,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             // Deleted on the server at the revision it was authorized at, as a live delete
             // records: a sync that read the note before stays without it.
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+            moveLinksToCopy(copyLive)
           }
           return { remoteMutationConfirmed: true }
         }
@@ -6096,6 +6280,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Already gone on the server (deleted elsewhere, or an earlier delete
         // whose response was lost): the wanted end state holds.
         if (!item) return { remoteMutationConfirmed: true }
+        // An offline move at an unknown revision: sent, as above, only while its copy is live.
+        if (entry.movedCopy !== undefined && !(await movedCopyLive())) return { remoteMutationConfirmed: true }
+        assertOfflineQueueAccountGuard(guard, get())
         await drop(collection, item)
         assertOfflineQueueAccountGuard(guard, get())
         return { remoteMutationConfirmed: true }
@@ -6524,9 +6711,71 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return queueOfflineUpdate(type, itemUid, knownCollectionUid, content, options?.meta, options, offlineQueueGuard, accountEpoch, get)
     }
 
+    const taskGeneration = type === 'tasks' && get().offlineCopy?.generation
     try {
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
+      if (type === 'tasks' && taskGeneration) {
+        const revision = core.savedRevisionOf(item)
+        // Discovery pauses replay. Previously discovered lists retain their
+        // access level, while a cold offline copy opens task lists read-only.
+        const current = () => get().offlineCopy?.generation === taskGeneration && offlineGeneration() === taskGeneration &&
+          get().itemCache.get(itemUid) === item && get().itemCollectionMap.get(itemUid) === collection.uid &&
+          canWriteCollection(resolveCollection(get().collections, type, collection.uid))
+        if (!revision || !current()) return false
+        const beforeDispatch = () => {
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!current()) throw new AccountBoundaryChangedError()
+        }
+        const key = { collectionType: type, itemUid } as const
+        const pending = (await readOutstanding(key, offlineQueueGuard)).length > 0
+        const queue = async (): Promise<'queued' | false> => {
+          const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
+            if (pending !== !!prior) return null
+            beforeDispatch()
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+            if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
+            beforeDispatch()
+            return cacheSealQueuePayload(JSON.stringify({ v: 1, collectionUid: collection.uid, expectedEtag: revision, content }),
+              taskEditBinding(offlineQueueGuard.accountFingerprint, itemUid), accountEpoch)
+          }, current)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          return saved ? 'queued' : false
+        }
+        if (pending) return await queue()
+        if (options?.taskBase) {
+          // A poll can advance the SDK cache before the task list repaints.
+          // Compare the same model the list parsed. Imported tasks without
+          // timestamps acquire local dates each time they are parsed.
+          const raw = await item.getContent()
+          const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+          const base = core.deserializeTask(options.taskBase)
+          const remote = core.deserializeTask(source)
+          if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
+          if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
+          // A just-saved body can be byte-identical even when parsing
+          // normalizes categories or completion before the next repaint.
+          if (source !== options.taskBase && core.serializeTask(remote) !== options.taskBase) return false
+        }
+        beforeDispatch()
+        try {
+          const result = await core.updateItemIfUnchanged(account, collection, item, content, options?.meta, {
+            etagOverride: revision, beforeDispatch,
+          })
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (result.kind === 'conflict') {
+            if (!options?.suppressErrorToast) showErrorToast('This task changed. Sync and try again.')
+            return false
+          }
+          if (current()) set({ itemCache: new Map(get().itemCache).set(itemUid, result.item) })
+          return 'remote'
+        } catch (error) {
+          if (!isOfflineError(error)) throw error
+          beforeDispatch()
+          return await queue()
+        }
+      }
       // The SDK changes its argument before dispatch. Keep the saved cache
       // intact for a refused bundled task edit or a discarded calendar update.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
@@ -6558,7 +6807,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return 'remote'
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
-      if (isOfflineError(err)) {
+      if (!taskGeneration && isOfflineError(err)) {
         // The SDK mutates the working copy before sending. Replay at its saved
         // revision so a later server edit cannot be overwritten on reconnect.
         const queued = type === 'calendar' ? { ...options, admissionRevision: item.encryptedItem?.lastEtag } : options
@@ -6684,6 +6933,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const movedUid = await get().moveItem('calendar', copy.uid, copy.content, destination.uid, source.uid, undefined, {
             sourceRevision: copy.revision,
             offlineAllowed: false,
+            keepBothOnNetworkError: true,
             suppressErrorToast: true,
             onSaved: (etag) => { destinationRevision = etag },
           })
@@ -6709,7 +6959,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
     if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
@@ -6783,9 +7033,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let keepSourceUntilQueuedDelete = false
+      let sendQueuedNow = false
 
       const moveFailed = (): null => {
         if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
+        return null
+      }
+      // The source delete may have landed, but nothing confirmed it and it could not be queued:
+      // the copy stays, since taking it back could leave the item in neither place.
+      const keptBoth = (): null => {
+        if (!options?.suppressErrorToast) {
+          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`)
+        }
         return null
       }
       // #744 §13: a failed conditional move takes its copy back, only at the copy's own
@@ -6831,27 +7090,69 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (removed.kind === 'conflict') return await takeBackCopy()
         } else {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          await core.deleteItem(account, sourceCollection, item)
+          // A clone, so a failed delete leaves the cached item unmarked and deleteProof below
+          // still sees the revision this move was asked at.
+          await core.deleteItem(account, sourceCollection, cloneForDelete(item))
         }
         assertCurrentAccountEpoch(accountEpoch)
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
-        if (isOfflineError(err)) {
-          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (sourceRevision !== undefined) {
-            // Offline, the source delete is admitted only at the authorized revision; refused, the source stays.
-            const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
-              { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision },
-              offlineQueueGuard,
-            )
+        // Checked first: while the browser is offline every error counts as offline.
+        const offline = isOfflineError(err)
+        if (offline || !isDefiniteRefusal(err)) {
+          // Offline, or a server error after which the source delete may have landed: the copy
+          // stays, and the source delete is queued as an offline move queues it.
+          // Online it is sent at once below, so the shared "Saved offline" toast would be wrong
+          // for it; offline the toast is shown as before.
+          const releaseOfflineToast = offline ? undefined : quietOfflineToastForDelete(type, itemUid)
+          // Replay sends the source delete only while this copy is live: a copy deleted meanwhile (as
+          // a duplicate, say) leaves the source in place instead of losing both.
+          const movedCopy = { collectionUid: targetCollection.uid, itemUid: created.uid }
+          try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-            if (!admitted) return await takeBackCopy()
-          } else {
-            await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
-            assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            if (sourceRevision !== undefined) {
+              // The source delete is admitted only at the authorized revision. Refused, the source
+              // stays: offline the copy is taken back as before (unless the caller keeps both);
+              // after a server error the source may already be gone, so both stay.
+              const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
+                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision, movedCopy },
+                offlineQueueGuard,
+              )
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+              if (!admitted) return offline && !options?.keepBothOnNetworkError ? await takeBackCopy() : keptBoth()
+            } else if (offline) {
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item), movedCopy }, offlineQueueGuard)
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            } else {
+              // After a server error the source can show again until this delete is sent, so it is
+              // removed only at the revision this move was asked at: a later edit to it stays.
+              const revision = core.savedRevisionOf(item)
+              if (!revision) return keptBoth()
+              // Admitted only when nothing else waits for the item: merged into a waiting edit (one
+              // another tab made, say, that this move never saw), the delete would drop that edit.
+              const admitted = await insertIfNoOutstanding(
+                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision, movedCopy },
+                offlineQueueGuard,
+              )
+              assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+              if (!admitted) return keptBoth()
+            }
+          } catch (queueErr) {
+            if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return null
+            // A full disk or a queue that refused the write: the delete is not queued, and the copy stays.
+            if (isQueueStorageFailure(queueErr) || (queueErr instanceof Error && queueErr.name === 'OfflineQueueRefusedError')) {
+              console.error(`[etebase-store] Failed to queue the source delete of a moved ${type} item`, getSafeErrorDetails(queueErr))
+              return keptBoth()
+            }
+            throw queueErr
+          } finally {
+            // The queue tells its listeners before its write resolves, so the claim covers them.
+            releaseOfflineToast?.()
           }
-          logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
+          if (offline) logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
+          else console.error(`[etebase-store] Source delete of moved ${type} item not confirmed - queued it`, getSafeErrorDetails(err))
           keepSourceUntilQueuedDelete = true
+          sendQueuedNow = !offline
         } else if (sourceRevision !== undefined) {
           console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
           return await takeBackCopy()
@@ -6892,6 +7193,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       const revision = core.savedRevisionOf(created)
       if (revision) options?.onSaved?.(revision)
+      // Queued after a server error with the browser online: no online event follows, so the
+      // source delete is sent now rather than at the next reconnect. Not awaited.
+      if (sendQueuedNow && navigator.onLine) {
+        void import('@/app/stores/use-sync-store')
+          .then(({ useSyncStore }) => {
+            const sync = useSyncStore.getState()
+            if (isCurrentAccountEpoch(accountEpoch) && get().offlineReplayBlocked !== true && sync.isOnline) return sync.replayOfflineQueue()
+          })
+          .catch(() => {})
+      }
       return created.uid
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
@@ -7378,7 +7689,7 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
     // counted as omitted, so this run never replaces that type's reminder schedule (B7).
     // A copy item that fails to decrypt counts as omitted too (B7).
-    // A queued calendar or task edit keeps its text only in the encrypted display cache, so the
+    // Calendar edits and older task edits can depend on the encrypted display cache, so the
     // overlay needs that envelope's stored key. A cold document opens it read-only (no key is
     // created); an edit whose text is still missing or unreadable counts as omitted (B7).
     if (!envelopeOpened) envelopeOpened = await cacheOpenStoredEnvelope(accountFingerprint, accountEpoch)

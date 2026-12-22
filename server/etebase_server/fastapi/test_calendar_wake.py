@@ -195,10 +195,13 @@ def test_unavailable_answers_like_an_older_server(phone, settings, monkeypatch, 
 
 
 def test_session_is_required(client, transactional_db):
-    for headers in ({}, {"Authorization": "Token " + "x" * 40}):
+    for headers, code in (
+        ({}, "not_authenticated"),
+        ({"Authorization": "Token " + "x" * 40}, "authentication_failed"),
+    ):
         response = client.get(PREFIX, headers=headers)
         assert response.status_code == 401
-        assert response.json().keys() == {"code"}
+        assert response.json() == {"code": code}
         assert response.headers["cache-control"] == "no-store"
 
 

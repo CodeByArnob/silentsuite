@@ -4,10 +4,11 @@ import typing as t
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.db import Error as DatabaseError
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
 
 from .. import calendar_wake
 from ..db_hack import django_db_cleanup_decorator
@@ -38,7 +39,7 @@ class CalendarWakeRoute(BoundedBodyRoute):
                 response = await handler(request)
             except RequestValidationError:
                 return _error(422, "invalid_request")
-            except HTTPException as error:
+            except HTTPException as error:  # The base class: a missing Authorization header raises it.
                 fallback = {401: "not_authenticated", 413: "request_too_large"}.get(
                     error.status_code, "invalid_request"
                 )

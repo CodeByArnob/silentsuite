@@ -104,7 +104,7 @@ vi.mock('@/app/lib/android-bundle', async importOriginal => {
   const real = await importOriginal<typeof import('@/app/lib/android-bundle')>()
   return { ...real, get isAndroidBundle() { return buildMode.android } }
 })
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 vi.mock('@/app/lib/secure-storage', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/app/lib/secure-storage')>()
   return {
@@ -267,12 +267,17 @@ vi.stubGlobal('BroadcastChannel', undefined)
 
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
 import { CHANGES_NOT_KEPT_MESSAGE, endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, refusedSessionWasReplaced, SERVER_SESSION_DELETE_WAIT_MS, useAuthStore } from '../use-auth-store'
-import { showErrorToast } from '@/app/stores/use-toast-store'
+import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
 import { deleteHeldNoteRecord, openHeldNoteRecords, useEtebaseStore, writeHeldNoteRecord } from '../use-etebase-store'
+import { useCalendarStore } from '../use-calendar-store'
+import { useTaskStore } from '../use-task-store'
+import { useContactStore } from '../use-contact-store'
+import { useNotebookStore } from '../use-notebook-store'
+import { useSyncStore } from '../use-sync-store'
 import { beginClosingNoteSave, countNoteTextOnlyInPage, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
-import { clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
+import { taskEditBinding, clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
@@ -549,6 +554,41 @@ describe('session end without Log out (#1267)', () => {
     expect(billingCalls()).toEqual(['POST /auth/refresh', 'DELETE /auth/session'])
     // It must end, so it waits up to a minute for a replay in another tab before it gives up keeping.
     expect(queueWaits).toEqual([60_000])
+  })
+
+  it.each(['edit', 'delete', 'delete after hold'])('opens a queued task %s after a session end replaces the display key', async action => {
+    await signInWithPendingChange()
+    const binding = taskEditBinding(fingerprint, 'task-2')
+    const sealed = await sealQueuePayload('offline task text', binding, getAccountEpoch())
+    expect(sealed).toBeTruthy()
+    await enqueue({ type: 'sealed-update', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2',
+      expectedEtag: 'rev-1', rev: 1, sealed: sealed! }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    if (action === 'delete after hold') {
+      // An older tab can hold an unfamiliar encrypted task edit.
+      const prior = (await getAll()).find(row => row.itemUid === 'task-2')!
+      const { casStub } = await import('@/app/lib/offline-queue')
+      expect(await casStub(prior.id, prior.rev, { held: 'unreadable' }, {
+        accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint,
+      })).toBe(true)
+    }
+    if (action !== 'edit') {
+      await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' },
+        { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    }
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    const result = await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: getAccountEpoch() })
+    expect(result.restored).toBe(2)
+    const task = (await getAll()).find(row => row.itemUid === 'task-2')
+    expect(task?.held).toBeUndefined()
+    if (action !== 'edit') {
+      expect(task).toMatchObject({ type: 'delete', expectedEtag: 'rev-1' })
+      expect(task?.sealed).toBeUndefined()
+      return
+    }
+    expect(await openQueuePayload(task!.sealed!, binding, getAccountEpoch())).toMatchObject({ kind: 'opened', plaintext: 'offline task text' })
   })
 
   it('keeps each change with the revision of its item the server last confirmed, which a return checks against the server', async () => {
@@ -866,6 +906,42 @@ describe('session end without Log out (#1267)', () => {
     // The text only in this page could not be kept: the sign-in page says so.
     expect(useKeptChangesStore.getState().notKept).toBe('note-text')
     expect(requests).toEqual([])
+  })
+
+  it("a sync-server 401 in a tab whose stored session is now another account's empties this tab's items, names, sync time and toasts, and writes no shared storage", async () => {
+    await signInWithPendingChange()
+    useEtebaseStore.setState({ account: await sessionWithToken('synthetic-refused-token') as never, accountFingerprint: 'synthetic tab account' })
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id })
+    await clearCache()
+    // This tab's account's decrypted items and names, as a loaded tab holds them.
+    useCalendarStore.setState({ events: [{ id: 'ev-a', title: 'Synthetic A appointment' }] } as never)
+    useTaskStore.setState({ tasks: [{ id: 'task-a', title: 'Synthetic A task' }] } as never)
+    useContactStore.setState({ contacts: [{ id: 'ct-a', fullName: 'Synthetic A contact' }] } as never)
+    useNotebookStore.setState({ lists: [{ id: 'nb-a', name: 'Synthetic A notebook', color: '#f59e0b', visible: true, accessLevel: 1 }], activeListId: 'nb-a' })
+    useSyncStore.setState({ lastSyncedAt: new Date(Date.now() - 5 * 60_000) })
+    // The names and preferences the other sign-in saved on this device since.
+    const newer = {
+      'silentsuite-notebooks': '{"state":{"owner":"synthetic-account-B"},"version":0}',
+      'silentsuite-preferences': '{"state":{"owner":"synthetic-account-B"},"version":2}',
+    }
+    for (const [key, value] of Object.entries(newer)) localStorage.setItem(key, value)
+    vi.mocked(clearToasts).mockClear()
+
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // A sign-up here next runs no reset of its own: the end clears this tab's messages and items.
+    await vi.waitFor(() => expect(clearToasts).toHaveBeenCalledTimes(1))
+    expect({
+      events: useCalendarStore.getState().events.length,
+      tasks: useTaskStore.getState().tasks.length,
+      contacts: useContactStore.getState().contacts.length,
+      notebookNames: useNotebookStore.getState().lists.map((list) => list.name),
+      lastSyncedAt: useSyncStore.getState().lastSyncedAt,
+    }).toEqual({ events: 0, tasks: 0, contacts: 0, notebookNames: ['Personal Notes'], lastSyncedAt: null })
+    expect(Object.fromEntries(Object.keys(newer).map((key) => [key, localStorage.getItem(key)]))).toEqual(newer)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
   })
 
   it("a sync-server 401 in a tab whose local data cache is now another account's, with no session stored, signs this tab out, in this tab only", async () => {

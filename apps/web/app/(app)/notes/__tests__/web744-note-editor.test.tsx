@@ -55,7 +55,7 @@ const harness = vi.hoisted(() => {
   }
 })
 
-const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn(), reset: vi.fn() }) },
@@ -81,7 +81,7 @@ import NotesPage from '../page'
 import { chooseNoteAction } from './note-actions'
 import { OfflineToast } from '@/app/components/OfflineToast'
 import { useSyncStore } from '@/app/stores/use-sync-store'
-import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
+import { _resetForTests as resetOfflineQueue, casStub, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache, sealQueuePayload } from '@/app/lib/data-cache'
 import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
@@ -89,6 +89,7 @@ import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/us
 import {
   getMountedNoteEditor,
   getNoteObligation,
+  heldNoteRecordDiscarded,
   markNoteObligation,
   readNewerNoteVersion,
   registerNoteEditor,
@@ -999,6 +1000,9 @@ describe('#744 the rendered note editor saves only through its captured base', (
 
     it('keeps a note read-only while its closing save runs, then shows the refused text', async () => {
       await refusedDraft()
+      // Refused text is sent again only once edited: an edit that ends on the same text makes the close send it.
+      fireEvent.change(titleBox(), { target: { value: `${DRAFT_TITLE} ` } })
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
       const closing = server.holdNext(isTransaction)
       fireEvent.click(otherRow())
       await closing.arrived
@@ -1094,6 +1098,15 @@ describe('#744 the rendered note editor saves only through its captured base', (
       // The peer puts the body back, so the server again matches the base the draft was typed on.
       await peerWrites(account, collection, peerItem, BASE_BODY)
 
+      // A hide sends refused text no more: it waits for an edit.
+      hideTab()
+      await settle()
+      expect(saveStatus()).toHaveTextContent('Not saved')
+      expect(await getAll(queueGuard())).toHaveLength(1)
+
+      // An edit that ends on the same text sends it.
+      fireEvent.change(titleBox(), { target: { value: `${DRAFT_TITLE} ` } })
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
       hideTab()
       await settle()
 
@@ -1252,6 +1265,130 @@ describe('#744 the rendered note editor saves only through its captured base', (
       expect(saveStatus().textContent).toBe('Saved')
       expect(await serverTitle(account, collection, item.uid)).toBe(DRAFT_TITLE)
       expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('sends nothing for text discarded while its save reads the notebook, and says why', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      let failing = true
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (failing && isTransaction(...requestOf(url, options))) return respond(500, { detail: 'Server error' })
+        return server.handle(url, options)
+      }
+      renderNotesPage()
+      fireEvent.click(baseRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      await reloadPage()
+      failing = false
+      const [record] = await getAll(queueGuard())
+      expect(record?.held).toBe('retry-exhausted')
+      const writesBefore = server.transactions.length
+
+      // The editor opens on the text and saves it; the banner's Discard lands before the write goes out.
+      const notebookRead = server.holdNext((method, path) => method === 'get' && path.endsWith(`collection/${collection.uid}`))
+      fireEvent.click(baseRow())
+      await settle()
+      hideTab()
+      await notebookRead.arrived
+      expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+      act(() => heldNoteRecordDiscarded(item.uid, record!.id))
+      notebookRead.release(false)
+      await settle()
+
+      expect(server.transactions).toHaveLength(writesBefore)
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+      expect(await getAll(queueGuard())).toEqual([])
+      // The text stays in the editor, which says it was discarded and offers the copy.
+      expect([titleBox().value, saveStatus().textContent]).toEqual([DRAFT_TITLE, 'Not saved'])
+      expect(ui().getByTestId('note-notice')).toHaveTextContent(messages.Notes.textLetGo)
+      expect(ui().getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
+    })
+
+    it('sends nothing for text discarded while its save reads the notebook, when the editor is typed back to the saved text before the write', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      let failing = true
+      const titlesSent: string[] = []
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (failing && isTransaction(...requestOf(url, options))) return respond(500, { detail: 'Server error' })
+        const response = await server.handle(url, options)
+        if (isTransaction(...requestOf(url, options))) titlesSent.push(await serverTitle(account, collection, item.uid))
+        return response
+      }
+      renderNotesPage()
+      fireEvent.click(baseRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      expect(saveStatus()).toHaveTextContent('Not saved')
+      failing = false
+      const [record] = await getAll(queueGuard())
+      expect(record?.held).toBe('retry-exhausted')
+
+      // The editor sends the text again; the banner's Discard lands, and the editor is typed back, before the write.
+      const notebookRead = server.holdNext((method, path) => method === 'get' && path.endsWith(`collection/${collection.uid}`))
+      hideTab()
+      await notebookRead.arrived
+      expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+      act(() => heldNoteRecordDiscarded(item.uid, record!.id))
+      fireEvent.change(titleBox(), { target: { value: BASE_TITLE } })
+      notebookRead.release(false)
+      await settle()
+
+      expect(titlesSent).not.toContain(DRAFT_TITLE)
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+    })
+
+    it('sends nothing for text discarded while its save reads the notebook, when a second save of it waits behind that one and the editor is typed back to the saved text', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      let failing = true
+      const titlesSent: string[] = []
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (failing && isTransaction(...requestOf(url, options))) return respond(500, { detail: 'Server error' })
+        const response = await server.handle(url, options)
+        if (isTransaction(...requestOf(url, options))) titlesSent.push(await serverTitle(account, collection, item.uid))
+        return response
+      }
+      renderNotesPage()
+      fireEvent.click(baseRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      expect(saveStatus()).toHaveTextContent('Not saved')
+      failing = false
+      const [record] = await getAll(queueGuard())
+      expect(record?.held).toBe('retry-exhausted')
+      const updateItem = useEtebaseStore.getState().updateItem
+      const draftSaves = vi.fn()
+      useEtebaseStore.setState({
+        updateItem: (async (...args: Parameters<typeof updateItem>) => {
+          if (args[3]?.meta?.name === DRAFT_TITLE) draftSaves()
+          return updateItem(...args)
+        }) as typeof updateItem,
+      })
+
+      // The editor sends the text again, and the tab is hidden once more while that save reads the notebook: a
+      // second save of the same text waits behind it. The banner's Discard lands, and the editor is typed back.
+      const notebookRead = server.holdNext((method, path) => method === 'get' && path.endsWith(`collection/${collection.uid}`))
+      hideTab()
+      await notebookRead.arrived
+      hideTab()
+      expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+      act(() => heldNoteRecordDiscarded(item.uid, record!.id))
+      fireEvent.change(titleBox(), { target: { value: BASE_TITLE } })
+      notebookRead.release(false)
+      await settle()
+
+      // Precondition: both saves of the discarded text reached the Etebase store.
+      expect(draftSaves).toHaveBeenCalledTimes(2)
+      expect(titlesSent).not.toContain(DRAFT_TITLE)
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
     })
 
     it('keeps reopened text unsaved even when it is empty, so the newer version is not adopted over it', async () => {

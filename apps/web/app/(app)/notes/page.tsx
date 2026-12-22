@@ -1,6 +1,7 @@
 'use client'
 
-import { FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { androidDomainCanWrite } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,11 +13,13 @@ import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
+import { freePlanSettingsHref, noteReadOnlyReason, type NoteReadOnlyReason } from './note-read-only-reason'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
+import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -33,6 +36,7 @@ import {
   proveNoteBase,
   readNewerNoteVersion,
   registerNoteEditor,
+  noteCopyMayHaveLanded,
   noteEditorStateChanged,
   reopenHeldNoteText,
   releaseHeldNoteDraft,
@@ -54,6 +58,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -66,8 +71,11 @@ import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { NoteBar, NoteRowSlot, useMatchMedia, type OnePaneBar } from './NoteBar'
+import { NotePreviewPending } from './NotePreviewPending'
+import { loadedNotePreview, scheduleNotePreviewWarmup } from './note-preview-warmup'
 import { NoteTitleField } from './NoteTitleField'
 import { useWebKitStorageCap } from './webkit-storage'
+import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
 
 // The editor runs in the browser only. CodeMirror reads document.documentElement at load,
 // and on the server Etebase's React Native shim sets global.document = {}, so loading it
@@ -77,9 +85,12 @@ const MarkdownEditor = dynamic(
   { ssr: false },
 )
 
-// The Markdown renderer is only needed once someone opens a preview.
+// The Markdown renderer is only needed once someone opens a preview. Its code is fetched early, once per
+// page load (note-preview-warmup.ts), and `loading` keeps the page on screen with the busy box in place if it
+// is still on its way when Preview is pressed: without it, React hides the whole page until the code arrives.
 const NoteMarkdownPreview = dynamic(
   () => import('./NoteMarkdownPreview').then((mod) => mod.NoteMarkdownPreview),
+  { loading: () => <NotePreviewPending /> },
 )
 
 // Each save is a new encrypted revision on the server, so wait for a real pause.
@@ -142,6 +153,7 @@ const REFUSAL_KEY = {
   changed: 'conflictChanged',
   unproved: 'conflictUnproved',
   'notebook-deleted': 'notebookUnavailable',
+  'read-only': 'notebookReadOnly',
 } as const satisfies Record<NoteRefusal, string>
 
 const COPY_FAILURE_KEY = {
@@ -171,7 +183,10 @@ const NEWER_MESSAGE_KEY = {
   unknown: 'newerVersionUnknown',
 } as const
 
-const NOTICE_BUTTON_CLASS = 'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const BORDERED_BUTTON_CLASS = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const NOTICE_BUTTON_CLASS = `touch-target ${BORDERED_BUTTON_CLASS}`
+// Move sits in the notebook row, so it is as tall as the select and Preview beside it.
+const MOVE_BUTTON_CLASS = `${NOTE_CONTROL} ${BORDERED_BUTTON_CLASS}`
 
 /**
  * Breakpoint at which the list and the editor sit side by side. A 320 px list
@@ -194,6 +209,8 @@ const LAYOUT = {
     // A sticky bar stops at the padding edge of the scroll area, 12px below its top, and the note scrolls through that strip.
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
+    // As tall as the controls on it (note-control.ts), so their bottoms clear the bar's underline.
+    titleRow: 'max-md:min-h-[44px]',
     inset: 'max-md:pl-[3.25rem]',
     previewInset: 'max-md:pr-[6.25rem] max-md:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'md:hidden',
@@ -212,6 +229,8 @@ const LAYOUT = {
     headingButtons: 'max-lg:hidden',
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
+    // 44px below 768px or with a coarse pointer, 40px between, the heights of the controls on it (note-control.ts).
+    titleRow: 'max-md:min-h-[44px] md:max-lg:min-h-10 [@media(pointer:coarse)]:max-lg:min-h-[44px]',
     inset: 'max-lg:pl-[3.25rem]',
     previewInset: 'max-lg:pr-[6.25rem] max-lg:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'lg:hidden',
@@ -375,14 +394,18 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied }: {
+function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
-  /** Save as a copy can run: the note's own notebook takes it, or it is gone and another one can. */
+  /** Why the note is read-only, when the page can tell for sure; null when it is editable or the reason is unknown. */
+  readOnlyReason: NoteReadOnlyReason | null
+  /** Save as a copy can run: the note's own notebook takes it, or it is gone or read-only and another one can. */
   canCopy: boolean
   /** The note's notebook is no longer listed in this account (deleted elsewhere, or no longer shared). */
   notebookGone: boolean
+  /** The note's notebook is listed read-only for this account (its owner made it read-only). */
+  notebookReadOnly: boolean
   /** Shown, writable notebooks other than the note's own: the choices for a copy once its own is gone. */
   copyTargets: Notebook[]
   /** A move of this note is running, perhaps started from an earlier editor of it (#849). */
@@ -413,6 +436,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   onMove: (notebookId: string) => Promise<boolean>
   /** This note's text was saved as a copy with this id. */
   onCopied: (copyId: string) => void
+  /** A Save as a copy this editor started; the page follows it even after this editor closes. */
+  onCopyStarted: (running: Promise<NoteCopyResult>) => void
 }) {
   const t = useTranslations('Notes')
   const updateNote = useNoteStore((s) => s.updateNote)
@@ -426,6 +451,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const [title, setTitle] = useState(held?.draft.title ?? note.title)
   const [content, setContent] = useState(held?.draft.content ?? note.content)
   const [preview, setPreview] = useState(false)
+  // Once per page load, when the browser is idle after a note opens: the preview's code and a worker's code.
+  useEffect(() => scheduleNotePreviewWarmup(), [])
+  // Chosen when Preview is turned on and kept while it is on: the warmed-up preview renders at once, the
+  // lazy one (still on its way) shows its loading placeholder first.
+  const PreviewBody = useMemo(() => (preview ? loadedNotePreview() ?? NoteMarkdownPreview : NoteMarkdownPreview), [preview])
   // A paste or drop the editor refused because it brought no text; the count makes a repeat read out again.
   const [refusedInput, setRefusedInput] = useState<{ kind: RefusedInput; count: number } | null>(null)
   const [saveState, setSaveState] = useState<SaveState>(
@@ -454,6 +484,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     }
   }, [])
   const editorHintId = useId()
+  const readOnlyReasonId = useId()
   // A move pressed from Move that did not happen returns focus to the picker once it is enabled again.
   const [refocusPicker, setRefocusPicker] = useState(false)
   // The state ("saved" or "queued") whose save ended a failed state: only that one is announced.
@@ -465,13 +496,24 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const [refusal, setRefusal] = useState<NoteRefusal | null>(
     held && isNoteRefusal(held.failed) ? held.failed : null,
   )
+  // The last save sent nothing: this page let go of this text (a Discard here or in another tab, or
+  // newer text another tab kept for the note), and the server does not hold it. An edit saves it.
+  const [letGo, setLetGo] = useState(false)
+  // The text the store last found let go of, sent nothing for, with the server not holding it: saving
+  // that same text again (hiding the tab, closing the editor) has nothing to do.
+  const notSentRef = useRef<Draft | null>(null)
   const [copy, setCopy] = useState<'idle' | 'running' | NoteCopyFailure>(held?.copy ?? 'idle')
   // A copy started from the failed-save notice, which never offers Show newer version: no one else changed the note.
   const [copyFromFailedSave, setCopyFromFailedSave] = useState(false)
   const [newer, setNewer] = useState<NewerView>({ kind: 'closed' })
-  // The copy cannot go into the note's own notebook, which is gone or was found deleted: the
-  // user chooses another one, which may be shared with other people. Nothing is preselected.
-  const needsCopyTarget = notebookGone || refusal === 'notebook-deleted' || copy === 'notebook-deleted'
+  // The note's own notebook is gone or was found deleted: it holds no newer version this account can use.
+  const notebookUnusable = notebookGone || refusal === 'notebook-deleted' || copy === 'notebook-deleted'
+  // This account can no longer edit the note's notebook, as the list shows or a refused save or copy found.
+  const notebookRefusesText = notebookReadOnly || refusal === 'read-only' || copy === 'read-only'
+  // The copy cannot go into the note's own notebook, which is gone, was found deleted or no longer
+  // takes this account's writes: the user chooses another one, which may be shared with other
+  // people. Nothing is preselected, and the note's own notebook is never offered.
+  const needsCopyTarget = notebookUnusable || notebookRefusesText
   // An earlier copy of this text may be in another notebook, one the user picked before a
   // reload: the user picks again, that notebook or none.
   const picksCopyTarget = needsCopyTarget || copy === 'elsewhere'
@@ -480,6 +522,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // With no notebook that can take the copy, the notice says how to get one rather than
   // pointing at an empty menu.
   const unavailableKey = copyTargets.length === 0 ? 'notebookUnavailableNoTarget' : 'notebookUnavailable'
+  const readOnlyKey = copyTargets.length === 0 ? 'notebookReadOnlyNoTarget' : 'notebookReadOnly'
   // Where an earlier copy of this text may already be, when the copy was refused for that.
   const notebookLists = useNotebookStore((s) => s.lists)
   const earlierCopyNotebook = copy === 'elsewhere' ? notebookLists.find((notebook) => notebook.id === getNoteCopyNotebook(note.id)) : undefined
@@ -507,6 +550,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const copyingRef = useRef(held?.copy === 'running')
   // The text now lives in its copy: this editor saves and holds nothing more.
   const handedOffRef = useRef(false)
+  // The server refused this text: it waits for an edit, and only the read-only retry sends it unedited.
+  const refusedRef = useRef(held !== undefined && isNoteRefusal(held.failed))
+  // A Save as a copy of this text may already be on the server: only an edit sends it to this note.
+  const [openedOnLandedCopy] = useState(() => held?.copy !== undefined && held.copy !== 'running' && noteCopyMayHaveLanded(note.id))
+  const copyLandedRef = useRef(openedOnLandedCopy)
   const newerRequestRef = useRef<object | null>(null)
   // Moves on whenever the editor enters or leaves a clean period, and on adoption.
   const periodGenRef = useRef(0)
@@ -515,6 +563,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const inFlightRef = useRef(0)
   // The last draft handed to the save chain while saves run; null when it is idle.
   const queuedRef = useRef<Draft | null>(null)
+  // The draft last sent once more after its save was refused for an obligation released since; it is sent so once.
+  const obligationResentRef = useRef<Draft | null>(null)
+  // The editor's flush, for a settle that sends its draft once more (set below, once flush exists).
+  const resendRef = useRef<() => void>(() => {})
 
   // Text reopened from its held record has only its base's digest: it never counts as typed back.
   const isDirty = () => (
@@ -522,22 +574,33 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     || draftRef.current.title !== savedRef.current.title || draftRef.current.content !== savedRef.current.content
   )
 
-  const flush = useCallback(() => {
+  // A hide, a close, a note switch or the debounce timer sends no text that waits for an edit
+  // (refusedRef, copyLandedRef); `resend` is the read-only retry's, for refused text alone.
+  const flush = useCallback((options?: { resend?: boolean }) => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
     if (!isCurrentAccountEpoch(accountEpoch)) return
     if (copyingRef.current || handedOffRef.current) return
+    if (copyLandedRef.current || (refusedRef.current && options?.resend !== true)) return
     const draft = draftRef.current
     const matches = (other: Draft) => draft.title === other.title && draft.content === other.content
     // Text typed back to the saved version while other text is queued still needs its own save.
     // Reopened text with a digest-only base is never clean (isDirty).
     if (!isDirty() && (!queuedRef.current || matches(queuedRef.current))) return
+    if (notSentRef.current === draft) return
     // Captured now, before the chain: the text, the lineage it was typed on and any obligation.
     const lineage = lineageRef.current
     const obligation = getNoteObligation(note.id)
+    // Held text this save waits behind another to send is not sent once the page lets go of it or releases it.
+    const heldNow = getHeldNoteDraft(note.id)?.draft
+    const heldWhenCaptured = heldNow !== undefined && matches(heldNow)
     let refusedWith: NoteRefusal | undefined
+    // The store sent nothing: this page let go of exactly this text (a Discard, or newer text another tab kept).
+    let notSent = false
+    // And it read the server, which does not hold that text; false when nothing could be read.
+    let notSentChecked = false
     queuedRef.current = draft
     inFlightRef.current += 1
     setSaveState('saving')
@@ -545,12 +608,28 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       inFlightRef.current -= 1
       if (inFlightRef.current > 0) return
       queuedRef.current = null
+      // Refused as unproved only for the obligation it captured, which a take-in of the note's held
+      // record has released since (adoptReopenedHeldNotes): it failed, and is sent once more without it.
+      const owedReleased = !saved && refusedWith === 'unproved' && obligation !== undefined
+        && getNoteObligation(note.id) !== obligation && obligationResentRef.current !== draft
+      if (owedReleased) refusedWith = undefined
+      if (saved) {
+        refusedRef.current = false
+        copyLandedRef.current = false
+      } else if (draftRef.current === draft) {
+        // Refused text waits for an edit; text that failed otherwise is sent again as before. Text a
+        // checked not-sent result let go of waits as notSentRef says; an unchecked one changes nothing.
+        if (!notSent) refusedRef.current = refusedWith !== undefined
+        else if (notSentChecked) refusedRef.current = false
+      }
       // While a copy runs, or once it has the text, the store's record is the copy's.
       if (isCurrentAccountEpoch(accountEpoch) && !copyingRef.current && !handedOffRef.current) {
         // The text of a failed save outlives this editor; an accepted one needs no holding.
         if (saved) {
           releaseHeldNoteDraft(note.id)
-        } else if (isDirty()) {
+        } else if (isDirty() && !(notSent && draftRef.current === draft)) {
+          // Text the store sent nothing for is still held here, as it was let go of: holding it
+          // again would put it back in a record.
           // A failed copy's reason stays with the text: its unconfirmed attempt is still kept.
           const earlierCopy = getHeldNoteDraft(note.id)?.copy
           holdNoteDraft(note.id, {
@@ -558,6 +637,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             base: lineageRef.current.base,
             failed: refusedWith ?? 'error',
             copy: earlierCopy === 'running' ? undefined : earlierCopy,
+            // Its record can still be written there if a delete or sync removes the row meanwhile.
+            notebookId: note.notebookId,
           })
         }
       }
@@ -572,16 +653,31 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       setSaveState(saved ? (clean ? (queued ? 'queued' : 'saved') : 'pending') : clean ? 'clean' : 'failed')
       if (saved) {
         setRefusal(null)
+        setLetGo(false)
         setCopy((state) => (state === 'running' ? state : 'idle'))
         newerRequestRef.current = null
         setNewer({ kind: 'closed' })
+      } else if (notSent && !clean) {
+        // The text's own reason replaces any refusal: the notebook takes writes again. Unchecked (the
+        // notebook took no writes, or the read failed), or with newer typing on screen, the editor
+        // stays as it was, and the next save checks again.
+        if (notSentChecked && draftRef.current === draft) {
+          setRefusal(null)
+          setLetGo(true)
+          notSentRef.current = draft
+        }
       } else if (refusedWith && !clean) {
         setRefusal(refusedWith)
+        setLetGo(false)
       }
       // After a save that was not accepted (refused or failed) the row may be newer than the
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read
       // before that save landed may be older.
       if (clean && !saved) setCleanGen((gen) => gen + 1)
+      if (owedReleased && !clean && draftRef.current === draft) {
+        obligationResentRef.current = draft
+        resendRef.current()
+      }
     }
     // Serialize saves so two flushes never race on the same Etebase item.
     saveChainRef.current = saveChainRef.current
@@ -592,9 +688,14 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
         const saved = await updateNote(note.id, draft, {
           base: lineage.base,
           obligation,
+          heldWhenCaptured,
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
           onQueued: () => { queued = true },
+          onNotSent: (checked) => {
+            notSent = true
+            notSentChecked = checked
+          },
         })
         if (saved && isCurrentAccountEpoch(accountEpoch)) {
           // An accepted save advances only its own lineage; a queued one has no known revision.
@@ -607,9 +708,21 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       .catch(() => settle(false))
   }, [accountEpoch, note.id, updateNote])
 
+  useEffect(() => {
+    resendRef.current = () => flush()
+  }, [flush])
+
   const schedule = useCallback((patch: Partial<Draft>) => {
     const wasDirty = isDirty()
+    const before = draftRef.current
     draftRef.current = { ...draftRef.current, ...patch }
+    // An edit of text the store sent nothing for is the user's own: its save goes out as usual.
+    if (draftRef.current.title !== before.title || draftRef.current.content !== before.content) {
+      setLetGo(false)
+      notSentRef.current = null
+      refusedRef.current = false
+      copyLandedRef.current = false
+    }
     if (wasDirty !== isDirty()) {
       periodGenRef.current += 1
       // T2: a note leaving its clean period reads its custody afresh.
@@ -689,15 +802,54 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   }, [note.revision])
 
   // Text carried to a new copy, or held after an error that was not a refusal, saves
-  // again once it opens; refused text waits for an edit or Save as a copy.
+  // again once it opens; refused text waits for an edit or Save as a copy. So does text a Save as a
+  // copy may already have put on the server (copyLandedRef, which keeps its notice); a copy that failed
+  // before anything of it could be sent (offline, the note limit) leaves nothing there, as on a hide.
   useEffect(() => {
-    if (!held || isNoteRefusal(held.failed)) return
-    // An offline click sent nothing. An earlier unconfirmed copy may still exist.
-    if (held.copy === 'offline' && !getNoteCopyNotebook(note.id)) {
+    if (!held || isNoteRefusal(held.failed) || held.copy === 'running') return
+    if (held.copy) {
+      if (noteCopyMayHaveLanded(note.id)) return
       setCopy('idle')
-      schedule({})
-    } else if (!held.copy) schedule({})
+    }
+    schedule({})
   }, [held, note.id, schedule])
+
+  // Text refused because this account could no longer edit the note's notebook saves again while
+  // the list shows the notebook writable and the browser is online: once when an editor opens on
+  // it, and once each time the list, having shown it read-only, shows it writable again. The save
+  // proves its base as any save does, and one into a notebook still read-only on the server is
+  // refused before any write, so a list that is behind never loops it.
+  const retryReadOnlyRef = useRef(held?.failed === 'read-only')
+  const listedReadOnlyRef = useRef(false)
+  useEffect(() => {
+    if (notebookReadOnly) {
+      listedReadOnlyRef.current = true
+      return
+    }
+    if (!canWrite || !isOnline || refusal !== 'read-only' || copy === 'running') return
+    if (!retryReadOnlyRef.current && !listedReadOnlyRef.current) return
+    // A copy of this text may already be on the server: only an edit or a copy saves it then. A copy
+    // that failed before anything of it could be sent (offline, the note limit, a notebook that takes
+    // no copy) leaves nothing on the server, and the text saves.
+    if (noteCopyMayHaveLanded(note.id)) return
+    retryReadOnlyRef.current = false
+    listedReadOnlyRef.current = false
+    copyLandedRef.current = false
+    if (copy !== 'idle') setCopy('idle')
+    // The reason stays shown until the save ends: an accepted save clears it, a refused one keeps it.
+    flush({ resend: true })
+  }, [notebookReadOnly, canWrite, isOnline, refusal, copy, note.id, flush])
+
+  // The note moved on (another tab may have saved this same text): text the store found nothing to
+  // send for is checked once more, and from then on at each save, as before it was found.
+  const seenRevisionRef = useRef(note.revision)
+  useEffect(() => {
+    if (seenRevisionRef.current === note.revision) return
+    seenRevisionRef.current = note.revision
+    if (notSentRef.current === null || notSentRef.current !== draftRef.current) return
+    notSentRef.current = null
+    flush()
+  }, [note.revision, flush])
 
   // The latest callback, so following a copy does not restart on every render.
   const onCopiedRef = useRef(onCopied)
@@ -717,8 +869,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       if (!unmountedRef.current) onCopiedRef.current(result.id)
       return
     }
+    // A copy that may be on the server, this one or an earlier one, keeps the text from being sent unedited.
+    if (noteCopyMayHaveLanded(note.id)) copyLandedRef.current = true
     if (!unmountedRef.current) setCopy(result.reason)
-  }, [accountEpoch])
+  }, [accountEpoch, note.id])
 
   // An editor opened while its note's copy runs follows that copy.
   useEffect(() => {
@@ -728,6 +882,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       void followCopy(running)
     } else {
       copyingRef.current = false
+      if (noteCopyMayHaveLanded(note.id)) copyLandedRef.current = true
       setCopy('unconfirmed')
     }
   }, [held, followCopy, note.id])
@@ -743,13 +898,16 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       timerRef.current = null
     }
     copyingRef.current = true
-    if (refusal === null && copy === 'idle' && !needsCopyTarget) setCopyFromFailedSave(true)
+    if (refusal === null && !letGo && copy === 'idle' && !notebookUnusable) setCopyFromFailedSave(true)
     setCopy('running')
-    void followCopy(saveNoteCopy(note.id, {
+    const running = saveNoteCopy(note.id, {
       draft: draftRef.current,
       base: lineageRef.current.base,
       failed: refusal ?? 'error',
-    }, picksCopyTarget ? chosenCopyTarget : undefined))
+      notebookId: note.notebookId,
+    }, picksCopyTarget ? chosenCopyTarget : undefined)
+    onCopyStarted(running)
+    void followCopy(running)
   }
 
   const toggleNewer = async () => {
@@ -809,6 +967,13 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     chainIdle: () => inFlightRef.current === 0,
     base: () => lineageRef.current.base,
     draft: () => draftRef.current,
+    rebase: (from, to) => {
+      if (lineageRef.current.base !== from) return false
+      // In place: a save running from this lineage was typed on that same text, so once it is
+      // accepted it still moves the lineage on.
+      lineageRef.current.base = to
+      return true
+    },
     flushAndWait: async () => {
       flush()
       await saveChainRef.current
@@ -944,11 +1109,19 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // Text that could not be saved because the note's notebook left this account's list: the
   // editor is read-only, and Save as a copy puts the text in another notebook.
   const unsavedInGoneNotebook = notebookGone && saveState === 'failed'
-  const showsReportLink = saveState === 'failed' && !moveFailed && refusal === null && !notebookGone
+  // The same for text in a notebook the list shows read-only for this account, such as text
+  // reopened after a reload: Save as a copy puts it in a notebook the account can still edit.
+  const unsavedInReadOnlyNotebook = notebookReadOnly && saveState === 'failed'
+  const showsReportLink = saveState === 'failed' && !moveFailed && refusal === null && !letGo && !notebookGone && !notebookReadOnly
   // Move and the report link each need room beside the picker: the row and the group around the picker wrap for them.
   const wrapsPickerRow = pendingTarget !== null || showsReportLink
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
+  // The line says why the note is read-only, once. A refused or held text in a notebook that became
+  // read-only has its own notice, a notebook that is gone has its own, and a move or a copy shows its
+  // own status text meanwhile.
+  const readOnlyReasonShown = readOnlyReason !== null && !unsavedInReadOnlyNotebook && refusal !== 'read-only'
+    && copy !== 'read-only' && !notebookUnusable && !moving && !moveRunning && copy !== 'running'
 
   // A toggle keeps its label; aria-pressed and the pressed style carry the state. Below the breakpoint it
   // is drawn in the page's bar, as an icon, so it stays in reach while the note scrolls; it is one button
@@ -978,7 +1151,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      className={`touch-target rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+      className={`${NOTE_CONTROL} rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'border-emerald-500/40 bg-emerald-500/10'
           : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
@@ -1075,7 +1248,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             disabled={pickerDisabled}
             aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
             title={moveNeedsConnection ? t('moveOffline') : undefined}
-            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-1 pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
+            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
           >
             {notebooks.map((notebook) => (
               <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
@@ -1088,7 +1261,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             type="button"
             onClick={confirmMove}
             disabled={pickerDisabled}
-            className={NOTICE_BUTTON_CLASS}
+            className={MOVE_BUTTON_CLASS}
           >
             {t('moveNote')}
           </button>
@@ -1135,6 +1308,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             }}
             placeholder={t('titlePlaceholder')}
             label={t('titleLabel')}
+            describedBy={readOnlyReasonShown ? readOnlyReasonId : undefined}
             readOnly={!canWrite || moving || moveRunning || copy === 'running'}
             // Coming back to the title (focus, or a tap while it keeps focus) ends an Enter the editor has not acted on yet, so the text does not take focus from it later.
             onReturn={() => setBodyFocusRequest(0)}
@@ -1151,13 +1325,38 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       {linkOpen && !actionsDisabled && !linkAction.premium && (
         <NoteContactPicker noteId={note.id} restoreFocusTo={actionsFocus} onClose={() => setLinkOpen(false)} />
       )}
+      {/* A state, not a warning: read when the title or text is focused, not announced. */}
+      {readOnlyReasonShown && (
+        <p id={readOnlyReasonId} data-testid="note-read-only-reason" className="flex items-start gap-1.5 text-xs text-[rgb(var(--muted))]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {readOnlyReason === 'shared-read-only' && t('notebookSharedReadOnly')}
+            {readOnlyReason === 'account' && t('noteReadOnlyAccount')}
+            {(readOnlyReason === 'free-notebook' || readOnlyReason === 'free-note') && t.rich(
+              readOnlyReason === 'free-notebook' ? 'noteReadOnlyFreeNotebook' : 'noteReadOnlyFreeNote',
+              {
+                settings: (chunks) => (
+                  <Link
+                    href={freePlanSettingsHref()}
+                    className="font-medium text-[rgb(var(--primary-text))] underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+              },
+            )}
+          </span>
+        </p>
+      )}
       {/* Always rendered, so screen readers announce the notice when it appears. */}
       <div aria-live="polite" data-testid="note-notice">
-      {(refusal || copy !== 'idle' || unsavedInGoneNotebook || storageWarning) && (
+      {(refusal || letGo || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-[rgb(var(--foreground))]">
           <div className="space-y-1">
-            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : REFUSAL_KEY[refusal])}</p>}
+            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? readOnlyKey : REFUSAL_KEY[refusal])}</p>}
+            {letGo && <p>{t('textLetGo')}</p>}
             {unsavedInGoneNotebook && refusal !== 'notebook-deleted' && <p>{t(unavailableKey)}</p>}
+            {unsavedInReadOnlyNotebook && refusal !== 'read-only' && <p>{t(readOnlyKey)}</p>}
             {copy !== 'idle' && copy !== 'running' && (
               copy === 'elsewhere' && earlierCopyNotebook
                 ? <p>{t.rich(COPY_FAILURE_KEY[copy], { notebook: () => <span className="font-medium" translate="no">{earlierCopyNotebook.name}</span> })}</p>
@@ -1192,8 +1391,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             >
               {copy === 'running' ? t('savingCopy') : t('saveAsCopy')}
             </button>
-            {/* A notebook that is gone holds no newer version this account can use. */}
-            {!needsCopyTarget && (refusal !== null || (copy !== 'idle' && !copyFromFailedSave)) && (
+            {/* A notebook that is gone holds no newer version this account can use, and text refused only
+                because the notebook no longer takes this account's writes has none to show. */}
+            {!notebookUnusable && refusal !== 'read-only' && (refusal !== null || letGo || (copy !== 'idle' && !copyFromFailedSave)) && (
               <button
                 type="button"
                 onClick={() => void toggleNewer()}
@@ -1231,7 +1431,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <NoteMarkdownPreview content={content} />
+            <PreviewBody content={content} />
           </div>
         </div>
       )}
@@ -1253,7 +1453,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
           className={preview
             ? 'hidden'
             : `min-h-0 flex-1 overflow-hidden rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] focus-within:ring-2 focus-within:ring-[rgb(var(--focus-ring))] ${!canWrite ? 'opacity-60' : ''}`}
-          ariaDescribedBy={editorReadOnly ? undefined : editorHintId}
+          ariaDescribedBy={editorReadOnly ? (readOnlyReasonShown ? readOnlyReasonId : undefined) : editorHintId}
         />
         {/* Always rendered, so screen readers announce the notice when it appears; empty, it takes back the gap. */}
         <div aria-live="polite" data-testid="note-input-notice" className="empty:-mt-1">
@@ -1315,6 +1515,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const closingNoteIds = useNoteStore((s) => s.closingNoteIds)
   const heldTextReopen = useNoteStore((s) => s.heldTextReopen)
   const heldTextReopenGen = useNoteStore((s) => s.heldTextReopenGen)
+  const heldTextReopenedNotes = useNoteStore((s) => s.heldTextReopenedNotes)
   // A session end keeps this account's changes (#1267): no typing after it read the text it keeps.
   const editingPaused = useNoteStore((s) => s.editingPaused)
   const hasAccount = useEtebaseStore((s) => s.account !== null)
@@ -1414,13 +1615,17 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // because it holds text that was not saved (#744).
   const notesLoaded = useEtebaseStore((s) => s.domainLoadState.notes === 'loaded')
   const selectedNotebookGone = notesLoaded && selectedNote?.notebookId !== undefined && !notebookById.has(selectedNote.notebookId)
-  // Save as a copy goes to the note's own notebook while it is writable. Once that is gone or
-  // found deleted, it goes to a shown, writable notebook the user chooses.
+  // A note listed in a notebook this account may only read: its owner made it read-only.
+  // Not a list entry built from the offline copy: it lists every notebook at access level 0, which is
+  // not the owner's choice (display-only-notebooks.ts). The page renders again as that list is rebuilt.
+  const selectedNotebookReadOnly = !notebookListedFromCopy(selectedNote?.notebookId) && selectedNote?.notebookId !== undefined && notebookById.get(selectedNote.notebookId)?.accessLevel === 0
+  // Save as a copy goes to the note's own notebook while it is writable. Once that is gone, found
+  // deleted or read-only, it goes to a shown, writable notebook the user chooses.
   const copyTargets = useMemo(
     () => orderedNotebooks.filter((notebook) => notebook.id !== selectedNote?.notebookId && notebook.visible && canWriteNotebook(notebook)),
     [orderedNotebooks, selectedNote?.notebookId],
   )
-  const canCopySelected = canEditSelected || (selectedNotebookGone && canWrite && copyTargets.length > 0)
+  const canCopySelected = canEditSelected || ((selectedNotebookGone || selectedNotebookReadOnly) && canWrite && copyTargets.length > 0)
   // Where New note puts a note: one of the selected notebooks, else the starred default,
   // the open note's notebook, or the first shown writable notebook by name.
   const newNoteTarget = useMemo(
@@ -1443,6 +1648,24 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const full = free && ownNotes(notes, usage).length >= FREE_NOTES
   const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
   const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
+  // The choice of the up to 10 Free notes arrives with the preferences, after the usage.
+  const preferencesLoaded = usePreferencesSyncStore((state) => state.isInitialized)
+  // Why the open note is read-only, from what this page knows; null while any of it is still unknown.
+  const selectedNotebook = selectedNote?.notebookId !== undefined ? notebookById.get(selectedNote.notebookId) : undefined
+  const readOnlyReason = selectedNote === null || canEditSelected ? null : noteReadOnlyReason({
+    notebookKnown: selectedNotebook !== undefined,
+    // A level 0 the offline copy listed is not the owner's choice (display-only-notebooks.ts): unknown, so no reason.
+    accessLevel: notebookListedFromCopy(selectedNote.notebookId) ? undefined : selectedNotebook?.accessLevel,
+    accountCanWrite: canWrite,
+    appCanWrite: androidDomainCanWrite('notes'),
+    editingPaused,
+    hostedFree: free,
+    freeUsageLoaded: usage !== null,
+    notebookPaused: collectionPaused(selectedNote.notebookId, usage),
+    notebookIncoming: usage?.incomingCollections.includes(selectedNote.notebookId ?? '') ?? false,
+    noteEditableOnFree: editableNotes(notes, selection).includes(selectedNote.id),
+    noteChoiceLoaded: (usage !== null && selection.notes !== null) || preferencesLoaded,
+  })
   const canStartNote = canWrite && isOnline && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
@@ -1571,6 +1794,14 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     setCopiedNoteId(copyId)
     setSelectedId((current) => (current === sourceId ? copyId : current))
   }, [setSelectedId])
+
+  // A copy outside the selection would not be listed, so its notebook joins it, as for a new note:
+  // also when its editor closed while the copy ran.
+  const handleCopyStarted = useCallback((running: Promise<NoteCopyResult>) => {
+    void running.then((result) => {
+      if (result.kind === 'copied' && inThisVisit.current) addToNarrowing(result.notebookId)
+    }, () => {})
+  }, [addToNarrowing])
 
   // Stable, so a re-render of the page leaves the memoized rows alone (they get this one function).
   const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -1798,7 +2029,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           setSelectedId(null)
         }}
         aria-label={t('backToNotes')}
-        className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+        className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >
         <ArrowLeft className="h-5 w-5" />
       </button>
@@ -1806,6 +2037,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     backSlot: layout.backButton,
     backTop: layout.backTop,
     bar: layout.bar,
+    titleRow: layout.titleRow,
     inset: layout.inset,
     previewInset: layout.previewInset,
     previewSlot: layout.previewSlot,
@@ -1863,7 +2095,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             <Folder className="h-5 w-5" />
           </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
-              Hidden below md with a variant, because touch-target also sets display
+              Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
           {!isSidebarExpanded && (
             <button
@@ -1871,7 +2103,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               onClick={() => setSidebarExpanded(true)}
               aria-label={collectionsT('manageNotebooks')}
               title={collectionsT('manageNotebooks')}
-              className="touch-target max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+              className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
               <Folder className="h-5 w-5" />
             </button>
@@ -2001,11 +2233,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             <ClosingNoteView note={selectedNote} status="reopeningHeldText" titleHost={titleHost} rowHost={isOnePane ? null : rowHost} rowHeight={rowHeight} />
           ) : selectedNote ? (
             <NoteEditor
-              key={`${selectedNote.id}:${heldTextReopenGen}`}
+              key={`${selectedNote.id}:${heldTextReopenGen}:${heldTextReopenedNotes?.[selectedNote.id] ?? 0}`}
               note={selectedNote}
               canWrite={canEditSelected}
+              readOnlyReason={readOnlyReason}
               canCopy={canCopySelected}
               notebookGone={selectedNotebookGone}
+              notebookReadOnly={selectedNotebookReadOnly}
               copyTargets={canWrite ? copyTargets : []}
               moveRunning={movingNoteIds.has(selectedNote.id)}
               notebooks={pickerNotebooks}
@@ -2021,6 +2255,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
+              onCopyStarted={handleCopyStarted}
             />
           ) : (
             <div className={`hidden flex-1 items-center justify-center rounded-lg border border-dashed border-[rgb(var(--border))] text-sm text-[rgb(var(--muted))] ${layout.placeholder}`}>

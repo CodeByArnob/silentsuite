@@ -99,6 +99,8 @@ function defaultTaskListId(): string | undefined {
  * acknowledged (queued offline or failed).
  */
 const savingCreates = new Map<string, Promise<string | null>>()
+// Only a successor typed on this exact optimistic task waits for its save.
+const savingTaskEdits = new WeakMap<Task, Promise<TaskSyncOutcome>>()
 // A later optimistic edit can be based on an earlier edit that also failed.
 const refusedTaskEdits = new WeakMap<Task, Task>()
 export function isPendingTaskCreate(id: string): boolean {
@@ -121,7 +123,10 @@ function syncTargetId(id: string): string | Promise<string> {
   return saving.then((itemUid) => itemUid ?? id)
 }
 
-async function syncTaskEdit(id: string, updated: Task, accountEpoch: number): Promise<TaskSyncOutcome> {
+async function syncTaskEdit(id: string, updated: Task, accountEpoch: number, copy?: { previous: Task; generation: string }): Promise<TaskSyncOutcome> {
+  const previous = copy?.previous
+  const pending = previous && savingTaskEdits.get(previous)
+  if (pending && !await pending) return false
   // Yield only for a pending create, and drop the sync if another account
   // took over while waiting, before reading any account state below.
   const target = syncTargetId(id)
@@ -129,15 +134,27 @@ async function syncTaskEdit(id: string, updated: Task, accountEpoch: number): Pr
   if (!isCurrentAccountEpoch(accountEpoch)) return false
   // Sync to Etebase
   const etebase = useEtebaseStore.getState()
+  // A completion waiting for an earlier save must never fall through to
+  // an unconditional write after the user removes or replaces the copy.
+  if (copy && etebase.offlineCopy?.generation !== copy.generation) {
+    showErrorToast('Failed to save task. Sync and try again.')
+    return false
+  }
   if (etebase.account) {
     const itemInCache = etebase.itemCache.has(targetId)
     if (itemInCache) {
       try {
         const { serializeTask } = await import('@silentsuite/core')
-        if (isAndroidBundle && !isCurrentAccountEpoch(accountEpoch)) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
         const content = serializeTask(updated)
-        const outcome = await etebase.updateItem('tasks', targetId, content)
-        if (isAndroidBundle && !isCurrentAccountEpoch(accountEpoch)) return false
+        const current = useEtebaseStore.getState()
+        if (current.account !== etebase.account || current.offlineCopy?.generation !== etebase.offlineCopy?.generation ||
+          (etebase.offlineCopy && current.itemCache.get(targetId) !== etebase.itemCache.get(targetId))) return false
+        const outcome = previous
+          ? await etebase.updateItem('tasks', targetId, content, { taskBase: serializeTask(previous), suppressErrorToast: true })
+          : await etebase.updateItem('tasks', targetId, content)
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (previous && !outcome) showErrorToast('Failed to save task. Sync and try again.')
         void useLabelSuggestionsStore.getState().recordUsage('tasks', updated.categories ?? [])
         return outcome
       } catch (err) {
@@ -274,6 +291,8 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         const index = tasks.findIndex((t) => t.id === id)
         if (index === -1) return false
 
+        const copy = useEtebaseStore.getState().offlineCopy
+        const rollback = isAndroidBundle || copy
         const previous = tasks[index]!
         const updated = applyTaskPatch(previous, patch)
         const next = [...tasks]
@@ -282,14 +301,17 @@ export const useTaskStore = create<TaskState & TaskActions>()(
 
         let outcome: TaskSyncOutcome = false
         try {
-          outcome = await syncTaskEdit(id, updated, accountEpoch)
+          const saving = syncTaskEdit(id, updated, accountEpoch, copy ? { previous, generation: copy.generation } : undefined)
+          if (copy) savingTaskEdits.set(updated, saving)
+          outcome = await saving
           return outcome
         } catch (error) {
           if (!isAndroidBundle) throw error
           if (isCurrentAccountEpoch(accountEpoch)) showErrorToast('Failed to save task. Please try again.')
           return false
         } finally {
-          if (isAndroidBundle && !outcome && isCurrentAccountEpoch(accountEpoch)) {
+          if (copy) savingTaskEdits.delete(updated)
+          if (rollback && !outcome && isCurrentAccountEpoch(accountEpoch)) {
             refusedTaskEdits.set(updated, previous)
             // A newer edit or refresh owns its own object and survives this refusal.
             set((state) => {
@@ -377,7 +399,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           status: nextCompleted ? 'completed' as const : 'needs-action' as const,
           percent_complete: nextCompleted ? 100 : 0,
         }
-        if (isAndroidBundle) {
+        if (isAndroidBundle || useEtebaseStore.getState().offlineCopy) {
           await get().updateTask(id, completion)
           return
         }

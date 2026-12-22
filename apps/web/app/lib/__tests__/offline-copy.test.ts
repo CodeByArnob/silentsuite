@@ -1,5 +1,6 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto'
+import { installLocks } from './web-locks-test-utils'
 import { createRequire } from 'node:module'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -7,6 +8,7 @@ import {
   COLLECTION_TYPE_PREFERENCES, COLLECTION_TYPE_NOTES,
 } from '@silentsuite/core'
 import { collectionKeyPinStore, ensureFingerprint } from '../data-cache'
+import { isDisplayOnlyNotebook, notebookListedFromCopy } from '../display-only-notebooks'
 import type { OfflineAccess } from '../offline-admission'
 import { commitOfflineSnapshot, readOfflineSnapshot, type AcceptedSnapshot } from '../offline-copy'
 import { offlineDatabase, wipeOfflineGeneration } from '../offline-generation'
@@ -454,6 +456,9 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
     const local = useEtebaseStore.getState()
     expect(local.offlineReplayBlocked).toBe(true)
     expect(local.collections.notes[0].accessLevel).toBe(0)
+    // Listed for display only: no Notes screen reads that level as its owner making it read-only.
+    expect(isDisplayOnlyNotebook(local.collections.notes[0])).toBe(true)
+    expect(notebookListedFromCopy(local.collections.notes[0].uid)).toBe(true)
     expect(local.itemCache.get(note.uid).etag).toBe(note.etag)
     expect(local.itemTypeMap.get(note.uid)).toBe('notes')
     expect(local.itemCollectionMap.get(note.uid)).toBe(collection.uid)
@@ -484,6 +489,9 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
     const live = useEtebaseStore.getState()
     expect(live.offlineReplayBlocked).toBe(false)
     expect(live.collections.notes[0].accessLevel).toBe(1)
+    // The server's notebook replaces the copy's, and so does the notebook list built from it.
+    expect(isDisplayOnlyNotebook(live.collections.notes[0])).toBe(false)
+    expect(notebookListedFromCopy(live.collections.notes[0].uid)).toBe(false)
     const engine = live.syncEngine!
     if (scenario !== 'sync') {
       const write = vi.spyOn(core, 'updateItemIfUnchanged').mockResolvedValue({ kind: 'saved', item: note, etag: 'saved' })
@@ -720,11 +728,27 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
     }
     return items
   })
+  let expiredReader: (() => Promise<unknown>) | undefined
   const open = () => store.getState().initialize({
     onEngineReady: () => {},
-    onDomainLoaded: async event => {
+    onDomainLoaded: async (event, readLocalItems) => {
       if (event.status !== 'loaded') return false
-      const shown = await store.getState().fetchAllItems(event.type, getAccountEpoch(), true)
+      const state = store.getState()
+      const probe = event.local && !measure && event.type === 'calendar'
+        ? state.itemCache.values().next().value : undefined
+      const content = probe && vi.spyOn(probe, 'getContent')
+      const meta = probe && vi.spyOn(probe, 'getMeta')
+      const shown = readLocalItems ? await readLocalItems() : await state.fetchAllItems(event.type, getAccountEpoch(), true)
+      if (probe) {
+        expect(content).not.toHaveBeenCalled()
+        expect(meta).not.toHaveBeenCalled()
+        expect(await readLocalItems!()).toEqual(shown)
+        expect(content).toHaveBeenCalledOnce()
+        expect(meta).toHaveBeenCalledOnce()
+        content.mockRestore()
+        meta.mockRestore()
+        expiredReader = readLocalItems
+      }
       if (shown.length) first ??= sample()
       return true
     },
@@ -760,11 +784,50 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
       db.close()
       console.info('sealed bytes', all.result.reduce((sum, entry) => sum + ((entry.sealed ?? entry).ct?.byteLength ?? 0), 0))
     }
+    // Lose the connection after discovery. Reopen from the encrypted base
+    // and prove replay retires it before dropping the task overlay.
+    if (!measure) {
+      const { useSyncStore } = await import('../../stores/use-sync-store')
+      const { admitOfflineCopy } = await import('../offline-admission')
+      const task = rows.get(collections[1].uid)![0]
+      const text = core.serializeTask({ ...core.deserializeTask(await task.getContent(1)), title: 'Pending task' })
+      const write = vi.spyOn(core, 'updateItemIfUnchanged').mockRejectedValueOnce(new TypeError('Network request failed'))
+      const restoreLocks = installLocks()
+      try {
+        expect(await store.getState().updateItem('tasks', task.uid, text)).toBe('queued')
+      } finally {
+        restoreLocks()
+      }
+      store.getState().destroy()
+      offline = true
+      await open()
+      const local = store.getState()
+      expect(local.offlineReplayBlocked).toBe(true)
+      expect((await local.fetchAllItems('tasks', getAccountEpoch(), true)).find(row => row.uid === task.uid)?.content).toBe(text)
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      offline = false
+      await local.reconcileCollections()
+      const saved = task._clone()
+      await saved.setContent(text)
+      saved.encryptedItem.__markSaved()
+      write.mockResolvedValueOnce({ kind: 'saved', item: saved, etag: saved.etag })
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      expect((await readOfflineSnapshot((await admitOfflineCopy())!, account, types[1]!)).snapshot).toBeNull()
+      rows.get(collections[1].uid)![0] = saved
+      write.mockRestore()
+      await store.getState().syncEngine.syncNow()
+      await vi.waitFor(() => expect(store.getState().offlineCopy?.saved[types[1]!]).toBeTruthy())
+    }
     for (offline of [true, false]) {
       store.getState().destroy()
       begin()
       await open()
       report(offline ? 'offline' : 'unchanged')
+      if (!measure) {
+        expect(expiredReader).toBeDefined()
+        expect(() => expiredReader!()).toThrow()
+        expiredReader = undefined
+      }
       expect(first).toMatchObject({ requests: 0 })
       expect(bodies).toBe(0)
       expect([...store.getState().itemCache.keys()].sort()).toEqual(before)

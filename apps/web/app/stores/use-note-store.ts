@@ -8,7 +8,9 @@ import {
   deleteHeldNoteRecord,
   hasOutstandingNoteCustody,
   hasWaitingNoteCustody,
+  heldNoteTextKeptState,
   heldNoteTextStillKept,
+  heldRecordHoldsTextWithoutCopy,
   isNotebookKnownDeleted,
   isOwnNoteCopyItem,
   loadNoteCopyItem,
@@ -32,6 +34,7 @@ import {
   type SealedEditingBase,
   type SealedNoteCopy,
 } from '@/app/stores/use-etebase-store'
+import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { AccountBoundaryChangedError, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -39,7 +42,7 @@ import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-se
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { androidDomainCanWrite, androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
-import { listenForHeldRecordChanges, noteTextInPageChanged, postHeldRecordDiscarded, postHeldRecordWritten } from '@/app/lib/note-text-in-other-tabs'
+import { listenForHeldRecordChanges, noteTextInPageChanged, postHeldRecordDiscarded, postHeldRecordReadOnly, postHeldRecordWritten } from '@/app/lib/note-text-in-other-tabs'
 import { getAll, onCountChange, queueCounts } from '@/app/lib/offline-queue'
 import { captureOfflineQueueAccountGuard } from '@/app/lib/offline-queue-account'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -66,12 +69,25 @@ export interface NoteSaveCapture {
   /** Called with the exact saved etag of this save's own accepted write. */
   onSaved?: (etag: string) => void
   /**
-   * Called when the server refused the save, with 'changed' when the note proved to have moved on
-   * and 'notebook-deleted' when its notebook was deleted elsewhere.
+   * Called when the server refused the save, with 'changed' when the note proved to have moved on,
+   * 'notebook-deleted' when its notebook was deleted elsewhere, and 'read-only' when this account
+   * can no longer edit its notebook.
    */
   onRefused?: (reason?: NoteSaveRefusal) => void
   /** Called when the save was queued on this device for offline replay instead of reaching the server. */
   onQueued?: () => void
+  /**
+   * Called when the save sent nothing because this page let go of exactly this text (letGoHeldTexts)
+   * and the server does not hold it: the text waits for an edit or a copy, and is not held again.
+   * `checked` is false when the note's notebook took no writes from this account then, so the server
+   * was not read: the text is checked once a save of it runs again.
+   */
+  onNotSent?: (checked: boolean) => void
+  /**
+   * Whether the text was the note's held text when the editor captured this save, which may then wait behind
+   * another save: once the page lets go of that text or releases it before this save runs, it sends nothing.
+   */
+  heldWhenCaptured?: boolean
 }
 
 /** A mounted note editor's registration (#744 §2): read-only views of its own lineage state. */
@@ -83,18 +99,23 @@ export interface MountedNoteEditor {
   flushAndWait: () => Promise<void>
   /** The editor's current text; used to tell whether its held record already holds it. */
   draft?: () => { title: string; content: string }
+  /**
+   * Moves the editor's lineage onto `to`, only while its base is still `from` (the same object);
+   * false otherwise. For typing on text that replay just held as this note's held text.
+   */
+  rebase?: (from: SealedEditingBase, to: SealedEditingBase) => boolean
 }
 
 /**
  * Why a note save was refused (#1113 D1): the note proved to have changed since
  * the text's base, or this browser could not prove that it did not, or a fresh read
- * found the note's notebook deleted elsewhere.
+ * found the note's notebook deleted elsewhere, or read-only for this account.
  */
-export type NoteRefusal = 'changed' | 'unproved' | 'notebook-deleted'
+export type NoteRefusal = 'changed' | 'unproved' | 'notebook-deleted' | 'read-only'
 
 /** Whether a held text's last save was refused (it then waits for an edit or a copy), not failed. */
 export function isNoteRefusal(failed: HeldNoteDraft['failed']): failed is NoteRefusal {
-  return failed === 'changed' || failed === 'unproved' || failed === 'notebook-deleted'
+  return failed === 'changed' || failed === 'unproved' || failed === 'notebook-deleted' || failed === 'read-only'
 }
 
 /** Why a Save as a copy did not make a copy. */
@@ -111,10 +132,16 @@ export interface HeldNoteDraft {
   failed?: 'error' | NoteRefusal
   /** A Save as a copy of this text that is running, or why it failed. */
   copy?: 'running' | NoteCopyFailure
+  /**
+   * The note's notebook when the text was held. A note's item never changes notebook (a move makes
+   * a new item), so the text's record can still be written there after its row is gone.
+   */
+  notebookId?: string
 }
 
 export type NoteCopyResult =
-  | { kind: 'copied'; id: string }
+  /** `notebookId` is the notebook the copy went to. */
+  | { kind: 'copied'; id: string; notebookId: string }
   | { kind: 'failed'; reason: NoteCopyFailure }
   /** The account changed meanwhile; nothing is reported. */
   | { kind: 'stale' }
@@ -176,10 +203,16 @@ const closingNoteSaves = new Map<string, number>()
 // Keyed by the note the copy is made from.
 const noteCopyAttempts = new Map<string, { attempt: NoteCopyAttempt; accountEpoch: number }>()
 const noteCopiesInFlight = new Map<string, { running: Promise<NoteCopyResult>; accountEpoch: number }>()
+// Notes whose copy attempt runNoteCopy dropped while that copy may be on the server (its notebook is no
+// longer offered, or no listed notebook opens it): the text may still be in that copy. Kept, with the
+// account epoch, until the held text is released, as the attempt would have been.
+const noteCopiesOutOfView = new Map<string, number>()
 // The held note record (#1113 D1) this page wrote or reopened for a note's held text, at its revision.
-// `stored` is the text the record holds, or null when the record could not be updated and may hold older
-// text, or holds what another tab stored. `onServer` once the record is gone and the server holds that text.
-const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; onServer?: true; accountEpoch: number }>()
+// `stored` is the text the record holds, or null when this page does not count on it: `mayHold` is then the
+// text it may still hold (a write that could not finish, a read that failed), never text typed since. Without
+// either, the record is known to hold none of this page's text: it is gone, or holds what another tab stored.
+// `onServer` once the record is gone and the server holds that text.
+const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; mayHold?: NoteText; onServer?: true; replaced?: { id: string; text: NoteText }; accountEpoch: number }>()
 // Held note records deleted by a Discard here or by another tab of this browser: record ID to note ID,
 // oldest first. A reopen or record write that read the record before the Discard never counts it as
 // holding the note's text afterwards. IDs only; queue record IDs are unique and never reused.
@@ -188,9 +221,33 @@ const discardedHeldRecords = new Map<string, string>()
 // latest revision told, oldest first. A belief in such a record at an older revision, made before or
 // while the message came, no longer counts the record as holding this page's text.
 const writtenHeldRecords = new Map<string, { id: string; rev: number }>()
+// Held note records this page stored its text in, took back or reopened: record ID to the payload digest the page
+// last knew the record to hold, and the revision since which it has known it to hold that payload, oldest first.
+// Digests and revisions only. An entry that a held record belief here refers to is never trimmed.
+const heldRecordPayloadSince = new Map<string, { payload: string; since: number }>()
 const MAX_REMEMBERED_HELD_RECORDS = 64
+// Held text this page let go of, per note: a Discard here or in another tab deleted the record that
+// held it, or another tab stored its own text in that record since (`record`, which may hold this
+// same text again). A save of exactly that text sends nothing; once edited, the text saves as usual.
+const letGoHeldTexts = new Map<string, { text: NoteText; record?: string; accountEpoch: number }>()
+// Saves running here, each with the text it sends. A save of text the page held when it started is
+// `dropped` once the page lets go of that text or releases it (the editor typed back to the saved text)
+// while it runs, and sends nothing; a later read that finds the record holding the text again
+// (stillHeldInRecord) takes the mark off. The mark is on the save, not the note, so a release that
+// forgets the note's let-go does not make the save send the text after all.
+type HeldTextRun = { id: string; text: NoteText; dropped: boolean }
+const heldTextRuns = new Set<HeldTextRun>()
+// Discards of held note records running here, by record ID: from the press until the delete has ended and
+// the page was told. A save does not send the record's text meanwhile (heldTextDiscardRunning).
+const heldRecordDiscards = new Map<string, Promise<boolean>>()
+// How often held text is written to a record that blocks the write, before it counts as only in this page.
+const MAX_HELD_RECORD_TRIES = 3
 // Per note, the chain of writes that make its held record match its held text, in order.
 const heldRecordWrites = new Map<string, Promise<HeldTextDurability>>()
+// Held text records replay held as read-only while the note's closing save ran, taken in once it ends.
+const readOnlyAfterClosingSave = new Map<string, { ref: HeldNoteRecordRef; accountEpoch: number }>()
+// Take-ins of records replay held as read-only, while they run.
+const readOnlyTakeIns = new Set<Promise<void>>()
 // List rows for reopened held text, used when the note list loads without the note.
 const reopenedHeldRows = new Map<string, { row: StoredNote; accountEpoch: number }>()
 
@@ -605,7 +662,7 @@ const sameText = (a: NoteText, b: NoteText) => a.title === b.title && a.content 
 
 let unloadGuard: ((event: BeforeUnloadEvent) => void) | null = null
 
-function getHeldNoteRecord(id: string): { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; onServer?: true } | undefined {
+function getHeldNoteRecord(id: string): HeldRecordBelief | undefined {
   const entry = heldNoteRecords.get(id)
   if (!entry) return undefined
   if (!isCurrentAccountEpoch(entry.accountEpoch)) {
@@ -625,44 +682,107 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
   try {
     listenForChangesInOtherTabs()
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
+    // Text let go of because another tab stored in its record may only have been stored there again by that tab
+    // (its failed Save as a copy writes it twice): a record that still holds exactly this text takes the let-go
+    // back first (stillHeldInRecord), so the text keeps its own reason below.
+    const letGoHeld = getHeldNoteDraft(id)
+    if (letGoHeld && letGoText(id, letGoHeld.draft)?.record) {
+      await stillHeldInRecord(id, letGoHeld.draft)
+      if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
+    }
     const held = getHeldNoteDraft(id)
     const known = getHeldNoteRecord(id)
     if (!held) {
       if (known) {
         // A tab that reopened the record at this revision and counted it as holding its text is told it is gone.
-        if (await deleteHeldNoteRecord(known.ref)) postHeldRecordDiscarded(id, known.ref.id)
+        if (await deleteHeldNoteRecord(known.ref, id)) postHeldRecordDiscarded(id, known.ref.id)
         if (heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.delete(id)
       }
       return 'page-only'
     }
-    const collectionUid = known?.collectionUid ?? useNoteStore.getState().notes.find((n) => n.id === id)?.notebookId
+    // The known record's notebook, else the row's, else the one carried with the text (a delete
+    // or sync that removed the row while the note's last save ran).
+    const collectionUid = known?.collectionUid
+      ?? useNoteStore.getState().notes.find((n) => n.id === id)?.notebookId
+      ?? held.notebookId
     if (!collectionUid) return 'page-only'
     // Text the server has not confirmed without refusing it (a save that failed, or text
     // carried to a copy) is held as not confirmed, so it is saved again once it reopens. So is
-    // text refused because its notebook was deleted: it did not change elsewhere, and once it
-    // reopens in a notebook that is no longer listed, the editor says so and offers a copy.
-    const reason = held.failed === 'changed' || held.failed === 'unproved' ? 'base-changed' : 'retry-exhausted'
-    const ref = await writeHeldNoteRecord(id, collectionUid, held.draft, held.base, getNoteCopyAttempt(id)?.stored, known?.ref, reason)
+    // text refused because its notebook was deleted or turned read-only: it did not change
+    // elsewhere, and once it reopens in a notebook that is no longer listed, or listed read-only,
+    // the editor says so and offers a copy; with write access back, it saves. Text this page let go of
+    // (letGoHeldTexts) that goes into a record again (a session end, a failed Save as a copy) is held as
+    // text the page could not confirm: it reopens as a refusal, which no editor saves on its own (text the
+    // record was found above to still hold, as stored there again by another tab, is no longer let go of). So
+    // is text whose copy runNoteCopy dropped while it may be on the server (noteCopiesOutOfView): the
+    // record no longer carries that copy, so a reload would not know of it.
+    const reason = held.failed === 'changed' || held.failed === 'unproved' || letGoText(id, held.draft)
+      || noteCopiesOutOfView.get(id) === accountEpoch ? 'base-changed' : 'retry-exhausted'
+    const write = () => writeHeldNoteRecord(id, collectionUid, held.draft, held.base, getNoteCopyAttempt(id)?.stored, known?.ref, reason)
+    let ref = await write()
+    // Another tab may store the same text again between that write's read of the record and its update (its
+    // failed Save as a copy writes it twice): each further try reads and compares the record again.
+    for (let tries = 1; ref === 'blocked' && tries < MAX_HELD_RECORD_TRIES && isCurrentAccountEpoch(accountEpoch); tries++) ref = await write()
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
     if (ref === 'blocked' || ref === 'other-tab') {
       // 'blocked': the record still exists and may hold older text or another copy: it stays known,
       // so no copy goes out without it. 'other-tab': another tab stored its own text or copy there
       // since, which this page never replaces or deletes; it stays known, so later writes leave it
       // too, and once it is gone this page's text goes into a new record. Either way the text
-      // counts as only in this page (leave prompt, Log out).
-      if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.set(id, { ...known, stored: null, accountEpoch })
+      // counts as only in this page (leave prompt, Log out). The page's text that other tab's text
+      // took the place of is let go of, as being told of that write would.
+      if (known && ref === 'other-tab') letGoOfRecordText(id, known, known.ref.id)
+      if (known && heldNoteRecords.get(id)?.ref === known.ref) {
+        heldNoteRecords.set(id, { ...known, stored: null, mayHold: ref === 'blocked' ? recordText(known) : undefined, accountEpoch })
+      }
       return ref
     }
-    // Nothing written, or a Discard deleted the record while this write ran.
-    if (!ref || heldRecordWasDiscarded(id, ref)) {
+    // Nothing written, or a Discard deleted the record while this write ran: one this page was told of, or the
+    // new record it stored, gone before it learned the record's ID ('gone'), so that a Discard heard then could
+    // not be matched to it.
+    if (!ref || ref === 'gone' || heldRecordWasDiscarded(id, ref)) {
+      if (ref) {
+        // That Discard deleted the text this write had just stored: it is let go of, as being told of the
+        // Discard once the write ended would.
+        letGoOfHeldText(id, held.draft)
+      } else if (known) {
+        // The record this page knew may be gone (a Discard in a tab that never told, which may since have stored
+        // newer text in a new record, so none was made here): found gone, its text is let go of, as being told
+        // of that Discard would. A record that still holds it, or could not be read, lets go of nothing.
+        const state = await heldNoteTextKeptState(id, known.ref).catch(() => 'unknown' as const)
+        if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
+        if (state === 'gone') letGoOfRecordText(id, known, known.ref.id)
+      }
       if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.delete(id)
       return 'page-only'
     }
     // Other tabs that counted the record as holding their text, at an older revision, are told.
     postHeldRecordWritten(id, ref.id, ref.rev)
+    knowHeldRecordPayload(ref)
     // Another tab stored its text there at a later revision while this write ran.
     const overtaken = heldRecordWrittenSince(id, ref)
-    heldNoteRecords.set(id, { ref, collectionUid, stored: overtaken ? null : held.draft, accountEpoch })
+    if (overtaken) letGoOfHeldText(id, held.draft, ref.id)
+    // The known record was gone when this write ran, so it made a new one: a Discard of the old one heard
+    // later is a Discard of the text it held, or may have held; never of another tab's, nor of text typed
+    // since (forgetDiscardedHeldRecord). Later writes to the new record keep it.
+    const replacedText = known && known.ref.id !== ref.id ? recordText(known) : undefined
+    const replaced = known && replacedText ? { id: known.ref.id, text: replacedText } : known?.ref.id === ref.id ? known.replaced : undefined
+    // That Discard may never be heard (no BroadcastChannel, a tab closed before it told): when the gone
+    // record held this text, or may have, it is let go of now, as being told of the Discard would.
+    if (!overtaken && replacedText && sameText(replacedText, held.draft)) letGoOfHeldText(id, held.draft)
+    // A Discard let go of this text while the write ran, after its reason was chosen, or the record that
+    // held it was gone: the record is written again, as text this page could not confirm (that write
+    // cannot come back here). Until it is, the text counts as only in this page.
+    const rewrite = !overtaken && reason === 'retry-exhausted' && letGoText(id, held.draft) !== undefined
+    heldNoteRecords.set(id, {
+      ref,
+      collectionUid,
+      stored: overtaken || rewrite ? null : held.draft,
+      ...(rewrite ? { mayHold: held.draft } : {}),
+      ...(replaced ? { replaced } : {}),
+      accountEpoch,
+    })
+    if (rewrite) void storeHeldText(id)
     return overtaken ? 'other-tab' : 'stored'
   } catch (err) {
     if (isCurrentAccountEpoch(accountEpoch) && !(err instanceof AccountBoundaryChangedError)) {
@@ -777,13 +897,23 @@ export function getHeldNoteDraft(id: string): HeldNoteDraft | undefined {
   return entry.held
 }
 
-/** Holds the note's text after a failed save, replacing any earlier text of it. */
+/**
+ * Holds the note's text after a failed save, replacing any earlier text of it. Text this page let go
+ * of (a save of it that passed its check before a Discard landed, then failed) stays in this page
+ * only: a record of it would bring back text that was discarded or replaced.
+ */
 export function holdNoteDraft(id: string, held: HeldNoteDraft): void {
+  if (letGoText(id, held.draft)) {
+    heldNoteDrafts.set(id, { held, accountEpoch: getAccountEpoch() })
+    syncUnloadGuard()
+    return
+  }
   void holdNoteText(id, held)
 }
 
-/** Holds the note's text; resolves where its record write left it. */
+/** Holds the note's text; resolves where its record write left it. Other text ends any let-go. */
 function holdNoteText(id: string, held: HeldNoteDraft): Promise<HeldTextDurability> {
+  if (!letGoText(id, held.draft)) letGoHeldTexts.delete(id)
   heldNoteDrafts.set(id, { held, accountEpoch: getAccountEpoch() })
   syncUnloadGuard()
   // Held text also goes to its sealed record, so it outlives a reload (#1113 D1).
@@ -799,7 +929,12 @@ export function releaseHeldNoteDraft(id: string, only?: HeldNoteDraft): void {
   if (only && heldNoteDrafts.get(id)?.held !== only) return
   // The text a copy attempt was made for is saved or gone: a later refusal gets a new copy.
   noteCopyAttempts.delete(id)
+  noteCopiesOutOfView.delete(id)
+  letGoHeldTexts.delete(id)
+  const releasing = heldNoteDrafts.get(id)?.held
   const released = heldNoteDrafts.delete(id)
+  // A save of the released text that still runs sends nothing.
+  if (releasing) markHeldTextRuns(id, releasing.draft, true)
   if (released) {
     syncUnloadGuard()
     unsavedNoteTextChanged()
@@ -826,14 +961,141 @@ function trimRemembered(remembered: Map<string, unknown>): void {
   }
 }
 
+/**
+ * This page wrote, took back or reopened the held record `ref`: it holds `ref.payload` at `ref.rev`. The same
+ * payload as before keeps the revision it has been known since. Entries a held record belief here refers to, and
+ * this one, are kept when the oldest are dropped.
+ */
+function knowHeldRecordPayload(ref: HeldNoteRecordRef): void {
+  const was = heldRecordPayloadSince.get(ref.id)
+  heldRecordPayloadSince.delete(ref.id)
+  heldRecordPayloadSince.set(ref.id, { payload: ref.payload, since: was?.payload === ref.payload ? was.since : ref.rev })
+  if (heldRecordPayloadSince.size <= MAX_REMEMBERED_HELD_RECORDS) return
+  const inUse = new Set([ref.id, ...[...heldNoteRecords.values()].map((known) => known.ref.id)])
+  for (const recordId of heldRecordPayloadSince.keys()) {
+    if (heldRecordPayloadSince.size <= MAX_REMEMBERED_HELD_RECORDS) break
+    if (!inUse.has(recordId)) heldRecordPayloadSince.delete(recordId)
+  }
+}
+
 /** A Discard here, or another tab, deleted the note's held record `recordId`. */
 function forgetDiscardedHeldRecord(id: string, recordId: string): void {
   discardedHeldRecords.delete(recordId)
   discardedHeldRecords.set(recordId, id)
   trimRemembered(discardedHeldRecords)
-  if (heldNoteRecords.get(id)?.ref.id !== recordId) return
+  const known = heldNoteRecords.get(id)
+  if (known && known.ref.id !== recordId && known.replaced?.id === recordId) {
+    // A record this page's write found gone and replaced was discarded: when it held the page's text, or
+    // may have, that text is let go of, and its new record is written again as unconfirmed. Newer text
+    // that record never held is not.
+    const held = getHeldNoteDraft(id)
+    if (held && sameText(known.replaced.text, held.draft)) {
+      letGoOfHeldText(id, held.draft)
+      heldNoteRecords.set(id, { ...known, stored: null, mayHold: recordText(known) })
+      syncUnloadGuard()
+      void storeHeldText(id)
+    }
+    return
+  }
+  if (known?.ref.id !== recordId) return
+  // The page's text was in that record, or may have been (a write that could not finish, a read
+  // that failed): it is let go of. Newer text the record never held is not.
+  letGoOfRecordText(id, known)
   heldNoteRecords.delete(id)
   syncUnloadGuard()
+}
+
+/**
+ * The banner's Discard of the held note record `recordId`: `remove` deletes it and resolves whether it did.
+ * From the press on, no save here sends the text that record holds; one that stopped for it goes on when the
+ * delete did not go through.
+ */
+export async function discardHeldNoteRecord(id: string, recordId: string, remove: () => Promise<boolean>): Promise<boolean> {
+  const run = (async () => {
+    const discarded = await remove()
+    if (discarded) heldNoteRecordDiscarded(id, recordId)
+    return discarded
+  })()
+  heldRecordDiscards.set(recordId, run)
+  try {
+    return await run
+  } finally {
+    if (heldRecordDiscards.get(recordId) === run) heldRecordDiscards.delete(recordId)
+  }
+}
+
+/**
+ * Taken as the banner's Discard of the note's held record `recordId`, shown at revision `rev`, is pressed. The
+ * delete it returns is for when that Discard finds the record moved on since its row was read (another tab stored
+ * the same text again): the record is deleted at its current revision when it still holds exactly the text this
+ * page knew it to hold at the press (deleteHeldNoteRecord). Only when this page has known the record to hold that
+ * text since the row's revision or earlier (heldRecordPayloadSince): text it stored there after the row was read
+ * may be newer than the row's, and a record it no longer remembers is not deleted either. None for a row with no
+ * revision, as casStub deletes nothing for one.
+ */
+export function knownHeldRecordDelete(id: string, recordId: string, rev: number | undefined): (() => Promise<boolean>) | undefined {
+  if (typeof rev !== 'number') return undefined
+  const known = getHeldNoteRecord(id)
+  const payloadSince = heldRecordPayloadSince.get(recordId)
+  if (!known || known.ref.id !== recordId || !payloadSince || payloadSince.payload !== known.ref.payload || payloadSince.since > rev) return undefined
+  const { ref } = known
+  return () => deleteHeldNoteRecord(ref, id)
+}
+
+/** A Discard running here of the record that holds this held text, or may hold it. */
+function heldTextDiscardRunning(id: string, text: NoteText): Promise<boolean> | undefined {
+  const known = getHeldNoteRecord(id)
+  return known && heldInRecord(id, text) ? heldRecordDiscards.get(known.ref.id) : undefined
+}
+
+/** The text the record `known` holds as this page counts it, or may still hold; undefined when none of this page's. */
+function recordText(known: HeldRecordBelief): NoteText | undefined {
+  return known.stored ?? known.mayHold
+}
+
+/**
+ * The record `known` was discarded, or holds other text now: the page's text that was in it, or may have
+ * been (a write that could not finish, a read that failed), is let go of. Newer text it never held is not.
+ */
+function letGoOfRecordText(id: string, known: HeldRecordBelief, record?: string): void {
+  const text = recordText(known)
+  if (text) letGoOfHeldText(id, text, record)
+}
+
+/**
+ * This page let go of the note's held text `text` (letGoHeldTexts), when it is the text the page
+ * holds for the note: text typed since is not let go of.
+ */
+function letGoOfHeldText(id: string, text: NoteText, record?: string): void {
+  // A save of that text that still runs sends nothing, also when the page holds other text by now.
+  markHeldTextRuns(id, text, true)
+  const held = getHeldNoteDraft(id)
+  if (!held || !sameText(held.draft, text)) return
+  letGoHeldTexts.set(id, { text, record, accountEpoch: getAccountEpoch() })
+}
+
+/** Marks the running saves of exactly this text of the note as dropped, or takes the mark off. */
+function markHeldTextRuns(id: string, text: NoteText, dropped: boolean): void {
+  for (const run of heldTextRuns) {
+    if (run.id === id && sameText(run.text, text)) run.dropped = dropped
+  }
+}
+
+/** Whether the note's held text is exactly `text`. */
+function heldDraftIs(id: string, text: NoteText): boolean {
+  const held = getHeldNoteDraft(id)
+  return held !== undefined && sameText(held.draft, text)
+}
+
+/** Whether this page let go of exactly this text of the note. */
+function letGoText(id: string, text: NoteText): { record?: string } | undefined {
+  const entry = letGoHeldTexts.get(id)
+  if (!entry) return undefined
+  if (!isCurrentAccountEpoch(entry.accountEpoch)) {
+    letGoHeldTexts.delete(id)
+    return undefined
+  }
+  return sameText(entry.text, text) ? entry : undefined
 }
 
 function heldRecordWasDiscarded(id: string, ref: HeldNoteRecordRef): boolean {
@@ -849,9 +1111,10 @@ function heldRecordWrittenElsewhere(id: string, recordId: string, rev: number): 
     trimRemembered(writtenHeldRecords)
   }
   const known = heldNoteRecords.get(id)
-  if (!known || known.ref.id !== recordId || known.ref.rev >= rev || known.stored === null) return
+  if (!known || known.ref.id !== recordId || known.ref.rev >= rev || !recordText(known)) return
+  letGoOfRecordText(id, known, recordId)
   // The record keeps this page's ref, so this page's next write still finds it moved on and leaves it.
-  heldNoteRecords.set(id, { ...known, stored: null })
+  heldNoteRecords.set(id, { ...known, stored: null, mayHold: undefined })
   syncUnloadGuard()
 }
 
@@ -878,6 +1141,7 @@ function listenForChangesInOtherTabs(): void {
     discarded: forgetDiscardedHeldRecord,
     written: heldRecordWrittenElsewhere,
     removed: () => { void recheckHeldRecords() },
+    readOnly: takeInHeldRecordReadOnly,
   })
   if (listeningForReturn || typeof window === 'undefined') return
   listeningForReturn = true
@@ -906,7 +1170,7 @@ type HeldRecordBelief = NonNullable<ReturnType<typeof heldNoteRecords.get>>
  * before the removal, so the records are read once more after it ends.
  */
 async function recheckHeldRecords(): Promise<void> {
-  const running = [...heldRecordWrites.values(), ...(heldTextReopen?.running ? [heldTextReopen.running] : [])]
+  const running = [...heldRecordWrites.values(), ...(heldTextReopen?.running ? [heldTextReopen.running] : []), ...readOnlyTakeIns]
   await readHeldRecordsAgain()
   if (running.length === 0) return
   await Promise.allSettled(running)
@@ -916,7 +1180,8 @@ async function recheckHeldRecords(): Promise<void> {
 /**
  * A record no longer counts as holding this page's text once neither it nor a copy a session
  * end kept of it holds exactly that text. A read that fails counts the same way. A check that
- * ends after the account changed does nothing.
+ * ends after the account changed does nothing. A record found gone or holding other text lets go
+ * of the page's text there, as being told of the Discard or the write would (letGoHeldTexts).
  */
 async function readHeldRecordsAgain(): Promise<void> {
   const accountEpoch = getAccountEpoch()
@@ -927,8 +1192,18 @@ async function readHeldRecordsAgain(): Promise<void> {
     if (!isCurrentAccountEpoch(accountEpoch)) return
     const entry = heldNoteRecords.get(id)
     if (kept || entry?.ref !== known.ref) continue
-    const unkept = { ...entry, stored: null }
+    let unkept: HeldRecordBelief = { ...entry, stored: null, mayHold: recordText(entry) }
     heldNoteRecords.set(id, unkept)
+    // Only a record found gone or holding other text lets go; one that could not be read does not.
+    const state = await heldNoteTextKeptState(id, known.ref).catch(() => 'unknown' as const)
+    if (!isCurrentAccountEpoch(accountEpoch)) return
+    if (state === 'gone' && heldNoteRecords.get(id)?.ref === known.ref) {
+      letGoOfHeldText(id, known.stored, known.ref.id)
+      if (heldNoteRecords.get(id) === unkept) {
+        unkept = { ...unkept, mayHold: undefined }
+        heldNoteRecords.set(id, unkept)
+      }
+    }
     void clearIfOnServer(id, entry, unkept)
   }
   syncUnloadGuard()
@@ -951,6 +1226,7 @@ async function clearIfOnServer(id: string, was: HeldRecordBelief, unkept: HeldRe
 function replaceHeldNoteDraft(id: string, current: HeldNoteDraft, next: HeldNoteDraft): void {
   const entry = heldNoteDrafts.get(id)
   if (entry?.held !== current) return
+  if (!letGoText(id, next.draft)) letGoHeldTexts.delete(id)
   heldNoteDrafts.set(id, { held: next, accountEpoch: entry.accountEpoch })
   void storeHeldText(id)
 }
@@ -974,6 +1250,171 @@ function getNoteCopyAttempt(id: string): NoteCopyAttempt | undefined {
 /** The notebook an earlier Save as a copy of this note's text was made for, if one is kept. */
 export function getNoteCopyNotebook(id: string): string | undefined {
   return getNoteCopyAttempt(id)?.collectionUid
+}
+
+/**
+ * Whether this attempt's item may be on the server, or may get there without this page: reopened after
+ * a reload, possibly sent, or stored in the note's held record, from which another tab or a reload can
+ * send it whatever this page's own upload found.
+ */
+function copyAttemptMayHaveLanded(id: string, attempt: NoteCopyAttempt): boolean {
+  return attempt.item === null || attempt.dispatched === true
+    || (attempt.stored !== undefined && getHeldNoteRecord(id) !== undefined)
+}
+
+/**
+ * Whether a Save as a copy of the note's held text may already be on the server (see
+ * copyAttemptMayHaveLanded), also after runNoteCopy dropped such an attempt: the editor then sends
+ * that text only once it is edited.
+ */
+export function noteCopyMayHaveLanded(id: string): boolean {
+  const attempt = getNoteCopyAttempt(id)
+  if (attempt && copyAttemptMayHaveLanded(id, attempt)) return true
+  const outOfView = noteCopiesOutOfView.get(id)
+  if (outOfView === undefined) return false
+  if (isCurrentAccountEpoch(outOfView)) return true
+  noteCopiesOutOfView.delete(id)
+  return false
+}
+
+/** Drops the note's copy attempt while it is still `attempt`, remembering one that may have landed. */
+function dropNoteCopyAttempt(id: string, attempt: NoteCopyAttempt, accountEpoch: number): void {
+  if (getNoteCopyAttempt(id) !== attempt) return
+  if (copyAttemptMayHaveLanded(id, attempt)) noteCopiesOutOfView.set(id, accountEpoch)
+  noteCopyAttempts.delete(id)
+}
+
+/** Whether a save of this text may be one of text this page let go of: checked without waiting. */
+function mayHaveLetGo(id: string, text: NoteText): boolean {
+  return letGoText(id, text) !== undefined || heldInRecord(id, text)
+}
+
+/**
+ * Whether `text` is the note's held text and its record holds it as this page counts it, or may (a write
+ * that could not finish, a read that failed), as for a Discard it is told of (forgetDiscardedHeldRecord); a
+ * record that holds another tab's text, or other text, never held this.
+ */
+function heldInRecord(id: string, text: NoteText): boolean {
+  const held = getHeldNoteDraft(id)
+  const known = getHeldNoteRecord(id)
+  if (!held || !sameText(held.draft, text) || !known || known.onServer) return false
+  const inRecord = recordText(known)
+  return inRecord !== undefined && sameText(inRecord, text)
+}
+
+/**
+ * A save of exactly the note's held text that its record holds or may hold, as this page counts it, reads that
+ * record again first: a Discard or a write in another tab that this page was never told of (no
+ * BroadcastChannel, the back/forward cache, a tab closed before it told) lets go of the text here
+ * as being told would. A read that fails or cannot open the record proves nothing: the save goes on.
+ * So does a Discard or a write this page is told of while that read runs, whatever the read found.
+ */
+async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean> {
+  const known = getHeldNoteRecord(id)
+  if (!known || !heldInRecord(id, text)) return false
+  const accountEpoch = getAccountEpoch()
+  let kept: 'kept' | 'gone' | 'unknown'
+  try {
+    kept = await heldNoteTextKeptState(id, known.ref)
+  } catch {
+    kept = 'unknown'
+  }
+  if (!isCurrentAccountEpoch(accountEpoch)) return false
+  if (kept !== 'gone' || heldNoteRecords.get(id)?.ref !== known.ref) return letGoText(id, text) !== undefined
+  letGoOfHeldText(id, text, known.ref.id)
+  heldNoteRecords.set(id, { ...known, stored: null, mayHold: undefined, accountEpoch })
+  syncUnloadGuard()
+  return letGoText(id, text) !== undefined
+}
+
+/**
+ * Text this page let go of because another tab stored text in its record since: whether that record
+ * now holds exactly this text again (that tab held it again unchanged). The page then counts the
+ * record as holding it once more, and no longer lets go of it. A read that fails proves nothing. A record
+ * that also holds a copy this page's own attempt does not (another tab's Save as a copy) stays that
+ * tab's: this page's writes would store the text without that copy, and a reload would make another.
+ * Another tab storing in the record again while it is read makes the page read it once more, at most
+ * MAX_HELD_RECORD_TRIES reads in all; after the last the text stays let go of. While a Discard of that record
+ * runs here (heldRecordDiscards), the text stays let go of: the record still holds it only until the delete.
+ */
+async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
+  const accountEpoch = getAccountEpoch()
+  for (let tries = 0; tries < MAX_HELD_RECORD_TRIES; tries++) {
+    // Read afresh each time: a Discard heard meanwhile lets go of the text with no record to read.
+    const letGo = letGoText(id, text)
+    if (!letGo?.record || heldRecordDiscards.has(letGo.record)) return false
+    const records = await openHeldNoteRecords({ id: letGo.record }).catch(() => 'not-ready' as const)
+    if (!isCurrentAccountEpoch(accountEpoch) || records === 'not-ready') return false
+    // Let go of again since that read began (a Discard, other text), or no longer (released, other text held): the
+    // read no longer answers for the text, which stays as it is now. A write in another tab is read once more below.
+    // A Discard of the record pressed here while it was read is not over yet.
+    if (letGoText(id, text) !== letGo || heldRecordDiscards.has(letGo.record)) return false
+    const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === letGo.record)
+    if (!record || !sameText(record.draft, text)) return false
+    // Discarded since that read began.
+    if (heldRecordWasDiscarded(id, record.ref)) return false
+    // Stored in by another tab again since that read began: read once more.
+    if (heldRecordWrittenSince(id, record.ref)) continue
+    if (record.copy) {
+      const own = getNoteCopyAttempt(id)?.stored
+      if (!own || own.uid !== record.copy.uid || own.revision !== record.copy.revision) return false
+    }
+    letGoHeldTexts.delete(id)
+    markHeldTextRuns(id, text, false)
+    knowHeldRecordPayload(record.ref)
+    const known = getHeldNoteRecord(id)
+    if (known?.ref.id === record.ref.id) heldNoteRecords.set(id, { ref: record.ref, collectionUid: known.collectionUid, stored: text, accountEpoch })
+    syncUnloadGuard()
+    return true
+  }
+  return false
+}
+
+/**
+ * After a save stopped because its held text was discarded or replaced while it ran: whether that text is to
+ * be sent after all, as a Discard that was still running did not go through, or another tab only stored this
+ * same text in the record again. A save the page dropped (`run`) stays dropped, also once the note's let-go is
+ * forgotten. A Discard running here of the record the text was let go of with is waited for too, so the press
+ * ends first: the text then goes out only when that Discard did not go through.
+ */
+async function heldTextWantedAfterAll(id: string, text: NoteText, run: HeldTextRun): Promise<boolean> {
+  await heldTextDiscardRunning(id, text)?.catch(() => false)
+  const letGoRecord = letGoText(id, text)?.record
+  if (letGoRecord) await heldRecordDiscards.get(letGoRecord)?.catch(() => false)
+  return letGoText(id, text) ? stillHeldInRecord(id, text) : !run.dropped
+}
+
+/**
+ * A save of text this page let go of (letGoHeldTexts) sends nothing. One fresh read tells whether
+ * the server already holds exactly that text, as when another tab's save of it landed: the save
+ * is then done at that revision. A note that moved on since the text's base, or was deleted, is
+ * refused as changed, as its save would be. Otherwise the text waits for an edit or a copy
+ * (onNotSent). A read that fails (offline, unreadable) concludes nothing: the next save reads again.
+ */
+async function savedElsewhereOnly(id: string, text: NoteText, capture: NoteSaveCapture, accountEpoch: number): Promise<boolean> {
+  // While the note's notebook takes no writes from this account, nothing is read either; a
+  // refusal would hold the text again.
+  const shown = useNoteStore.getState()
+  const now = shown.notes.find((n) => n.id === id)
+  if (!now || !shown.canWriteNote(now)) {
+    capture.onNotSent?.(false)
+    return false
+  }
+  const read = await readNewerNoteVersion(id).catch((): NewerNoteVersion => ({ kind: 'unknown' }))
+  if (!isCurrentAccountEpoch(accountEpoch)) return false
+  // A blank title comes back as "Untitled" (noteFromEtebaseItem in packages/core).
+  const sameTitle = read.kind === 'note' && (read.title === text.title || (!text.title.trim() && read.title === UNTITLED))
+  if (read.kind === 'note' && read.revision && sameTitle && read.content === text.content) {
+    capture.onSaved?.(read.revision)
+    return true
+  }
+  const base = capture.base.revision
+  if (read.kind === 'deleted' || (read.kind === 'note' && read.revision && base !== null && read.revision !== base)) {
+    capture.onRefused?.('changed')
+    return false
+  }
+  capture.onNotSent?.(read.kind === 'note')
+  return false
 }
 
 /**
@@ -1043,7 +1484,7 @@ async function runNoteCopy(
     }
     if (attempt?.item && gone(attempt.collectionUid)) {
       // Prepared for that notebook in this page: any copy of it that landed is out of view.
-      noteCopyAttempts.delete(id)
+      dropNoteCopyAttempt(id, attempt, accountEpoch)
       attempt = undefined
     }
     if (attempt && !attempt.item && attempt.stored) {
@@ -1081,7 +1522,7 @@ async function runNoteCopy(
         // account lists was tried and none opens this intact copy (it went to a notebook no
         // longer listed, or no longer decrypts): any copy of it that landed is taken as out of
         // view. One in a notebook marked deleted after a one-off 404 may still show up there.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       }
       // Otherwise (before Notes has loaded, while a listed notebook could not be tried, or for a
@@ -1092,7 +1533,7 @@ async function runNoteCopy(
       if ((attempt.item && !attempt.dispatched) || !offered(attempt.collectionUid)) {
         // Nothing of it left this page, or the notebook it may be in can no longer be picked to
         // take the text: the notebook picked now takes the copy.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       } else {
         // It may already be on the server there: it is neither sent to another notebook nor made
@@ -1104,7 +1545,7 @@ async function runNoteCopy(
       if (!offered(attempt.collectionUid)) {
         // An earlier copy of this text may be in another notebook that can no longer be picked
         // to take the text: the copy goes where it would without one.
-        if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
+        dropNoteCopyAttempt(id, attempt, accountEpoch)
         attempt = undefined
       } else {
         // An earlier copy of this text went to another notebook the user picked then (found
@@ -1175,7 +1616,16 @@ async function runNoteCopy(
     // had one: a retry here re-sends this same item, and no reload can reopen the text.
     const where = await storeHeldText(id)
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
-    if (where === 'stored' ? !attempt.stored : where !== 'other-tab' && hadRecord) return failed('unconfirmed')
+    if (where === 'stored' && !attempt.stored) return failed('unconfirmed')
+    if (where === 'page-only' || where === 'blocked') {
+      // The first write may have finished late or both reads after insertion may have
+      // failed. Check whether the stored draft lacks this copy before uploading it.
+      // If storage is unavailable and the page knows no record, allow a page-only copy.
+      if (hadRecord || getHeldNoteRecord(id) !== undefined) return failed('unconfirmed')
+      const onDisk = await heldRecordHoldsTextWithoutCopy(id, held.draft, attempt.stored)
+      if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
+      if (onDisk === true) return failed('unconfirmed')
+    }
     if (!notesAccess()) return { kind: 'stale' }
     // Counts as sent from here on, unless the upload reports that nothing it sent landed:
     // nothing left this page, or the server refused the copy.
@@ -1238,7 +1688,7 @@ async function runNoteCopy(
       }
     }
     if (getNoteCopyAttempt(id) === attempt) noteCopyAttempts.delete(id)
-    return { kind: 'copied', id: copyId }
+    return { kind: 'copied', id: copyId, notebookId }
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return { kind: 'stale' }
     console.error('[note-store] Failed to save a note copy', getSafeErrorDetails(err))
@@ -1266,6 +1716,12 @@ export function endClosingNoteSave(id: string): void {
   else closingNoteSaves.delete(id)
   useNoteStore.setState({ closingNoteIds: [...closingNoteSaves.keys()] })
   syncUnloadGuard()
+  // Replay held this note's text as read-only while the closing save ran: taken in now.
+  const deferred = closingNoteSaves.has(id) ? undefined : readOnlyAfterClosingSave.get(id)
+  if (deferred) {
+    readOnlyAfterClosingSave.delete(id)
+    if (isCurrentAccountEpoch(deferred.accountEpoch)) takeInHeldRecordReadOnly(id, deferred.ref.id)
+  }
 }
 
 /** The note's current reconciliation obligation in this account, if any. */
@@ -1356,11 +1812,14 @@ export function resetNoteLifecycle(): void {
   heldNoteDrafts.clear()
   closingNoteSaves.clear()
   noteCopyAttempts.clear()
+  noteCopiesOutOfView.clear()
   noteCopiesInFlight.clear()
   // The records stay on the device: sign-out deletes them only after its own count and confirmation.
   heldNoteRecords.clear()
   discardedHeldRecords.clear()
   writtenHeldRecords.clear()
+  heldRecordPayloadSince.clear()
+  letGoHeldTexts.clear()
   heldRecordWrites.clear()
   reopenedHeldRows.clear()
   ownNoteWrites.clear()
@@ -1371,7 +1830,8 @@ export function resetNoteLifecycle(): void {
   // The preview keeps the last body it parsed in time, the last body the reader chose
   // to format anyway and the last one whose forced parse failed: all decrypted text.
   clearNotePreviewVerdict()
-  useNoteStore.setState({ closingNoteIds: [], heldTextReopen: 'idle' })
+  readOnlyAfterClosingSave.clear()
+  useNoteStore.setState({ closingNoteIds: [], heldTextReopen: 'idle', heldTextReopenedNotes: {} })
   syncUnloadGuard()
 }
 
@@ -1382,32 +1842,99 @@ const REOPEN_RETRY_MS = 2000
 // A queue that does not answer (a blocked database) keeps notes closed no longer than this.
 const REOPEN_TIMEOUT_MS = 5000
 
-/** Takes reopened held texts into this page, unless the page already holds newer text for the note. */
-function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: number): void {
+/**
+ * Takes reopened held texts into this page, unless the page already holds newer text for the note.
+ * With `refusal`, each is taken as text refused for that reason rather than for its record's.
+ * With `noOtherCustody` (the queue read after the record was opened shows no other outstanding custody
+ * of the note), text moved onto the record's base drops the note's obligation, as a page start has none.
+ */
+function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: number, refusal?: NoteRefusal, options: { noOtherCustody?: boolean } = {}): void {
   const rows: StoredNote[] = []
   for (const record of records) {
     const id = record.itemUid
-    if (getHeldNoteDraft(id)) continue
+    const recordBase: SealedEditingBase = { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest }
+    // The obligation (#744 T2) was owed by the lineage typed on the queued edit. Text moved onto the
+    // record's base (digest-only) could never meet it: an obligated save needs a text proof that such a
+    // base never gives. A running save keeps the obligation it captured; an editor that sees other
+    // custody later is obliged again (observeNoteCustody).
+    const releaseObligation = () => {
+      if (!options.noOtherCustody) return
+      const owed = getNoteObligation(id)
+      if (owed) releaseNoteObligation(id, owed)
+    }
+    // A base this page's editor or held text has from a queued save of exactly the record's text.
+    const typedOnRecord = (base: SealedEditingBase) => base.digestOnly === undefined && base.revision === null
+      && base.title === record.draft.title && base.content === record.draft.content
+    // The page knows the record from now on, holding the text it opened to, unless a Discard
+    // deleted it after it was read or another tab stored its own text in it since.
+    const knowRecord = () => {
+      if (heldRecordWasDiscarded(id, record.ref)) {
+        letGoOfHeldText(id, record.draft)
+        return
+      }
+      const writtenSince = heldRecordWrittenSince(id, record.ref)
+      if (writtenSince) letGoOfHeldText(id, record.draft, record.ref.id)
+      knowHeldRecordPayload(record.ref)
+      heldNoteRecords.set(id, {
+        ref: record.ref,
+        collectionUid: record.collectionUid,
+        stored: writtenSince ? null : record.draft,
+        accountEpoch,
+      })
+    }
+    const heldHere = getHeldNoteDraft(id)
+    if (heldHere) {
+      // Text a save held while replay held the record (the save ran across it): typed on exactly
+      // the record's text, it goes on from the record's base and is stored in that record.
+      if (refusal === 'read-only' && !getHeldNoteRecord(id) && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
+        heldNoteDrafts.set(id, { held: { ...heldHere, base: recordBase, failed: 'read-only' }, accountEpoch })
+        knowRecord()
+        releaseObligation()
+        const editor = getMountedNoteEditor(id)
+        const from = editor?.base()
+        if (editor && from && typedOnRecord(from)) editor.rebase?.(from, recordBase)
+        void storeHeldText(id)
+      }
+      continue
+    }
     // Typing in an open editor, or a closing editor's save, is newer than the record; the
     // record stays as custody, for the banner and the next load.
-    if (getMountedNoteEditor(id)?.isClean() === false || closingNoteSaves.has(id)) continue
+    const editor = getMountedNoteEditor(id)
+    if (editor?.isClean() === false || closingNoteSaves.has(id)) {
+      // Typing on exactly the record's text (the edit replay held, then typed on) goes on from the
+      // record's base, and the page knows the record, so the typing's held text is stored in it.
+      // Typing on any other text never replaces the record.
+      if (refusal === 'read-only' && editor && !closingNoteSaves.has(id) && !getHeldNoteRecord(id) && !record.copy) {
+        const from = editor.base()
+        if (typedOnRecord(from) && editor.rebase?.(from, recordBase)) {
+          knowRecord()
+          releaseObligation()
+          syncUnloadGuard()
+        }
+      }
+      // A closing save may still hold this text when it ends: the record is taken in then.
+      if (refusal === 'read-only' && closingNoteSaves.has(id)) readOnlyAfterClosingSave.set(id, { ref: record.ref, accountEpoch })
+      continue
+    }
+    // Taken in mid-session, a record a Discard, or a save its text went into, deleted after it was
+    // read brings no text back: that text is gone or on the server.
+    if (refusal && heldRecordWasDiscarded(id, record.ref)) continue
     heldNoteDrafts.set(id, {
       held: {
         draft: record.draft,
         // Only the base's revision and digest were stored: the reopened text always counts as unsaved.
         base: { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest },
         // Failed text saves again when its editor opens; refused text waits for an edit or a copy.
-        failed: record.reason === 'retry-exhausted' ? 'error' : 'unproved',
+        failed: refusal ?? (record.reason === 'retry-exhausted' ? 'error' : 'unproved'),
         ...(record.copy ? { copy: 'unconfirmed' as const } : {}),
+        notebookId: record.collectionUid,
       },
       accountEpoch,
     })
     // A record a Discard deleted after it was read is not kept, and one another tab stored its text
     // in after it was read no longer holds this text: either way it is only in this page.
-    if (!heldRecordWasDiscarded(id, record.ref)) {
-      const stored = heldRecordWrittenSince(id, record.ref) ? null : record.draft
-      heldNoteRecords.set(id, { ref: record.ref, collectionUid: record.collectionUid, stored, accountEpoch })
-    }
+    knowRecord()
+    releaseObligation()
     if (record.copy) {
       noteCopyAttempts.set(id, {
         attempt: {
@@ -1434,13 +1961,71 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
       notes: [...state.notes, ...rows.filter((row) => !state.notes.some((n) => n.id === row.id))],
     }))
   }
-  useNoteStore.setState((state) => ({ heldTextReopenGen: state.heldTextReopenGen + 1 }))
+  if (refusal) {
+    // Taken in mid-session: only these notes' editors reopen, never another note's open editor.
+    useNoteStore.setState((state) => {
+      const reopened = { ...state.heldTextReopenedNotes }
+      for (const row of rows) reopened[row.id] = (reopened[row.id] ?? 0) + 1
+      return { heldTextReopenedNotes: reopened }
+    })
+  } else {
+    useNoteStore.setState((state) => ({ heldTextReopenGen: state.heldTextReopenGen + 1 }))
+  }
   syncUnloadGuard()
 }
 
 function heldNoteRow(id: string, notebookId: string, draft: { title: string; content: string }, mtime: number): StoredNote {
   const at = new Date(Number.isFinite(mtime) ? mtime : 0)
   return { id, uid: id, title: draft.title, content: draft.content, notebookId, created_at: at, updated_at: at, revision: null }
+}
+
+/**
+ * Replay held a note's queued edit as its held text record, because this account can no longer
+ * edit the note's notebook: this page takes that record, by its id (at its revision when given), as text
+ * refused for that reason, so a clean open editor of the note reopens with it, says why and
+ * offers Save as a copy. It saves again only once the notebook is listed writable. The skips of a
+ * page start's reopen stay: text this page already holds for the note, typing in an open editor
+ * (which goes on from the record's base when it was typed on the record's text), a closing save.
+ * Another record, a record of another note, or one that moved on changes nothing.
+ */
+export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?: number }, options: { tellOtherTabs?: boolean } = {}): Promise<void> {
+  const notesAccess = captureAndroidNotesAccess('notes')
+  if (!notesAccess()) return
+  const accountEpoch = getAccountEpoch()
+  // A removal of held records for good while this runs is read again once it ends (recheckHeldRecords).
+  const takeIn = (async () => {
+    try {
+      listenForChangesInOtherTabs()
+      const records = await openHeldNoteRecords(ref)
+      if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess() || records === 'not-ready') return
+      // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it.
+      const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason === 'retry-exhausted')
+      if (!record) return
+      // Read after the record: the held record itself is not custody; a queue that cannot be read counts as other custody.
+      const outstanding = await hasOutstandingNoteCustody(id)
+      if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess()) return
+      adoptReopenedHeldNotes([record], accountEpoch, 'read-only', { noOtherCustody: !outstanding })
+    } finally {
+      // The replaying tab tells the others, whatever it took itself: each decides by its own page.
+      if (options.tellOtherTabs && isCurrentAccountEpoch(accountEpoch)) postHeldRecordReadOnly(id, ref.id)
+    }
+  })()
+  readOnlyTakeIns.add(takeIn)
+  try {
+    await takeIn
+  } finally {
+    readOnlyTakeIns.delete(takeIn)
+  }
+}
+
+/**
+ * Takes in a record replay held as read-only, here after a closing save or in another tab, as its own
+ * replay would, at whatever revision it has now (this tab or another may have stored newer text in it).
+ */
+function takeInHeldRecordReadOnly(noteId: string, recordId: string): void {
+  heldNoteRecordReadOnly(noteId, { id: recordId }).catch((err) => {
+    if (!(err instanceof AccountBoundaryChangedError)) console.error('[note-store] Failed to take in note text held as read-only', getSafeErrorDetails(err))
+  })
 }
 
 /**
@@ -1454,6 +2039,8 @@ function heldNoteRow(id: string, notebookId: string, draft: { title: string; con
 export function reopenHeldNoteText(): Promise<void> {
   const notesAccess = captureAndroidNotesAccess('notes')
   if (!notesAccess()) return Promise.resolve()
+  // From the page's first reopen on, text another tab's replay holds as read-only reopens here too.
+  listenForChangesInOtherTabs()
   const accountEpoch = getAccountEpoch()
   if (heldTextReopen?.accountEpoch === accountEpoch) {
     if (heldTextReopen.done) return Promise.resolve()
@@ -1553,6 +2140,7 @@ function pageTextOf(id: string): HeldNoteDraft | undefined {
     // A refusal stays with text typed on after it; anything else is held as not confirmed.
     failed: held?.failed ?? 'error',
     copy: held?.copy === 'running' ? undefined : held?.copy,
+    notebookId: held?.notebookId,
   }
 }
 
@@ -1628,6 +2216,7 @@ export async function holdNoteTextOnlyInPage(read: readonly PageNoteText[], time
     if (!remaining.has(id) || !isCurrentAccountEpoch(accountEpoch)) continue
     const held = pageTextOf(id) ?? read.find((entry) => entry.id === id)?.held
     if (!held || recordHolds(id, held.draft)) continue
+    // Text this page let go of is kept too, as text it could not confirm (writeHeldRecordNow).
     if (await holdNoteText(id, held) !== 'stored') stored = false
   }
   await Promise.all([...heldRecordWrites.values()])
@@ -1649,6 +2238,10 @@ function typedSince(id: string, authorized: MountedNoteEditor | undefined, perio
 // or an offline save. The text stays in the editor, held as not saved.
 const NOTE_SAVE_FAILED_TOAST = 'Note not saved: the server did not confirm the change. Your text is still here.'
 
+// Shown when a delete is refused because the note's latest text is not saved yet (see deleteNote).
+const NOTE_DELETE_TEXT_NOT_SAVED_TOAST =
+  'Note not deleted: its latest text is not saved yet.'
+
 /** A move this store refused before anything was written; `toast` says why and that nothing moved. */
 class NoteMoveRefusedError extends Error {
   constructor(name: string, message: string, readonly toast: string) {
@@ -1664,6 +2257,20 @@ class NoteMetaUnreadableError extends NoteMoveRefusedError {
       'NoteMetaUnreadableError',
       'Note metadata is unreadable',
       'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.',
+    )
+  }
+}
+
+/**
+ * The note's latest text is not saved: the save of an editor that closed still runs, or the text
+ * is held after a failed save. A move would delete the item that text is saved or held against.
+ */
+class NoteMoveTextNotSavedError extends NoteMoveRefusedError {
+  constructor() {
+    super(
+      'NoteMoveTextNotSavedError',
+      'Note text is not saved yet',
+      'Note not moved: its latest text is not saved yet.',
     )
   }
 }
@@ -1723,6 +2330,11 @@ interface NoteState {
   heldTextReopen: 'idle' | 'running' | 'done'
   /** Moves on when reopened held text was taken in, so an editor opened earlier starts again from it. */
   heldTextReopenGen: number
+  /**
+   * Per note, moves on when replay's held text of that note is taken into this page (its notebook
+   * turned read-only), so only that note's clean open editor reopens with it.
+   */
+  heldTextReopenedNotes: Readonly<Record<string, number>>
   /** A session end keeps this account's changes while still signed in (#1267): editors are read-only. */
   editingPaused: boolean
 }
@@ -1795,6 +2407,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
     closingNoteIds: [],
     heldTextReopen: 'idle',
     heldTextReopenGen: 0,
+    heldTextReopenedNotes: {},
     editingPaused: false,
 
     createNote: async (newNote: NewNote = {}) => {
@@ -1860,8 +2473,29 @@ export const useNoteStore = create<NoteState & NoteActions>()(
 
     updateNote: async (id, patch, capture) => {
       if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+      // Held text this page let go of is sent only once it is edited. Only a save of exactly the held
+      // text waits for this check, so any other save sets its optimistic record at once, as before.
+      const shown = capture ? get().notes.find((n) => n.id === id) : undefined
+      const text = shown && { title: patch.title ?? shown.title, content: patch.content ?? shown.content }
+      const heldAtStart = text !== undefined && (capture?.heldWhenCaptured === true || heldDraftIs(id, text))
+      if (capture && text && mayHaveLetGo(id, text)) {
+        const accountEpoch = getAccountEpoch()
+        if ((letGoText(id, text) || await recordNoLongerHolds(id, text)) && !await stillHeldInRecord(id, text)) {
+          if (!isCurrentAccountEpoch(accountEpoch)) return false
+          return savedElsewhereOnly(id, text, capture, accountEpoch)
+        }
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
+      }
+      // Read after that check: the row may have changed while the record was read.
       const existing = get().notes.find((n) => n.id === id)
-      if (!existing || !get().canWriteNote(existing)) return false
+      if (!existing || !get().canWriteNote(existing)) {
+        // A note listed in a notebook this account may only read is refused for that reason, with
+        // nothing sent, so its text waits as text refused as read-only does. Not a list entry built from
+        // the offline copy, which lists every notebook at level 0 (display-only-notebooks.ts).
+        const listed = existing && useNotebookStore.getState().lists.find((list) => list.id === existing.notebookId)
+        if (capture && androidDomainCanWrite('notes') && !notebookListedFromCopy(listed?.id) && listed?.accessLevel === 0) capture.onRefused?.('read-only')
+        return false
+      }
 
       const accountEpoch = getAccountEpoch()
       const notesAccess = captureAndroidNotesAccess('notes')
@@ -1881,6 +2515,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           rollback()
           return false
         }
+        // Held text let go of or released since the editor captured the save, or since it started (the check
+        // above), is not sent.
+        const run: HeldTextRun | undefined = text && { id, text, dropped: heldAtStart && !heldDraftIs(id, text) }
+        if (run) heldTextRuns.add(run)
         try {
           const { noteToItemMeta } = await import('@silentsuite/core')
           if (!isCurrentAccountEpoch(accountEpoch)) return false
@@ -1891,8 +2529,19 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           // Obligated if the captured obligation or the current map entry exists at dispatch (#744 §5).
           const owed = capture.obligation ?? getNoteObligation(id)
           const obligated = Boolean(capture.obligation || getNoteObligation(id))
-          const outcome = await useEtebaseStore.getState().updateItem('notes', id, pending.content, {
+          // Its held text was discarded, or another tab's took its place, while the save ran: nothing was sent.
+          let stopped = false
+          const heldText = run && {
+            readAgain: () => recordNoLongerHolds(id, run.text),
+            wanted: () => {
+              stopped = run.dropped || letGoText(id, run.text) !== undefined || heldTextDiscardRunning(id, run.text) !== undefined
+              return !stopped
+            },
+            countedInRecord: () => heldInRecord(id, run.text),
+          }
+          const save = () => useEtebaseStore.getState().updateItem('notes', id, pending.content, {
             meta: noteToItemMeta(pending),
+            heldText,
             persistEncryptedOfflineContent: true,
             collectionUid: existing.notebookId,
             sealIntent: 'note',
@@ -1916,6 +2565,22 @@ export const useNoteStore = create<NoteState & NoteActions>()(
               capture.onSaved?.(etag)
             },
           })
+          let outcome = await save()
+          if (outcome === false && stopped && run) {
+            let wanted = await heldTextWantedAfterAll(id, run.text, run)
+            if (!isCurrentAccountEpoch(accountEpoch)) return false
+            if (wanted) {
+              stopped = false
+              outcome = await save()
+              // Stopped a second time, the save ends: text still wanted then counts as a failed save.
+              wanted = outcome !== false || !stopped || await heldTextWantedAfterAll(id, run.text, run)
+              if (!isCurrentAccountEpoch(accountEpoch)) return false
+            }
+            if (!wanted) {
+              rollback()
+              return savedElsewhereOnly(id, run.text, capture, accountEpoch)
+            }
+          }
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           if (outcome === false) {
             rollback()
@@ -1941,6 +2606,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (!isSyncSessionRefusal(err) || !await endSessionOnSyncRefusal(err)) showErrorToast(NOTE_SAVE_FAILED_TOAST)
           rollback()
           return false
+        } finally {
+          if (run) heldTextRuns.delete(run)
         }
       }
 
@@ -1997,7 +2664,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         }
         const shown = get().notes.find((n) => n.id === id)
         if (!shown) return false
-        if (editor && !noteEditorMatches(editor, shown)) return false
+        if (editor && !noteEditorMatches(editor, shown)) {
+          // An open editor that keeps text not saved yet (held after a failed save, or a closing
+          // save still running) does not show the row: nothing is sent, and the toast says why.
+          if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) showErrorToast(NOTE_DELETE_TEXT_NOT_SAVED_TOAST)
+          return false
+        }
         const period = editor?.periodGen()
         const obligated = Boolean(getNoteObligation(id))
         let revision = shown.revision
@@ -2008,6 +2680,13 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           revision = proved.revision
         }
         if (!notesAccess()) return false
+        // Offline, a queued delete refuses every later record of the note (insertIfNoOutstanding),
+        // so it is not admitted while the note's latest text is not saved: the last save of a closed
+        // editor still runs, or the text is held after a failed save. That save's record, or the
+        // held text's, stays possible.
+        let refusedUnsaved = false
+        // Text held only after this point was held by a save that failed while the delete ran.
+        const heldBefore = getHeldNoteDraft(id) !== undefined
         const outcome = await useEtebaseStore.getState().deleteItem('notes', id, {
           collectionUid: shown.notebookId,
           conditional: true,
@@ -2015,16 +2694,30 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           offlineAllowed: !obligated,
           // Repeated inside the offline admission transaction.
           admit: () => {
+            if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) {
+              refusedUnsaved = true
+              return false
+            }
             const current = getMountedNoteEditor(id)
             return !current || noteEditorMatches(current, shown)
           },
         })
-        if (!isCurrentAccountEpoch(accountEpoch) || outcome === false) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (outcome === false) {
+          // Held text has its record waiting in the queue, which refuses the delete's offline
+          // admission before the check above runs.
+          if (refusedUnsaved || getHeldNoteDraft(id) !== undefined) showErrorToast(NOTE_DELETE_TEXT_NOT_SAVED_TOAST)
+          return false
+        }
         // Deleted on the server at that revision: a sync that read the note before stays without it.
         // A queued delete has not reached the server, which still lists the note.
         if (outcome === 'remote') noteWriteAccepted(id, null, [revision, shown.revision])
         // Typing begun on the open editor while the delete was in flight stays shown, and can only be refused.
-        if (typedSince(id, editor, period)) return true
+        // So does a note whose closed editor's last save still runs: if that save fails, its text is
+        // held on this row and in its notebook. A save that already failed while the delete ran
+        // left its text held here: the row stays for it too.
+        if (typedSince(id, editor, period) || isNoteSaveClosing(id)) return true
+        if (!heldBefore && getHeldNoteDraft(id) !== undefined) return true
         set((state) => ({ notes: state.notes.filter((n) => n.id !== id) }))
         return true
       } catch (err) {
@@ -2057,7 +2750,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (!isCurrentAccountEpoch(accountEpoch)) return null
         }
         const shown = get().notes.find((n) => n.id === id)
-        if (!shown || (editor && !noteEditorMatches(editor, shown))) return null
+        if (!shown) return null
+        // A closed editor's save still running, or text held after a failed save, is not saved yet:
+        // nothing is read or written. That save's text, or the held text, stays with this item.
+        // Checked before the open editor is: an editor that keeps held text does not show the row.
+        if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) throw new NoteMoveTextNotSavedError()
+        if (editor && !noteEditorMatches(editor, shown)) return null
         const period = editor?.periodGen()
         const obligated = Boolean(getNoteObligation(id))
         let revision = shown.revision
@@ -2085,6 +2783,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         const movedId = await etebase.moveItem('notes', id, shown.content, notebookId, shown.notebookId, meta, {
           sourceRevision: revision,
           offlineAllowed: !obligated,
+          // A source delete that lost its connection may have landed: taking the copy back could lose the note.
+          keepBothOnNetworkError: true,
         })
         if (!movedId || !isCurrentAccountEpoch(accountEpoch)) return null
         // The moved note is a new item: its revision is unknown until a paired read (#744).
@@ -2168,9 +2868,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         if (getOwnNoteWrites(row.id)?.committed !== null) saved.push(rowBeforeRunningSaves(own))
       }
       // A note the server no longer lists stays shown while its open editor holds unsaved typing (#744),
-      // or while its text is held after a failed save (#1113 D1).
+      // while its text is held after a failed save (#1113 D1), or while the last save of its closed
+      // editor runs: a failure of that save holds its text on this row and in its notebook.
       const remoteIds = new Set(rows.map((n) => n.id))
-      const kept = get().notes.filter((n) => !remoteIds.has(n.id) && hasUnsavedNoteText(n.id))
+      const kept = get().notes.filter((n) => !remoteIds.has(n.id) && (hasUnsavedNoteText(n.id) || isNoteSaveClosing(n.id)))
       // Held text reopened from its record before the list loaded, for a note the list does not show.
       const listed = new Set([...remoteIds, ...kept.map((n) => n.id)])
       const reopened: StoredNote[] = []

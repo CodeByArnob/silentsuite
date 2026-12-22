@@ -27,6 +27,10 @@ Each event can be all-day or have a start and end time. New events use your pref
 2. Make your changes.
 3. Save. The updated event is re-encrypted and synced to your other devices.
 
+Choosing another calendar for an event in the web app creates the event again in that calendar and then deletes the original, so other devices see one event appear as another is deleted. When you move an event that does not repeat, or **All events** of a recurring event, and the server answers that delete with a server error, such as a 5xx status, the delete may or may not have landed. The web app then keeps the event in the new calendar and, while the browser is online, sends the original's delete again at once. Before it does, it reads the new calendar to check that the new event is still there, and keeps the original if it is not. That delete names the version of the original you moved, so a change made to the original since, on another device for example, is kept, and the event is then in both calendars. If the web app cannot queue that delete, for example because another change to the event is still waiting to be sent from this browser, a message says the move was not confirmed and the event may be in both calendars. Check after the next sync before you move it again. If the server refuses the delete, the new event is removed again and the event stays in its old calendar.
+
+When you move **This event** or **This and all future events** of a recurring event to another calendar, the web app saves the change in the original calendar first and then moves the new event, that occurrence or the new part of the series. If that move's delete meets a server error or a lost connection, the new event stays in the new calendar, nothing is sent again, and a message says the move could not be confirmed, so it may be in both calendars.
+
 ## Delete an Event
 
 1. Open the event.
@@ -85,7 +89,7 @@ You can share a calendar with another SilentSuite account from **Settings → Sh
 3. Tick the calendars to share. You can tick task lists, address books, and notebooks in the same step.
 4. Select **Continue**. A **Verify security fingerprint** dialog asks you to compare the fingerprint before the invitations are sent.
 
-The other person opens **Settings → Sharing**, finds your invitation under **Invitation for you**, and selects **Review**, then accepts after comparing your fingerprint. The calendar is then added to their account. Select a shared calendar on the Sharing page to see who has access. Admins can change a member's access, remove them, or cancel an invitation that has not been accepted yet; see [what happens when you remove a member](./collections.md#removing-a-member). A member who is not an admin can select **Leave** there instead.
+The other person opens **Settings → Sharing**, finds your invitation under **Invitation for you**, and selects **Review**, then accepts after comparing your fingerprint. The calendar is then added to their account. An invitation for a kind of collection the app does not use shows only **Decline**. Select a shared calendar on the Sharing page to see who has access. Admins can change a member's access, remove them, or cancel an invitation that has not been accepted yet; see [what happens when you remove a member](./collections.md#removing-a-member). A member who is not an admin can select **Leave** there instead.
 
 Members see the same calendar, end-to-end encrypted to the public keys you confirm. Before you share or accept, compare security fingerprints with each person over a separate channel, such as in person or on a call. The server supplies usernames and keys, so an unverified fingerprint gives no assurance about who receives access. Your own fingerprint is under **Settings → Security**.
 

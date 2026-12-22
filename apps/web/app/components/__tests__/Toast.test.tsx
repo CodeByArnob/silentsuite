@@ -73,6 +73,8 @@ describe('ToastContainer', () => {
     ['Note not moved: some of its details could not be read. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Einige ihrer Angaben konnten nicht gelesen werden. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: alcuni suoi dettagli non sono leggibili. Resta invariata nel suo blocco appunti.', ''],
     ['Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.', 'Notiz nicht verschoben: Sie hat sich geändert, seit diese Seite sie geladen hat. Sie bleibt in ihrem Notizbuch. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.', 'Nota non spostata: è cambiata da quando questa pagina l’ha caricata. Resta nel suo blocco appunti. Spostala di nuovo quando la sincronizzazione è terminata.', ''],
     ['Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Eine andere App hat sie in ein Element umgewandelt, das keine Notiz ist. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: un’altra app l’ha trasformata in un elemento che non è una nota. Resta invariata nel suo blocco appunti.', ''],
+    ['Note not moved: its latest text is not saved yet.', 'Notiz nicht verschoben: Ihr neuester Text ist noch nicht gespeichert.', 'Nota non spostata: il suo testo più recente non è ancora salvato.', ''],
+    ['Note not deleted: its latest text is not saved yet.', 'Notiz nicht gelöscht: Ihr neuester Text ist noch nicht gespeichert.', 'Nota non eliminata: il suo testo più recente non è ancora salvato.', ''],
   ]
 
   it('shows each Notes message with its reason, in English', () => {
@@ -107,6 +109,35 @@ describe('ToastContainer', () => {
       'Failed to create Work calendar. Please try again.',
     ]
     for (const message of messages) expect(shownFor(message).textContent).toBe(message)
+  })
+
+  // A move whose source delete was not confirmed names the item and its collection type.
+  const MOVE_UNCONFIRMED: Array<[english: string, de: string, it: string]> = [
+    [
+      'Move not confirmed: the note may be in both notebooks. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Notiz ist möglicherweise in beiden Notizbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: la nota potrebbe trovarsi in entrambi i blocchi appunti. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the event may be in both calendars. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Termin ist möglicherweise in beiden Kalendern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’evento potrebbe trovarsi in entrambi i calendari. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the task may be in both task lists. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Aufgabenlisten. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi attività. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the contact may be in both address books. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Kontakt ist möglicherweise in beiden Adressbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: il contatto potrebbe trovarsi in entrambe le rubriche. Controlla dopo la prossima sincronizzazione.',
+    ],
+  ]
+
+  it.each([['en', 0], ['de', 1], ['it', 2]] as const)('says in %s that a move was not confirmed, for each item type', (locale, column) => {
+    renderToasts(locale)
+    for (const row of MOVE_UNCONFIRMED) expect(shownFor(row[0]).textContent).toBe(row[column])
   })
 })
 

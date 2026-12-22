@@ -3,14 +3,18 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
+import { installLocks, installNamedLocks } from '@/app/lib/__tests__/web-locks-test-utils'
+import { taskEditBinding, holdReplayLock, _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
+  clearAll as clearDataCache,
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
   getMeta,
+  putMeta, ensureFingerprint, CACHE_SCHEMA_VERSION, openQueuePayload,
   getItemsByType,
 } from '@/app/lib/data-cache'
+import * as generation from '@/app/lib/offline-generation'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, changeAccountWhenQueuePutRuns, queueGuard, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { EtebaseRequest, ReferenceServer, makeSavedNote } from './web744-sdk-fixture'
@@ -54,7 +58,7 @@ import { birthdayMarkerContent } from '@silentsuite/core'
 vi.setConfig({ testTimeout: 15_000 })
 
 const offlineError = () => new TypeError('Failed to fetch')
-const collection = (uid: string) => ({ uid, getMeta: vi.fn(() => ({})) })
+const collection = (uid: string) => ({ uid, accessLevel: 1, getMeta: vi.fn(() => ({})) })
 const cachedItem = (uid: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => 'OLD') })
 const remoteItem = (uid: string, content: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => content) })
 
@@ -645,6 +649,64 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     // This fake item carries no saved SDK revision, so its paired revision is unknown (#744).
     expect(items).toEqual([{ uid: 'note-1', content: 'BODY', collectionUid: 'notes-1', meta: { name: 'Note', mtime: 1 }, revision: null }])
     expect(useEtebaseStore.getState().itemCache.has('att-1')).toBe(false)
+  })
+
+  it.each(['cold', 'lost response'])('keeps new events encrypted through reload and replay (%s)', async mode => {
+    await resetDataCache()
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    setAccount()
+    useAuthStore.setState({ subscriptionStatus: 'active' })
+    useCalendarStore.setState({ events: [] })
+    useEtebaseStore.setState({ offlineReplayBlocked: mode === 'cold' })
+    const saved = remoteItem('remote', '')
+    if (mode === 'lost response') coreMock.createItem.mockRejectedValueOnce(offlineError())
+    const event = await useCalendarStore.getState().createEvent({
+      calendarId: 'col-1', title: 'Private draft', startDate: new Date(), endDate: new Date(),
+    })
+    expect(useCalendarStore.getState().events).toContainEqual(event)
+    const [queued] = await getAll(queueGuard())
+    expect(queued).toMatchObject({ type: 'create', tempId: event.id, sealed: expect.anything() })
+    expect(JSON.stringify(queued)).not.toContain('Private draft')
+    if (mode === 'cold') {
+      await useCalendarStore.getState().updateEvent(event.id, { title: 'Private draft amended' })
+      expect(JSON.stringify(await getAll(queueGuard()))).not.toContain('amended')
+    }
+    _setEnvelopeKeyForTests(null)
+    const [row] = await useEtebaseStore.getState().fetchAllItems('calendar', getAccountEpoch(), true)
+    expect(row?.content).toContain(mode === 'cold' ? 'Private draft amended' : 'Private draft')
+    if (mode === 'cold') {
+      expect(coreMock.createItem).not.toHaveBeenCalled()
+      coreMock.createItem.mockResolvedValueOnce(saved)
+    } else {
+      const uploaded = remoteItem('remote', row!.content)
+      coreMock.listItems.mockResolvedValue({ items: [uploaded], done: true })
+      useEtebaseStore.setState({
+        itemCache: new Map([['remote', uploaded]]), itemCollectionMap: new Map([['remote', 'col-1']]),
+        itemTypeMap: new Map([['remote', 'calendar' as const]]),
+      })
+      const refreshed = await useEtebaseStore.getState().fetchAllItems('calendar', getAccountEpoch(), true)
+      expect(refreshed.map(item => item.uid)).toEqual(['remote'])
+    }
+    useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase: vi.fn() })
+    await Promise.all([useSyncStore.getState().replayOfflineQueue(), useSyncStore.getState().replayOfflineQueue()])
+    await useSyncStore.getState().replayOfflineQueue()
+    expect(await getAll(queueGuard())).toEqual([])
+    expect(coreMock.createItem).toHaveBeenCalledTimes(1)
+    expect(useCalendarStore.getState().events.map(e => e.id)).toEqual(['remote'])
+  })
+
+  it('does not upload a draft if the calendar became read-only during disconnection', async () => {
+    await resetDataCache()
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    const target = collection('col-1')
+    setAccount({ collections: [target] })
+    useEtebaseStore.setState({ offlineReplayBlocked: true })
+    await useEtebaseStore.getState().createItem('calendar', 'UID:draft', 'draft', target.uid)
+    target.accessLevel = 0
+    useEtebaseStore.setState({ offlineReplayBlocked: false })
+    await useSyncStore.getState().replayOfflineQueue()
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(await getAll(queueGuard())).toHaveLength(1)
   })
 
   it('real createItem fallback persists the active fingerprint and is visible to guarded count and replay', async () => {
@@ -1372,13 +1434,15 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
   // what the synthetic server holds; it is not real-provider or deployed-server proof.
   describe('C3b createTask through the pinned SDK', () => {
     const originalRequest = EtebaseRequest.default
-    const isItemBatch = (method: string, path: string) => method === 'post' && /(^|\/)item\/batch$/.test(path)
+    const isItemBatch = (method: string, path: string) => method === 'post' && /(^|\/)item\/(batch|transaction)$/.test(path)
     const settle = <T>(promise: Promise<T>) => promise.then((value) => ({ resolved: value }), (error: unknown) => ({ rejected: error }))
     let server: ReferenceServer
     let batches: string[]
     let fault: 'none' | 'offline-before-apply' | 'response-lost'
 
+    let restoreLocks: () => void
     beforeEach(async () => {
+      restoreLocks = installLocks()
       const actualCore = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
       // This file mocks core createItem; these cases use the actual one, so the SDK sends the write.
       coreMock.createItem.mockImplementation(actualCore.createItem)
@@ -1408,8 +1472,11 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       }
     })
 
-    afterEach(() => {
+    afterEach(async () => {
+      restoreLocks()
       EtebaseRequest.default = originalRequest
+      vi.restoreAllMocks()
+      await clearDataCache()
     })
 
     async function installRealTaskList() {
@@ -1436,6 +1503,423 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       }
       return { tasksCollection, serverTexts }
     }
+
+    async function existingTask() {
+      // Exercise the durable envelope key, not the in-memory key used by other fixtures.
+      await resetDataCache()
+      const marker = vi.spyOn(generation, 'offlineGeneration').mockReturnValue('test')
+      const { tasksCollection, serverTexts } = await installRealTaskList()
+      const core = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
+      coreMock.updateItem.mockImplementation(core.updateItem)
+      coreMock.listItems.mockImplementation(core.listItems)
+      const task = await useTaskStore.getState().createTask({ title: 'Original', listId: tasksCollection.uid })
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: false, retireOfflineBase: vi.fn() })
+      const manager = useEtebaseStore.getState().account!.getCollectionManager().getItemManager(tasksCollection)
+      const peerEdit = async () => {
+        const peer = await manager.fetch(task.id)
+        await peer.setContent(core.serializeTask({ ...task, title: 'Peer edit' }))
+        await manager.batch([peer])
+      }
+      return { task, serverTexts, peerEdit, marker, manager }
+    }
+
+    it.each(['online', 'offline', 'read-only'] as const)('checks task access while discovery holds replay (%s)', async mode => {
+      const { task, serverTexts } = await existingTask()
+      useEtebaseStore.setState({ offlineReplayBlocked: true })
+      if (mode === 'read-only') useEtebaseStore.getState().collections.tasks[0].encryptedCollection.accessLevel = 0
+      if (mode === 'offline') fault = 'offline-before-apply'
+      const outcome = await useTaskStore.getState().updateTask(task.id, { title: 'During discovery' })
+      await useTaskStore.getState().toggleComplete(task.id)
+      if (mode === 'read-only') {
+        expect(outcome).toBe(false)
+        expect(batches).toEqual(['acknowledged'])
+        expect(await getAll()).toEqual([])
+        expect(useTaskStore.getState().tasks[0]).toMatchObject({ title: 'Original', completed: false })
+        return
+      }
+      expect(outcome).toBe(mode === 'online' ? 'remote' : 'queued')
+      if (mode === 'offline') {
+        fault = 'none'
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+        expect(await getAll()).toHaveLength(1)
+        useEtebaseStore.setState({ offlineReplayBlocked: false })
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      }
+      const saved = (await serverTexts())[0]!.text
+      expect(saved).toContain('SUMMARY:During discovery')
+      expect(saved).toContain('STATUS:COMPLETED')
+    })
+
+    it.each(['edit', 'delete'])('discard restores the polled task after a peer %s and an empty delta', async action => {
+      const { task, manager, peerEdit } = await existingTask()
+      const { createWebPageConsumer } = await import('@/app/lib/sync-page-consumer')
+      const core = await import('@silentsuite/core')
+      const consumer = createWebPageConsumer(core, useEtebaseStore.getState().account, getAccountEpoch())
+      const poll = async (rows: any[]) => {
+        const page = await consumer.begin('etebase.vtodo', task.listId!)!(rows, false, () => true)
+        page!.check()
+        page!.publish()
+      }
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      if (action === 'edit') await peerEdit()
+      else {
+        const peer = await manager.fetch(task.id)
+        peer.delete()
+        await manager.batch([peer])
+      }
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      useSyncStore.setState({ failedQueueCount: 1 })
+      try {
+        await poll([await manager.fetch(task.id)])
+        expect(useTaskStore.getState().tasks[0]?.title).toBe('Local')
+        await clearFailed(queueGuard())
+      } finally {
+        useSyncStore.setState({ failedQueueCount: 0 })
+      }
+      await poll([])
+      expect(await getAll()).toEqual([])
+      expect(useTaskStore.getState().tasks.map(row => row.title)).toEqual(action === 'edit' ? ['Peer edit'] : [])
+    })
+
+    it('refuses offline task custody without Web Locks but still saves online', async () => {
+      const { task } = await existingTask()
+      restoreLocks()
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Online' })).toBe('remote')
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Cannot keep' })).toBe(false)
+      expect(await getAll()).toEqual([])
+      expect(await getItemsByType('tasks')).toEqual([])
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Online')
+      expect(toastMock.showErrorToast).toHaveBeenCalledOnce()
+    })
+
+    it('accepts a second save on the exact bytes just written even if parsing normalizes them', async () => {
+      const { task } = await existingTask()
+      expect(await useTaskStore.getState().updateTask(task.id, { categories: [''], percent_complete: 100, completed: false })).toBe('remote')
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Second' })).toBe('remote')
+    })
+
+    it.each(['account', 'disabled', 'other tab'] as const)('rejects an interrupted save after a boundary (%s)', async boundary => {
+      const { task, marker } = await existingTask()
+      const request = server.holdNext((_, path) => path.endsWith('item/transaction'))
+      const saving = useTaskStore.getState().updateTask(task.id, { title: 'Interrupted' })
+      await request.arrived
+      if (boundary === 'account') {
+        bumpAccountEpoch()
+        useEtebaseStore.setState({ accountFingerprint: 'other' })
+        useTaskStore.setState({ tasks: [{ ...task, title: 'Other account' }] })
+      } else if (boundary === 'disabled') {
+        useEtebaseStore.setState({ offlineCopy: null, offlineReplayBlocked: undefined })
+      } else {
+        marker.mockReturnValue('another-generation')
+      }
+      request.release(true)
+      expect(await saving).toBe(false)
+      expect(await getAll()).toEqual([])
+      expect(useTaskStore.getState().tasks[0]?.title).toBe(boundary === 'account' ? 'Other account' : 'Original')
+      if (boundary === 'account') expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it('excludes another tab from task replay until acknowledgement', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Exclusive' })).toBe('queued')
+      let granted = false
+      await replay(async () => {
+        const second = await holdReplayLock('shared', 20)
+        granted = !!second
+        second?.()
+        return { remoteMutationConfirmed: true }
+      }, queueGuard())
+      expect(granted).toBe(false)
+      expect(await getAll()).toEqual([])
+    })
+
+    it('does not retry a task that failed while another replay waited for the lock', async () => {
+      const locks = installNamedLocks()
+      try {
+        const { task, peerEdit } = await existingTask()
+        fault = 'offline-before-apply'
+        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+        fault = 'none'
+        await peerEdit()
+        const request = server.holdNext((_, path) => path.endsWith('item/transaction'))
+        const first = useSyncStore.getState().replayOfflineQueue()
+        await request.arrived
+        const send = vi.fn(async () => ({ remoteMutationConfirmed: true as const }))
+        const second = replay(send, queueGuard())
+        try {
+          await vi.waitFor(() => expect(locks.pending()).toHaveLength(1))
+        } finally {
+          request.release(false)
+        }
+        await Promise.all([first, second])
+        expect(send).not.toHaveBeenCalled()
+        expect(await getFailedCount(queueGuard())).toBe(1)
+      } finally {
+        locks.restore()
+      }
+    })
+
+    it('retains the edit for discard after confirmed remote deletion, including on retry', async () => {
+      const { task, manager, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Never recreate' })).toBe('queued')
+      fault = 'none'
+      const deleted = await manager.fetch(task.id)
+      deleted.delete()
+      await manager.batch([deleted])
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      await retryFailed(queueGuard())
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      expect(await serverTexts()).toEqual([])
+      expect(server.transactions).toHaveLength(0)
+    })
+
+    async function queuedTaskText() {
+      const [row] = await getAll(queueGuard())
+      const opened = await openQueuePayload(row!.sealed!,
+        taskEditBinding(TEST_FINGERPRINT, row!.itemUid!), getAccountEpoch())
+      return opened.kind === 'opened' ? JSON.parse(opened.plaintext).content : undefined
+    }
+
+    it('restores the original task on Discard after repeated server refusals', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await replay(async () => { throw new Error('Forbidden') }, queueGuard())
+      }
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      await clearFailed(queueGuard())
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Original')
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Next' })).toBe('remote')
+    })
+
+    it('leaves a queued task editable only by Retry or Discard when its list disappears', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      const { collections } = useEtebaseStore.getState()
+      useEtebaseStore.setState({ collections: { ...collections, tasks: [] } })
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      expect(await queuedTaskText()).toContain('SUMMARY:Local')
+      await clearFailed(queueGuard())
+      expect(await getAll()).toEqual([])
+      expect(server.transactions).toHaveLength(0)
+    })
+
+    it('removes a pending task deletion with its list after an offline edit', async () => {
+      const { task } = await existingTask()
+      const { account, collections } = useEtebaseStore.getState()
+      const other = await account!.getCollectionManager().create('etebase.vtodo', { name: 'Other', mtime: 1 }, '')
+      useEtebaseStore.setState({ collections: { ...collections, tasks: [...collections.tasks, other] } })
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: task.listId, itemUid: task.id }, queueGuard())
+      expect(await getAll()).toMatchObject([{ type: 'delete' }])
+      fault = 'none'
+      useEtebaseStore.setState({ syncEngine: { getStatus: () => 'synced', untrackCollection: vi.fn() } as never })
+      expect(await useEtebaseStore.getState().deleteCollection('tasks', task.listId!)).toBe(true)
+      expect(await getAll()).toEqual([])
+    })
+
+    it('replays the latest encrypted task after a display cache schema reset', async () => {
+      const { task, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local revision' })).toBe('queued')
+      await useTaskStore.getState().toggleComplete(task.id)
+      expect(JSON.stringify(await getAll())).not.toContain('Local revision')
+      await putMeta({ accountFingerprint: TEST_FINGERPRINT, cacheSchemaVersion: CACHE_SCHEMA_VERSION - 1, lastInvalidatedAt: null })
+      expect(await ensureFingerprint(TEST_FINGERPRINT)).toBe(false)
+      expect(await getItemsByType('tasks')).toEqual([])
+      fault = 'none'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      const rows = await serverTexts()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.text).toContain('SUMMARY:Local revision')
+      expect(rows[0]?.text).toContain('STATUS:COMPLETED')
+      expect(await getAll()).toEqual([])
+    })
+
+    it.each(['first', 'replacement'] as const)('checks opt-out at the final IndexedDB write (%s)', async phase => {
+      const { task, marker } = await existingTask()
+      fault = 'offline-before-apply'
+      if (phase === 'replacement') {
+        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Accepted' })).toBe('queued')
+      }
+      const put = IDBObjectStore.prototype.put
+      let interrupted = false
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (...args) {
+        const request = put.apply(this, args)
+        if (this.name === 'mutations') {
+          interrupted = true
+          marker.mockReturnValue(null)
+        }
+        return request
+      })
+      const outcome = await useTaskStore.getState().updateTask(task.id, { title: 'After opt-out' })
+      expect(interrupted).toBe(true)
+      expect(outcome).toBe(false)
+      expect(await getAll()).toHaveLength(phase === 'first' ? 0 : 1)
+      if (phase === 'replacement') expect(await queuedTaskText()).toContain('SUMMARY:Accepted')
+    })
+
+    it('keeps the previous encrypted edit when a replacement queue transaction aborts', async () => {
+      const { task, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Accepted' })).toBe('queued')
+      const put = IDBObjectStore.prototype.put
+      const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (...args) {
+        const request = put.apply(this, args)
+        if (this.name === 'mutations') this.transaction.abort()
+        return request
+      })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Unconfirmed' })).toBe(false)
+      } finally {
+        fail.mockRestore()
+        errors.mockRestore()
+      }
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Accepted')
+      fault = 'none'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      expect((await serverTexts())[0]?.text).toContain('SUMMARY:Accepted')
+    })
+
+    it('retries retirement without a second write after interrupted acknowledgement', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Only once' })).toBe('queued')
+      fault = 'none'
+      const retire = vi.fn().mockRejectedValueOnce(new Error('Interrupted')).mockResolvedValue(undefined)
+      useEtebaseStore.setState({ retireOfflineBase: retire })
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      expect(await getAll(queueGuard())).toMatchObject([{ status: 'pending', retryCount: 0 }])
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      expect(retire).toHaveBeenCalledTimes(2)
+      expect(server.transactions).toHaveLength(1)
+      expect(await getAll()).toEqual([])
+    })
+
+    it('never sends a waiting completion unconditionally after disabling the copy', async () => {
+      const { task, serverTexts } = await existingTask()
+      const request = server.holdNext((_, path) => path.endsWith('item/transaction'))
+      const title = useTaskStore.getState().updateTask(task.id, { title: 'Acknowledged' })
+      await request.arrived
+      const completing = useTaskStore.getState().toggleComplete(task.id)
+      useEtebaseStore.setState({ offlineCopy: null, offlineReplayBlocked: undefined })
+      request.release(false)
+      expect(await title).toBe('remote')
+      await completing
+      expect(batches).toEqual(['acknowledged', 'acknowledged'])
+      expect((await serverTexts())[0]?.text).toContain('STATUS:NEEDS-ACTION')
+      expect(useTaskStore.getState().tasks[0]?.completed).toBe(false)
+    })
+
+    it('refuses a stale live task save and rolls back only the optimistic edit', async () => {
+      const { task, serverTexts, peerEdit } = await existingTask()
+      await peerEdit()
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Stale' })).toBe(false)
+      expect((await serverTexts())[0]?.text).toContain('SUMMARY:Peer edit')
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Original')
+      expect(await getAll(queueGuard())).toHaveLength(0)
+    })
+
+    it('refuses an older displayed task after the SDK cache advances', async () => {
+      const { task, serverTexts, peerEdit } = await existingTask()
+      await peerEdit()
+      const state = useEtebaseStore.getState()
+      const manager = state.account!.getCollectionManager().getItemManager(state.collections.tasks[0])
+      useEtebaseStore.setState({ itemCache: new Map([[task.id, await manager.fetch(task.id)]]) })
+      await useTaskStore.getState().toggleComplete(task.id)
+      expect((await serverTexts())[0]?.text).toContain('SUMMARY:Peer edit')
+      expect(server.transactions).toHaveLength(0)
+    })
+
+    it('keeps a failed task edit intact when completion is refused', async () => {
+      const { task, peerEdit } = await existingTask()
+      fault = 'offline-before-apply'
+      await useTaskStore.getState().updateTask(task.id, { title: 'Held' })
+      fault = 'none'
+      await peerEdit()
+      await useSyncStore.getState().replayOfflineQueue()
+      await useTaskStore.getState().toggleComplete(task.id)
+      expect(useTaskStore.getState().tasks[0]?.completed).toBe(false)
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      const content = await queuedTaskText()
+      expect(content).toContain('SUMMARY:Held')
+      expect(content).toContain('STATUS:NEEDS-ACTION')
+    })
+
+    it('reconciles an applied task edit after a lost response without writing twice', async () => {
+      const { task } = await existingTask()
+      fault = 'response-lost'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Applied' })).toBe('queued')
+      fault = 'none'
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getAll(queueGuard())).toHaveLength(0)
+      expect(server.transactions).toHaveLength(1)
+    })
+
+    it('preserves completion when the earlier title edit loses its connection late', async () => {
+      const { task, serverTexts } = await existingTask()
+      const request = server.holdNext((_, path) => path.endsWith('item/transaction'))
+      const title = useTaskStore.getState().updateTask(task.id, { title: 'Both' })
+      await request.arrived
+      fault = 'offline-before-apply'
+      const completion = useTaskStore.getState().toggleComplete(task.id)
+      expect(useTaskStore.getState().tasks[0]?.completed).toBe(true)
+      request.release(true)
+      await Promise.all([title, completion])
+      fault = 'none'
+      expect(await getAll(queueGuard())).toHaveLength(1)
+      await useSyncStore.getState().replayOfflineQueue()
+      const saved = (await serverTexts())[0]!.text
+      expect(saved).toContain('SUMMARY:Both')
+      expect(saved).toContain('STATUS:COMPLETED')
+    })
+
+    it('does not send a completion past a queued edit or lose it on replay', async () => {
+      const { task, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Queued' })).toBe('queued')
+      fault = 'none'
+      await useTaskStore.getState().toggleComplete(task.id)
+      expect(server.transactions).toHaveLength(0)
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getAll(queueGuard())).toHaveLength(0)
+      expect((await serverTexts())[0]?.text).toContain('STATUS:COMPLETED')
+    })
+
+    it.each([false, true])('keeps an existing task edit encrypted when the network drops (conflict %s)', async conflict => {
+      const { task, serverTexts, peerEdit } = await existingTask()
+      fault = 'offline-before-apply'
+      const outcome = await useTaskStore.getState().updateTask(task.id, { title: 'Local edit' })
+      const pending = await getAll(queueGuard())
+      expect(batches).toEqual(['acknowledged', 'network-failure'])
+      expect((await serverTexts())[0]?.text).toContain('SUMMARY:Original')
+      expect({ outcome, pending: pending.length, shown: useTaskStore.getState().tasks[0]?.title }).toEqual({ outcome: 'queued', pending: 1, shown: 'Local edit' })
+      expect(JSON.stringify(pending)).not.toContain('Local edit')
+      expect(JSON.stringify(await readRawCacheItems())).not.toContain('Local edit')
+      expect(pending[0]?.expectedEtag).toBeTruthy()
+      fault = 'none'
+      if (conflict) await peerEdit()
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(conflict ? 1 : 0)
+      expect(useEtebaseStore.getState().retireOfflineBase).toHaveBeenCalledTimes(conflict ? 0 : 1)
+      expect((await serverTexts())[0]?.text).toContain(conflict ? 'SUMMARY:Peer edit' : 'SUMMARY:Local edit')
+      expect(await getAll(queueGuard())).toHaveLength(conflict ? 1 : 0)
+    })
 
     it('C3b createTask control: an acknowledged create resolves with the item the server holds', async () => {
       const { tasksCollection, serverTexts } = await installRealTaskList()

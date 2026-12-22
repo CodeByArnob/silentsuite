@@ -102,17 +102,21 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
 }
 
 // Polls advance the cursor and update the SDK cache even while the queue
-// owns the visible row. An empty next delta won't repeat the skipped event.
-export async function restoreReleasedEvent(uid: string, collectionUid: string, guard: OfflineQueueAccountGuard) {
+// owns the visible row. An empty next delta won't repeat the skipped row.
+export async function restoreReleasedRow(
+  domain: 'calendar' | 'tasks', uid: string, collectionUid: string, guard: OfflineQueueAccountGuard,
+) {
   const state = useEtebaseStore.getState()
-  const shown = () => useCalendarStore.getState().events.find(event => event.id === uid)
+  const shown = () => domain === 'tasks'
+    ? useTaskStore.getState().tasks.find(task => task.id === uid && task.listId === collectionUid)
+    : useCalendarStore.getState().events.find(event => event.id === uid && event.calendarId === collectionUid)
   const row = shown()
-  if (!row || row.calendarId !== collectionUid || !state.account ||
+  if (!row || !state.account ||
       !isCurrentAccountEpoch(guard.accountEpoch) || state.accountFingerprint !== guard.accountFingerprint) return
   const item = state.itemCache.get(uid)
   if (item && state.itemCollectionMap.get(uid) !== collectionUid) return
   const core = await import('@silentsuite/core')
-  const projection = domainProjection(core, 'calendar', collectionUid, guard.accountEpoch)
+  const projection = domainProjection(core, domain, collectionUid, guard.accountEpoch)
   if (item && !item.isDeleted) {
     const content = await item.getContent()
     projection.parse(item, typeof content === 'string' ? content : new TextDecoder().decode(content))
@@ -121,7 +125,7 @@ export async function restoreReleasedEvent(uid: string, collectionUid: string, g
   const live = useEtebaseStore.getState()
   if (!isCurrentAccountEpoch(guard.accountEpoch) || live.account !== state.account ||
       live.accountFingerprint !== guard.accountFingerprint || live.itemCache.get(uid) !== item || shown() !== row ||
-      queued.some(entry => entry.collectionType === 'calendar' && entry.itemUid === uid)) return
+      queued.some(entry => entry.collectionType === domain && entry.itemUid === uid)) return
   projection.publish(new Set([uid]))
 }
 

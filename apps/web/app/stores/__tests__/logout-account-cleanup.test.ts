@@ -26,7 +26,7 @@ vi.mock('@/app/lib/self-hosted', async importOriginal => {
   return { ...real, get isSelfHosted() { return buildMode.selfHosted } }
 })
 
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 // Saved sessions named RENEWED-* stand for a session another tab renewed: a fake restore gives
 // their account, token and grant. Every other value goes to the real SDK as before.
 vi.mock('@silentsuite/core', async (importOriginal) => {
@@ -66,6 +66,7 @@ import { getMountedNoteEditor, getNoteObligation, markNoteObligation, registerNo
 import { getContactOwner, hasContactFieldDraft, registerContactOwner, resetContactLifecycle, setContactFieldDraft } from '../use-contact-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { usePreferencesStore } from '../use-preferences-store'
+import { useSyncStore } from '../use-sync-store'
 import { boundLogoutGeneration, bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearQueue, enqueue, getAll, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
@@ -386,6 +387,31 @@ describe('logout cleanup with real Etebase teardown', () => {
     await useAuthStore.getState().restoreSession()
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['online', true, 'synced'],
+    ['offline', false, 'offline'],
+  ] as const)('logout resets the sync indicator fields that describe the departing account (%s)', async (_label, isOnline, syncStatus) => {
+    localStorage.setItem('silentsuite-server-url', CUSTOM)
+    signInA()
+    useSyncStore.setState({
+      isOnline, syncStatus: 'error', lastSyncedAt: new Date(Date.now() - 5 * 60_000), error: 'Sync error occurred',
+      pendingQueueCount: 1, failedQueueCount: 1, heldQueueCount: 2, partialLoad: true, partialLoadDomainCount: 1,
+    })
+
+    await useAuthStore.getState().logout()
+
+    expect(useEtebaseStore.getState().accountFingerprint).toBeNull()
+    const state = useSyncStore.getState()
+    expect({
+      isOnline: state.isOnline, syncStatus: state.syncStatus, lastSyncedAt: state.lastSyncedAt, error: state.error,
+      pendingQueueCount: state.pendingQueueCount, failedQueueCount: state.failedQueueCount, heldQueueCount: state.heldQueueCount,
+      partialLoad: state.partialLoad, partialLoadDomainCount: state.partialLoadDomainCount,
+    }).toEqual({
+      isOnline, syncStatus, lastSyncedAt: null, error: null,
+      pendingQueueCount: 0, failedQueueCount: 0, heldQueueCount: 0, partialLoad: false, partialLoadDomainCount: 0,
+    })
   })
 
   it('logout after a reset store failure past teardown still clears persistent material', async () => {

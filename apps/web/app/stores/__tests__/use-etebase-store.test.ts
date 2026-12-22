@@ -11,6 +11,7 @@ import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
 
 const offlineQueueMock = vi.hoisted(() => ({
+  calendarCreateBinding: vi.fn(() => 'draft binding'),
   enqueue: vi.fn(async () => {}),
   reopenAfterSessionEnd: vi.fn(async () => {}),
   getAll: vi.fn(async () => []),
@@ -58,6 +59,8 @@ const coreMock = vi.hoisted(() => ({
   fetchUserProfile: vi.fn(),
   getPublicKeyFingerprint: vi.fn(),
   snapshotInvitation: vi.fn(),
+  invitationCollectionType: vi.fn(),
+  isSupportedInvitationType: vi.fn(),
   listCollectionMembers: vi.fn(),
   removeCollectionMember: vi.fn(),
   leaveCollection: vi.fn(),
@@ -69,6 +72,7 @@ const toastStoreMock = vi.hoisted(() => ({
 }))
 
 const dataCacheMock = vi.hoisted(() => ({
+  sealQueuePayload: vi.fn(async () => ({ iv: [1], ct: [2] })),
   ensureEncryptedEnvelope: vi.fn(async () => true),
   ensureFingerprint: vi.fn(async () => true),
   putItem: vi.fn(async () => {}),
@@ -141,6 +145,8 @@ beforeEach(() => {
   coreMock.fetchUserProfile.mockReset()
   coreMock.getPublicKeyFingerprint.mockReset()
   coreMock.snapshotInvitation.mockReset()
+  coreMock.invitationCollectionType.mockReset()
+  coreMock.isSupportedInvitationType.mockReset()
   coreMock.listCollectionMembers.mockReset()
   coreMock.removeCollectionMember.mockReset()
   coreMock.leaveCollection.mockReset()
@@ -1153,6 +1159,27 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     await starting
   })
 
+  it('opens one held record a replay names without waiting for kept changes to return', async () => {
+    await primeSuccessfulRestore()
+    coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
+    let returnKept!: () => void
+    keptMock.restoreKeptChanges.mockClear()
+    keptMock.restoreKeptChanges.mockImplementationOnce(() => new Promise((resolve) => {
+      returnKept = () => resolve({ restored: 1, unreadable: 0, unreadableIds: [], changedIds: [] })
+    }))
+
+    const starting = useEtebaseStore.getState().initialize()
+    await vi.waitFor(() => expect(keptMock.restoreKeptChanges).toHaveBeenCalledTimes(1))
+    // Precondition: the account is published and its kept changes are still returning.
+    expect(useEtebaseStore.getState().account).toEqual({ id: 'account' })
+    // A replay holds the replay lock the return needs, so the record it names opens at once.
+    const opening = openHeldNoteRecords({ id: 'record-1', rev: 1 })
+    expect(await Promise.race([opening, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 1000))])).toEqual([])
+
+    returnKept()
+    await starting
+  })
+
   it('reports kept changes of this account that did not open (#1267)', async () => {
     await primeSuccessfulRestore()
     coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
@@ -1253,12 +1280,12 @@ describe('useEtebaseStore nested offline queue boundary errors', () => {
     useEtebaseStore.setState({
       account: { id: 'old' } as any,
       accountFingerprint: 'old-fingerprint',
-      collections: { calendar: [{ uid: 'old-calendar' }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
+      collections: { calendar: [{ uid: 'old-calendar', accessLevel: 1 }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
     })
 
     await expect(useEtebaseStore.getState().createItem('calendar', 'OLD', 'old-temp')).resolves.toBeNull()
 
-    expect(offlineQueueMock.enqueue).toHaveBeenCalledWith(expect.objectContaining({ tempId: 'old-temp' }), {
+    expect(offlineQueueMock.enqueue).toHaveBeenCalledWith(expect.objectContaining({ tempId: 'old-temp', sealed: { iv: [1], ct: [2] } }), {
       accountEpoch: expect.any(Number),
       accountFingerprint: 'old-fingerprint',
     })
@@ -1842,6 +1869,7 @@ describe('useEtebaseStore.moveItem', () => {
       collectionType: 'calendar',
       collectionUid: 'col-1',
       itemUid: 'item-old',
+      movedCopy: { collectionUid: 'col-2', itemUid: 'item-new' },
     }, {
       accountEpoch: expect.any(Number),
       accountFingerprint: 'test-account-fingerprint',
@@ -1962,6 +1990,10 @@ describe('useEtebaseStore sharing key confirmation', () => {
       }
       return Object.freeze({ ...inv, fromPubkey: inv.fromPubkey.slice(), signedEncryptionKey: inv.signedEncryptionKey.slice() })
     })
+    coreMock.invitationCollectionType.mockReturnValue('etebase.vevent')
+    coreMock.isSupportedInvitationType.mockImplementation((type: string) => (
+      ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', 'etebase.md.note'].includes(type)
+    ))
     coreMock.inviteToCollection.mockResolvedValue(undefined)
     coreMock.acceptInvitation.mockResolvedValue(undefined)
     coreMock.rejectInvitation.mockResolvedValue(undefined)
@@ -2099,10 +2131,42 @@ describe('useEtebaseStore sharing key confirmation', () => {
     const views = await useEtebaseStore.getState().listIncomingInvitations()
 
     expect(views).toHaveLength(2)
-    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'senderFingerprint', 'senderName', 'uid'])
+    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'senderFingerprint', 'senderName', 'supported', 'uid'])
     expect(views.every((view) => Object.isFrozen(view))).toBe(true)
-    expect(views[0]).toMatchObject({ uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)) })
+    expect(views[0]).toMatchObject({
+      uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)), supported: true,
+    })
     expect(views[1].senderName).toBeNull()
+  })
+
+  it('offers only decline for an invitation for a collection type the app does not use', async () => {
+    const { account } = setupSharing()
+    coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation()])
+    coreMock.invitationCollectionType.mockReturnValueOnce('silentsuite.preferences')
+    const [view] = await useEtebaseStore.getState().listIncomingInvitations()
+
+    const [readAccount, readSnapshot] = coreMock.invitationCollectionType.mock.calls[0]
+    expect(readAccount).toBe(account)
+    expect(Object.isFrozen(readSnapshot)).toBe(true)
+    expect(view).toMatchObject({ uid: 'invite-1', senderName: 'friend@example.com', supported: false, senderFingerprint: null })
+    await expect(useEtebaseStore.getState().acceptInvitation(view, hex(sharingKey(70)))).resolves.toBe(false)
+    expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
+    await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)
+    expect(coreMock.rejectInvitation).toHaveBeenCalledTimes(1)
+    expect(coreMock.rejectInvitation.mock.calls[0][1]).toMatchObject({ uid: 'invite-1' })
+  })
+
+  it('fails closed for an invitation that cannot be opened while still allowing reject', async () => {
+    setupSharing()
+    coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation()])
+    coreMock.invitationCollectionType.mockImplementationOnce(() => { throw new Error('cannot open') })
+    const [view] = await useEtebaseStore.getState().listIncomingInvitations()
+
+    expect(view).toMatchObject({ uid: 'invite-1', senderFingerprint: null, supported: true })
+    await expect(useEtebaseStore.getState().acceptInvitation(view, hex(sharingKey(70)))).resolves.toBe(false)
+    expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
+    await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)
+    expect(coreMock.rejectInvitation).toHaveBeenCalledTimes(1)
   })
 
   it('accepts only the list-time snapshot, unaffected by mutation or a later refresh', async () => {

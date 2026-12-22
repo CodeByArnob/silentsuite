@@ -1,12 +1,29 @@
+import { createRequire } from 'node:module';
+import { encode as msgpackEncode } from '@msgpack/msgpack';
 import * as Etebase from 'etebase';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { getAccountFingerprint } from './client.js';
+import {
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_LABEL_INDEX,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_NOTES,
+  COLLECTION_TYPE_PREFERENCES,
+  COLLECTION_TYPE_SHARING_APPROVALS,
+  COLLECTION_TYPE_TASKS,
+} from './constants.js';
+import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
 import {
   acceptInvitation,
   cancelOutgoingInvitation,
   fetchUserProfile,
   getPublicKeyFingerprint,
+  InvalidSharingInvitationError,
+  InvalidSharingKeyError,
+  invitationCollectionType,
   inviteToCollection,
+  isSupportedInvitationType,
   leaveCollection,
   listCollectionMembers,
   listIncomingInvitations,
@@ -15,6 +32,7 @@ import {
   rejectInvitation,
   removeCollectionMember,
   snapshotInvitation,
+  UnsupportedInvitationTypeError,
 } from './sharing.js';
 
 function pagedManager<T>(pages: Array<{ data: T[]; iterator?: string | null; done: boolean }>) {
@@ -39,6 +57,179 @@ function signedInvitation(overrides: Record<string, unknown> = {}): Etebase.Sign
     ...overrides,
   } as Etebase.SignedInvitation;
 }
+
+beforeAll(async () => { await Etebase.ready; });
+
+function fixtureAccount(seed: number): Etebase.Account {
+  // An inert synthetic account with real keys, built without signup or login.
+  const Constructor = Etebase.Account as unknown as new (key: Uint8Array, version: number) => Etebase.Account;
+  const version = Etebase.CURRENT_VERSION;
+  const key = new Uint8Array(32).fill(seed);
+  const account = new Constructor(key, version);
+  const username = `synthetic-sharing-${seed}@example.invalid`;
+  account.user = {
+    username,
+    email: username,
+    pubkey: new Uint8Array(32).fill(seed),
+    encryptedContent: new Etebase.MainCryptoManager(key, version).encrypt(new Uint8Array(64).fill(seed + 1)),
+  };
+  account.serverUrl = 'https://sharing-fixture.example.invalid/';
+  return account;
+}
+
+/** An invitation made by the SDK's own invite code, as the recipient lists it. */
+async function sdkInvitation(
+  collectionType: string,
+  sender: Etebase.Account,
+  recipient: Etebase.Account,
+): Promise<Etebase.SignedInvitation> {
+  const collection = await sender.getCollectionManager().create(collectionType, {}, '');
+  const senderIdentity = sender._getIdentityCryptoManager();
+  const invitation = await collection.encryptedCollection.createInvitation(
+    sender._getCryptoManager(),
+    senderIdentity,
+    recipient.user.username,
+    recipient._getIdentityCryptoManager().pubkey,
+    Etebase.CollectionAccessLevel.ReadWrite,
+  );
+  return { ...invitation, fromUsername: sender.user.username, fromPubkey: senderIdentity.pubkey } as Etebase.SignedInvitation;
+}
+
+/** ISO/IEC 7816-4 padding as the SDK adds it: one 0x80 byte, then zero bytes. */
+function padded(content: Uint8Array, zeros: number): Uint8Array {
+  return Uint8Array.from([...content, 0x80, ...new Array<number>(zeros).fill(0)]);
+}
+
+/** An invitation from sender to recipient whose sealed content is exactly these bytes. */
+async function sealedInvitation(
+  sender: Etebase.Account,
+  recipient: Etebase.Account,
+  content: Uint8Array,
+): Promise<Etebase.SignedInvitation> {
+  const base = await sdkInvitation(COLLECTION_TYPE_CALENDAR, sender, recipient);
+  const signedEncryptionKey = sender._getIdentityCryptoManager().encrypt(content, recipient._getIdentityCryptoManager().pubkey);
+  return { ...base, signedEncryptionKey } as Etebase.SignedInvitation;
+}
+
+/** The account's real invitation manager, with its requests recorded instead of sent. */
+function recordInvitationRequests(account: Etebase.Account) {
+  const manager = new Etebase.CollectionInvitationManager(account);
+  const { onlineManager } = manager as unknown as {
+    onlineManager: { newCall(path: string[], extra?: { body?: Uint8Array }): Promise<unknown> };
+  };
+  const newCall = vi.spyOn(onlineManager, 'newCall').mockResolvedValue({});
+  vi.spyOn(account, 'getInvitationManager').mockReturnValue(manager);
+  return newCall;
+}
+
+const SUPPORTED_TYPES = [
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_TASKS,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_NOTES,
+];
+const UNSUPPORTED_TYPES = [
+  COLLECTION_TYPE_PREFERENCES,
+  COLLECTION_TYPE_LABEL_INDEX,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_SHARING_APPROVALS,
+  EXTERNAL_CALDAV_TYPE,
+  'example.unknown-type',
+];
+
+describe('invitation collection types', () => {
+  it.each(UNSUPPORTED_TYPES)('refuses an invitation for a %s collection before any request', async (collectionType) => {
+    const sender = fixtureAccount(61);
+    const recipient = fixtureAccount(62);
+    const invitation = await sdkInvitation(collectionType, sender, recipient);
+    const newCall = recordInvitationRequests(recipient);
+
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow(UnsupportedInvitationTypeError);
+    expect(newCall).not.toHaveBeenCalled();
+  });
+
+  it.each(SUPPORTED_TYPES)('accepts an invitation for a %s collection under that type', async (collectionType) => {
+    const sender = fixtureAccount(63);
+    const recipient = fixtureAccount(64);
+    const invitation = await sdkInvitation(collectionType, sender, recipient);
+    const newCall = recordInvitationRequests(recipient);
+
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+
+    expect(newCall).toHaveBeenCalledTimes(1);
+    const [path, extra] = newCall.mock.calls[0];
+    expect(path).toEqual(['incoming', invitation.uid, 'accept']);
+    const { msgpackDecode } = createRequire(import.meta.url)('etebase/dist/lib-cjs/Helpers.js');
+    const body = msgpackDecode(extra!.body) as { collectionType: Uint8Array };
+    const expectedTypeUid = recipient._getCryptoManager().colTypeToUid(collectionType);
+    expect(Array.from(body.collectionType)).toEqual(Array.from(expectedTypeUid));
+  });
+
+  it.each([...SUPPORTED_TYPES, ...UNSUPPORTED_TYPES])('reads the %s type sealed in an SDK-made invitation', async (collectionType) => {
+    const recipient = fixtureAccount(68);
+    const invitation = await sdkInvitation(collectionType, fixtureAccount(67), recipient);
+
+    expect(invitationCollectionType(recipient, invitation)).toBe(collectionType);
+    expect(isSupportedInvitationType(collectionType)).toBe(SUPPORTED_TYPES.includes(collectionType as never));
+  });
+
+  it('reads the type when the padding ends in zero bytes', async () => {
+    const sender = fixtureAccount(69);
+    const recipient = fixtureAccount(70);
+    const content = msgpackEncode({ encryptionKey: new Uint8Array(32).fill(5), collectionType: COLLECTION_TYPE_TASKS });
+    const invitation = await sealedInvitation(sender, recipient, padded(content, 7));
+    const newCall = recordInvitationRequests(recipient);
+
+    expect(invitationCollectionType(recipient, invitation)).toBe(COLLECTION_TYPE_TASKS);
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+    expect(newCall).toHaveBeenCalledTimes(1);
+  });
+
+  const calendarContent = () => msgpackEncode({ encryptionKey: new Uint8Array(32).fill(5), collectionType: COLLECTION_TYPE_CALENDAR });
+  it.each([
+    ['no padding', () => calendarContent()],
+    ['a final byte that is not the padding byte', () => Uint8Array.from([...calendarContent(), 1])],
+    ['a byte after the padding', () => Uint8Array.from([...padded(calendarContent(), 2), 1])],
+    ['only zero bytes', () => new Uint8Array(16)],
+    ['no content', () => new Uint8Array(0)],
+    ['a list instead of a map', () => padded(msgpackEncode([COLLECTION_TYPE_CALENDAR]), 0)],
+    ['no collection type', () => padded(msgpackEncode({ encryptionKey: new Uint8Array(32) }), 0)],
+    ['a numeric collection type', () => padded(msgpackEncode({ collectionType: 5 }), 0)],
+    ['an empty collection type', () => padded(msgpackEncode({ collectionType: '' }), 0)],
+    ['extra bytes after the content', () => padded(Uint8Array.from([...calendarContent(), 0xc0]), 0)],
+  ])('refuses an invitation whose sealed content has %s, before any request', async (_label, content) => {
+    const sender = fixtureAccount(71);
+    const recipient = fixtureAccount(72);
+    const invitation = await sealedInvitation(sender, recipient, content());
+    const newCall = recordInvitationRequests(recipient);
+
+    expect(() => invitationCollectionType(recipient, invitation)).toThrow(InvalidSharingInvitationError);
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow(InvalidSharingInvitationError);
+    expect(newCall).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invitation sealed for another account, before any request', async () => {
+    const recipient = fixtureAccount(74);
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, fixtureAccount(73), fixtureAccount(75));
+    const newCall = recordInvitationRequests(recipient);
+
+    expect(() => invitationCollectionType(recipient, invitation)).toThrow(InvalidSharingInvitationError);
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow(InvalidSharingInvitationError);
+    expect(newCall).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invitation whose sender key is not the key that sealed it, before any request', async () => {
+    const recipient = fixtureAccount(77);
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, fixtureAccount(76), recipient);
+    const otherKey = fixtureAccount(78)._getIdentityCryptoManager().pubkey;
+    const relabeled = { ...invitation, fromPubkey: otherKey } as Etebase.SignedInvitation;
+    const newCall = recordInvitationRequests(recipient);
+
+    expect(() => invitationCollectionType(recipient, relabeled)).toThrow(InvalidSharingInvitationError);
+    await expect(acceptInvitation(recipient, relabeled, otherKey)).rejects.toThrow(InvalidSharingInvitationError);
+    expect(newCall).not.toHaveBeenCalled();
+  });
+});
 
 describe('sharing invitation wrappers', () => {
   it('lists incoming invitations across iterator pages', async () => {
@@ -69,15 +260,14 @@ describe('sharing invitation wrappers', () => {
   });
 
   it('accepts with a confirmed sender key, rejects, and cancels invitations', async () => {
-    const invitation = signedInvitation();
+    const account = fixtureAccount(66);
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, fixtureAccount(65), account);
     const accept = vi.fn().mockResolvedValue({});
     const reject = vi.fn().mockResolvedValue({});
     const disinvite = vi.fn().mockResolvedValue({});
-    const account = {
-      getInvitationManager: vi.fn().mockReturnValue({ accept, reject, disinvite }),
-    } as any;
+    vi.spyOn(account, 'getInvitationManager').mockReturnValue({ accept, reject, disinvite } as any);
 
-    await acceptInvitation(account, invitation, sharingKey(40));
+    await acceptInvitation(account, invitation, invitation.fromPubkey.slice());
     await rejectInvitation(account, invitation);
     await cancelOutgoingInvitation(account, invitation);
 
@@ -191,13 +381,20 @@ describe('sharing invitation wrappers', () => {
   });
 
   it('refuses to accept when the confirmed sender key does not match', async () => {
-    const accept = vi.fn();
-    const account = { getInvitationManager: vi.fn().mockReturnValue({ accept }) } as any;
+    const recipient = fixtureAccount(80);
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, fixtureAccount(79), recipient);
+    const otherKey = fixtureAccount(81)._getIdentityCryptoManager().pubkey;
+    const shortSenderKey = { ...invitation, fromPubkey: new Uint8Array(3) } as Etebase.SignedInvitation;
+    const newCall = recordInvitationRequests(recipient);
 
-    await expect(acceptInvitation(account, signedInvitation(), sharingKey(41))).rejects.toThrow();
-    await expect(acceptInvitation(account, signedInvitation(), undefined as unknown as Uint8Array)).rejects.toThrow();
-    await expect(acceptInvitation(account, signedInvitation({ fromPubkey: new Uint8Array(3) }), sharingKey(40))).rejects.toThrow();
-    expect(accept).not.toHaveBeenCalled();
+    await expect(acceptInvitation(recipient, invitation, otherKey)).rejects.toThrow(InvalidSharingKeyError);
+    await expect(acceptInvitation(recipient, invitation, undefined as unknown as Uint8Array)).rejects.toThrow(InvalidSharingKeyError);
+    await expect(acceptInvitation(recipient, shortSenderKey, invitation.fromPubkey)).rejects.toThrow(InvalidSharingKeyError);
+    expect(newCall).not.toHaveBeenCalled();
+
+    // The same invitation is accepted with the key that sealed it.
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+    expect(newCall).toHaveBeenCalledTimes(1);
   });
 });
 

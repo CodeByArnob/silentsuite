@@ -413,3 +413,18 @@ it('keeps label colors when Billing cannot be reached during a reload in this ta
   expect(reloaded.auth.getState().subscriptionStatus).toBe('billing_unavailable')
   expect(reloaded.labelColors.getState().colors).toEqual({ synthetic: '#ef4444' })
 })
+
+it.each(DEVICE_AND_TAB)('keeps hidden calendars, the default one and label colors on %s when the same account signs in again without a Log out', async (_name, rememberDevice) => {
+  const page = await signInAndChoose('calendars', rememberDevice)
+  page.labelColors.setState({ colors: { synthetic: '#ef4444' } })
+  const reloaded = await loadPage()
+  billingFails()
+  await reloaded.auth.getState().restoreSession()
+  expect(reloaded.auth.getState().user).toBeNull()
+  billingAnswers('A', rememberDevice)
+  await reloaded.auth.getState().login(USERS.A.email, 'synthetic-password', undefined, rememberDevice)
+  expect(reloaded.auth.getState().user?.id).toBe(USERS.A.id)
+  reloaded.calendars.fromServer('A')
+  expect(reloaded.calendars.choices()).toEqual(CHOSEN)
+  expect(reloaded.labelColors.getState().colors).toEqual({ synthetic: '#ef4444' })
+})

@@ -74,11 +74,16 @@ it('asks for a renewable session and saves the grant with its token', async () =
   expect(core.sessionRefreshToken(restored)).toBe(grant);
 }, 30_000);
 
-it('keeps the plain login and saved session when not asked or when the server has no renewal', async () => {
+// Each signup and login pair can take most of the test timeout on a busy runner.
+it('uses plain login when renewal is not requested', async () => {
   const plain = await account({}, false);
   expect(seen.map((s) => s.route)).toContain('POST authentication/login/');
   expect(core.sessionRefreshToken(plain)).toBeNull();
+}, 30_000);
+
+it('restores a saved session when the server omits the requested renewal grant', async () => {
   const older = await account({});
+  expect(seen.map((s) => s.route)).toContain('POST authentication/login/?refreshable=true');
   expect(core.sessionRefreshToken(older)).toBeNull();
   expect(core.sessionRefreshToken(await core.restoreSession(root, await core.saveSession(older)))).toBeNull();
 }, 30_000);

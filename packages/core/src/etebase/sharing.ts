@@ -1,5 +1,12 @@
+import { decode as msgpackDecode } from '@msgpack/msgpack';
 import * as Etebase from 'etebase';
-import { COLLECTION_TYPE_NOTE_CONTACT_LINKS } from './constants.js';
+import {
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_NOTES,
+  COLLECTION_TYPE_TASKS,
+} from './constants.js';
 import type { CollectionAccessLevel as SilentSuiteAccessLevel } from './types.js';
 
 export type SharingAccessLevel = SilentSuiteAccessLevel | Etebase.CollectionAccessLevel;
@@ -31,6 +38,26 @@ export class InvalidSharingInvitationError extends Error {
     super(message);
     this.name = 'InvalidSharingInvitationError';
   }
+}
+
+export class UnsupportedInvitationTypeError extends Error {
+  constructor(message = 'Sharing invitation is for a collection type the app does not use') {
+    super(message);
+    this.name = 'UnsupportedInvitationTypeError';
+  }
+}
+
+/** The collection types an incoming invitation may be accepted for. */
+const INVITATION_COLLECTION_TYPES: ReadonlySet<string> = new Set([
+  COLLECTION_TYPE_CALENDAR,
+  COLLECTION_TYPE_TASKS,
+  COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_NOTES,
+]);
+
+/** Whether an invitation for this collection type may be accepted. */
+export function isSupportedInvitationType(collectionType: string): boolean {
+  return INVITATION_COLLECTION_TYPES.has(collectionType);
 }
 
 function copySharingPublicKey(pubkey: unknown): Uint8Array {
@@ -82,6 +109,51 @@ export function snapshotInvitation(invitation: Etebase.SignedInvitation): Etebas
   };
   if (typeof fromUsername === 'string') snapshot.fromUsername = fromUsername;
   return Object.freeze(snapshot);
+}
+
+/** Remove the ISO/IEC 7816-4 padding the SDK adds before sealing: one 0x80 byte, then zero bytes. */
+function removeInvitationPadding(padded: Uint8Array): Uint8Array {
+  for (let index = padded.length - 1; index >= 0; index -= 1) {
+    if (padded[index] === 0) continue;
+    if (padded[index] === 0x80) return padded.subarray(0, index);
+    break;
+  }
+  throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
+}
+
+/** Open a snapshot's sealed content as the SDK's accept does and return only its collection type. */
+function sealedCollectionType(account: Etebase.Account, snapshot: Etebase.SignedInvitation): string {
+  let opened: Uint8Array;
+  try {
+    opened = account._getIdentityCryptoManager().decrypt(snapshot.signedEncryptionKey, snapshot.fromPubkey);
+  } catch {
+    throw new InvalidSharingInvitationError('Sharing invitation could not be opened');
+  }
+  try {
+    const content: unknown = msgpackDecode(removeInvitationPadding(opened));
+    const collectionType =
+      content && typeof content === 'object' && !Array.isArray(content)
+        ? (content as { collectionType?: unknown }).collectionType
+        : undefined;
+    if (typeof collectionType !== 'string' || !collectionType) {
+      throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
+    }
+    return collectionType;
+  } catch (error) {
+    if (error instanceof InvalidSharingInvitationError) throw error;
+    throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
+  } finally {
+    // The opened content also holds the collection key, which is not needed here.
+    opened.fill(0);
+  }
+}
+
+/**
+ * Read the collection type sealed inside an incoming invitation, from the same bytes the SDK's accept would open.
+ * Throws InvalidSharingInvitationError when the invitation cannot be opened or holds no type.
+ */
+export function invitationCollectionType(account: Etebase.Account, invitation: Etebase.SignedInvitation): string {
+  return sealedCollectionType(account, snapshotInvitation(invitation));
 }
 
 function normalizeAccessLevel(accessLevel: SharingAccessLevel): Etebase.CollectionAccessLevel {
@@ -145,7 +217,8 @@ export async function listOutgoingInvitations(
 }
 
 /**
- * Accept an incoming invitation only when its sender key matches the key the user confirmed.
+ * Accept an incoming invitation only when its sender key matches the key the user confirmed
+ * and it is for a collection type the app uses.
  */
 export async function acceptInvitation(
   account: Etebase.Account,
@@ -156,6 +229,10 @@ export async function acceptInvitation(
   const snapshot = snapshotInvitation(invitation);
   if (!bytesEqual(snapshot.fromPubkey, confirmed)) {
     throw new InvalidSharingKeyError('Invitation sender key does not match the confirmed key');
+  }
+  // The SDK opens these same snapshot bytes to choose the type it accepts under.
+  if (!isSupportedInvitationType(sealedCollectionType(account, snapshot))) {
+    throw new UnsupportedInvitationTypeError();
   }
   const invitationManager = account.getInvitationManager();
   await invitationManager.accept(snapshot);

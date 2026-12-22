@@ -80,6 +80,8 @@ export {
   inviteToCollection,
   getPublicKeyFingerprint,
   snapshotInvitation,
+  invitationCollectionType,
+  isSupportedInvitationType,
   listCollectionMembers,
   removeCollectionMember,
   leaveCollection,

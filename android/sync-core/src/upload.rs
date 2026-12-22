@@ -27,6 +27,9 @@ pub trait Adapter: Sized {
     type Snapshot;
 
     fn check_run(&mut self) -> Result<(), Self::Error>;
+    /// Before each round, fold calendar exceptions into their masters or
+    /// reconcile pending contact memberships, label edits and changed groups.
+    fn prepare_local(&mut self) -> Result<(), Self::Error>;
     fn deleted(&mut self) -> Result<Vec<Self::Row>, Self::Error>;
     /// Exclude deletions and apply collection-specific holds, including
     /// contacts with unresolved labels and existing groups during replay.
@@ -89,8 +92,10 @@ impl<A: Adapter> UploadRun<A> {
         };
         loop {
             adapter.check_run()?;
+            adapter.prepare_local()?;
             let deleted = adapter.deleted()?;
             let dirty = adapter.dirty(MAX_PUSH + blocked.len() + run.deferred.len())?;
+            adapter.check_run()?;
             let mut chunk = Vec::with_capacity(MAX_PUSH);
             for (mut row, deleting) in deleted
                 .into_iter()
@@ -230,6 +235,7 @@ mod tests {
         fail: Option<&'static str>,
         batches: Vec<Vec<String>>,
         limits: Vec<usize>,
+        prepared: usize,
         edit_during_batch: bool,
         acknowledged: Vec<usize>,
     }
@@ -271,7 +277,14 @@ mod tests {
             self.check("cancel")
         }
 
+        fn prepare_local(&mut self) -> TestResult<()> {
+            self.check("prepare")?;
+            self.prepared += 1;
+            Ok(())
+        }
+
         fn deleted(&mut self) -> TestResult<Vec<Row>> {
+            assert_eq!(self.prepared, self.limits.len() + 1);
             Ok(self.rows.iter().filter(|r| r.deleted).cloned().collect())
         }
 
@@ -453,6 +466,16 @@ mod tests {
         assert_eq!(store.run().err(), Some("load"));
         assert_eq!(store.creates, 1);
         assert!(store.batches.is_empty());
+    }
+
+    #[test]
+    fn failed_preparation_stops_before_querying_or_uploading() {
+        let mut store = Store::new(1);
+        store.fail = Some("prepare");
+        assert!(matches!(store.run(), Err("prepare")));
+        assert!(store.limits.is_empty());
+        assert!(store.batches.is_empty());
+        assert!(store.rows[0].dirty);
     }
 
     #[test]

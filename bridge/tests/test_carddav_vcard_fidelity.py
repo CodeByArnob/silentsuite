@@ -8,12 +8,15 @@ would hide exactly the losses these tests look for.
 Each case reads a book that also holds a healthy contact, because one card must
 never cost the client the rest of the address book.
 """
+import base64
 import re
 import xml.etree.ElementTree as ET
 
 import pytest
+import vobject
 
 from silentsuite_bridge import config
+from silentsuite_bridge.radicale import storage as bridge_storage
 from tests.test_carddav_remote_delete_convergence import (
     COLLECTION_UID,
     _bridge,
@@ -36,16 +39,16 @@ HEALTHY = "healthy.vcf"
 MEDIA = "c3ludGhldGljLW1lZGlhLWJ5dGVz"
 
 
-def _content(uid, line=None):
+def _content(uid, *extra, version="3.0"):
+    names = {_name(line) for line in extra}
     lines = [f"UID:{uid}", "FN:Synthetic Person", "N:Person;Synthetic;;;"]
-    if line is not None:
-        name = _name(line)
-        lines = [kept for kept in lines if _name(kept) != name] + [line]
-    return "\r\n".join(["BEGIN:VCARD", "VERSION:3.0", *lines, "END:VCARD"]) + "\r\n"
+    lines = [line for line in lines if _name(line) not in names] + list(extra)
+    return "\r\n".join(["BEGIN:VCARD", f"VERSION:{version}", *lines, "END:VCARD"]) + "\r\n"
 
 
 def _name(line):
-    return re.split("[;:]", line, maxsplit=1)[0].upper()
+    """Property name without its group."""
+    return re.split("[;:]", line, maxsplit=1)[0].rpartition(".")[2].upper()
 
 
 def _lines(text, name):
@@ -58,7 +61,7 @@ def _lines(text, name):
     ]
 
 
-def _book(tmp_path, monkeypatch, line):
+def _book(tmp_path, monkeypatch, *lines, version="3.0"):
     app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
     # On by default; it would decorate the served FN.
     monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", False)
@@ -69,7 +72,10 @@ def _book(tmp_path, monkeypatch, line):
             meta={"name": uid, "dav_href": f"{uid}.vcf"},
             etag=f"etag-{uid}",
         )
-        for uid, content in (("healthy", _content("healthy")), ("card", _content("card", line)))
+        for uid, content in (
+            ("healthy", _content("healthy")),
+            ("card", _content("card", *lines, version=version)),
+        )
     ]
     remote.queue_collection_page(_remote_collection("col-1"), stoken="list-1")
     remote.queue_item_page(*items, stoken="items-1")
@@ -107,6 +113,12 @@ def _multiget(app):
         )
         for response in root.findall(f"{DAV}response")
     }
+
+
+def _edit(app, served):
+    """Save a served card with one unrelated new line, like a desktop client."""
+    edited = served.replace("END:VCARD", "ROLE:Edited\r\nEND:VCARD")
+    return _call(app, "PUT", CARD, edited.encode())[0]
 
 
 def _observe_read(app, item, name):
@@ -207,22 +219,13 @@ def test_line_is_served_in_readable_form(tmp_path, monkeypatch, line, wire):
     assert observed == _intact(wire), f"observed {observed!r}"
 
 
-def test_unescaped_comma_in_organization_is_served(tmp_path, monkeypatch):
-    app, item = _book(tmp_path, monkeypatch, "ORG:Smith, Jones")
-    observed = _observe_read(app, item, "ORG")
-    assert observed in (_intact("ORG:Smith, Jones"), _intact("ORG:Smith\\, Jones")), (
-        f"observed {observed!r}"
-    )
-
-
 @pytest.mark.parametrize("line", VERBATIM)
 def test_unrelated_client_edit_keeps_the_line(tmp_path, monkeypatch, line):
     app, item = _book(tmp_path, monkeypatch, line)
     get_status, served = _call(app, "GET", CARD)
     assert get_status.startswith("200"), f"GET {get_status}"
-    edited = served.replace("END:VCARD", "ROLE:Edited\r\nEND:VCARD")
 
-    put_status, _body = _call(app, "PUT", CARD, edited.encode())
+    put_status = _edit(app, served)
 
     stored = item.content.decode()
     observed = {
@@ -233,3 +236,202 @@ def test_unrelated_client_edit_keeps_the_line(tmp_path, monkeypatch, line):
     assert observed == {"put": "2", "edit": ["ROLE:Edited"], "line": [line]}, (
         f"observed {observed!r}"
     )
+
+
+@pytest.mark.parametrize("version", ["3.0", "4.0"])
+@pytest.mark.parametrize("line, wire", CONVERTED)
+def test_converted_line_survives_an_unrelated_edit(tmp_path, monkeypatch, line, wire, version):
+    app, item = _book(tmp_path, monkeypatch, line, version=version)
+    name = _name(line)
+    _status, served = _call(app, "GET", CARD)
+    assert _lines(served, name) == [wire]
+
+    assert _edit(app, served).startswith("2")
+
+    stored = item.content.decode()
+    assert _lines(stored, "ROLE") == ["ROLE:Edited"]
+    assert _lines(stored, name) == [wire]
+    assert _observe_read(app, item, name) == _intact(wire)
+
+
+FILE_URI = "file:///home/u/x.jpg"
+# (stored value, served value, served parameters)
+MEDIA_VALUES = [
+    pytest.param(MEDIA, MEDIA, ";ENCODING=b;TYPE=X-TEST", id="valid"),
+    pytest.param("TQ====", "TQ==", ";ENCODING=b;TYPE=X-TEST", id="extra-padding"),
+    pytest.param("TQ", "TQ", ";TYPE=X-TEST", id="missing-padding"),
+    pytest.param("%%%", "%%%", ";TYPE=X-TEST", id="no-base64"),
+    pytest.param("c3lu*dGhl", "c3lu*dGhl", ";ENCODING=b;TYPE=X-TEST", id="foreign-character"),
+    pytest.param(FILE_URI, FILE_URI, ";TYPE=X-TEST;VALUE=uri", id="file-uri"),
+]
+
+
+@pytest.mark.parametrize("name", ["PHOTO", "LOGO", "SOUND", "KEY"])
+@pytest.mark.parametrize("label", ["ENCODING=b", "ENCODING=BASE64", "encoding=base64", "BASE64"])
+@pytest.mark.parametrize("value, served_value, params", MEDIA_VALUES)
+def test_media_label_policy(tmp_path, monkeypatch, name, label, value, served_value, params):
+    app, item = _book(tmp_path, monkeypatch, f"item1.{name};{label};TYPE=X-TEST:{value}")
+    wire = f"item1.{name}{params}:{served_value}"
+    assert _observe_read(app, item, name) == _intact(wire)
+
+    _status, served = _call(app, "GET", CARD)
+    assert _edit(app, served).startswith("2")
+
+    assert _lines(item.content.decode(), name) == [wire]
+    assert _observe_read(app, item, name) == _intact(wire)
+
+
+QUOTED_PRINTABLE = [
+    pytest.param("NOTE;Encoding=Quoted-Printable:caf=C3=A9", "NOTE:café", id="mixed-case"),
+    pytest.param("NOTE;QUOTED-PRINTABLE:caf=C3=A9", "NOTE:café", id="bare-label"),
+    pytest.param(
+        "NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=made-up:caf=E9",
+        "NOTE;CHARSET=made-up:caf=E9",
+        id="unknown-charset",
+    ),
+    # Decoded first, unescaped once: the same reading as the web app.
+    pytest.param("NOTE;ENCODING=QUOTED-PRINTABLE:A=5CnB", "NOTE:A\\nB", id="escaped-break"),
+    pytest.param(
+        "NOTE;ENCODING=QUOTED-PRINTABLE:A=5C=5CnB", "NOTE:A\\\\nB", id="escaped-backslash"
+    ),
+    pytest.param(
+        "N;CHARSET=SHIFT_JIS;ENCODING=QUOTED-PRINTABLE:=83=5C;Taro;;;",
+        "N;CHARSET=SHIFT_JIS:ソ;Taro;;;",
+        id="multibyte-with-backslash-byte",
+    ),
+    pytest.param(
+        "CATEGORIES;ENCODING=QUOTED-PRINTABLE:Team=2C West,Caf=C3=A9",
+        "CATEGORIES:Team\\, West,Café",
+        id="separator-in-list",
+    ),
+    pytest.param(
+        "NOTE;ENCODING=QUOTED-PRINTABLE:a=0D=0AROLE:b=0Dc=0Ad",
+        "NOTE:a\\nROLE:b\\nc\\nd",
+        id="breaks-in-text",
+    ),
+    pytest.param(
+        "X-TEST;ENCODING=QUOTED-PRINTABLE:a=0D=0AROLE:b",
+        "X-TEST:a\\nROLE:b",
+        id="breaks-in-unknown-property",
+    ),
+    pytest.param(
+        "NOTE;ENCODING=QUOTED-PRINTABLE:a=EF=BF=BEb", "NOTE:a=EF=BF=BEb", id="xml-noncharacter"
+    ),
+]
+
+
+@pytest.mark.parametrize("line, wire", QUOTED_PRINTABLE)
+def test_quoted_printable_is_served_as_text(tmp_path, monkeypatch, line, wire):
+    app, item = _book(tmp_path, monkeypatch, line)
+    name = _name(line)
+    assert _observe_read(app, item, name) == _intact(wire)
+    _status, served = _call(app, "GET", CARD)
+    assert _lines(served, "ROLE") == [], "a value must not add a property"
+
+    assert _edit(app, served).startswith("2")
+
+    stored = item.content.decode()
+    assert _lines(stored, "ROLE") == ["ROLE:Edited"]
+    assert _lines(stored, name) == [wire]
+
+
+@pytest.mark.parametrize("lock", [False, True])
+@pytest.mark.parametrize("fn, served_fn", [
+    ("FN:Synthetic Person", "Synthetic Person"),
+    ("FN;ENCODING=QUOTED-PRINTABLE:Ren=E9", "Ren=E9"),
+])
+def test_recovered_card_keeps_its_photo_and_name(tmp_path, monkeypatch, lock, fn, served_fn):
+    note = "NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=made-up:caf=E9"
+    photo = f"item1.PHOTO:data:image/png;base64,{MEDIA}"
+    app, item = _book(tmp_path, monkeypatch, fn, note, photo, version="4.0")
+    monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", lock)
+    served_photo = [f"item1.PHOTO;ENCODING=b;TYPE=png:{MEDIA}"]
+
+    status, served = _call(app, "GET", CARD)
+
+    assert status.startswith("200")
+    assert _lines(served, "FN") == [f"FN:{bridge_storage._E2EE_LOCK_PREFIX if lock else ''}{served_fn}"]
+    assert _lines(served, "PHOTO") == served_photo
+    assert vobject.readOne(served).photo.value == base64.b64decode(MEDIA)
+    assert _edit(app, served).startswith("2")
+    stored = item.content.decode()
+    assert _lines(stored, "FN") == [f"FN:{served_fn}"]
+    assert _lines(stored, "PHOTO") == served_photo
+    assert _lines(stored, "NOTE") == ["NOTE;CHARSET=made-up:caf=E9"]
+
+
+@pytest.mark.parametrize("label", ["QUOTED-PRINTABLE", "Quoted-Printable"])
+@pytest.mark.parametrize("href", ["new.vcf", CARD])
+def test_client_can_store_quoted_printable(tmp_path, monkeypatch, label, href):
+    app, _item = _book(tmp_path, monkeypatch, "NOTE:before")
+    body = _content(href.removesuffix(".vcf"), f"NOTE;ENCODING={label}:caf=C3=A9, bar")
+
+    status, _body = _call(app, "PUT", href, body.encode())
+
+    assert status.startswith("2")
+    status, served = _call(app, "GET", href)
+    assert status.startswith("200")
+    assert _lines(served, "NOTE") == ["NOTE:café\\, bar"]
+
+
+def test_refused_upload_leaves_the_stored_card(tmp_path, monkeypatch):
+    app, item = _book(tmp_path, monkeypatch, "NOTE:before")
+    stored = item.content
+    body = _content("card", "NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=made-up:caf=E9")
+
+    status, _body = _call(app, "PUT", CARD, body.encode())
+
+    assert status.startswith("400")
+    assert item.content == stored
+
+
+def test_reordered_and_refolded_card_keeps_every_line(tmp_path, monkeypatch):
+    lines = [case.values[0] for case in VERBATIM]
+    app, item = _book(tmp_path, monkeypatch, *lines)
+    _status, served = _call(app, "GET", CARD)
+    begin, *body, end = re.sub(r"\r?\n[ \t]", "", served).strip().split("\r\n")
+    folded = [
+        "\r\n ".join(line[i:i + 30] for i in range(0, len(line), 30)) for line in reversed(body)
+    ]
+
+    status, _body = _call(app, "PUT", CARD, "\r\n".join([begin, *folded, end, ""]).encode())
+
+    assert status.startswith("2")
+    for line in lines:
+        assert _lines(item.content.decode(), _name(line)) == [line]
+
+
+def test_converted_card_keeps_its_stored_etag(tmp_path, monkeypatch):
+    app, _item = _book(tmp_path, monkeypatch, f"KEY;ENCODING=BASE64:{MEDIA}")
+    body = b'<d:propfind xmlns:d="DAV:"><d:prop><d:getetag /></d:prop></d:propfind>'
+    status, _headers, response = _request(
+        app, f"/{USERNAME}/{COLLECTION_UID}/{CARD}", body=body, auth=_basic_auth()
+    )
+    assert status.startswith("207")
+    assert ET.fromstring(response).findtext(f".//{DAV}getetag") == '"etag-card"'
+
+
+def test_group_card_stays_vcard_4(tmp_path, monkeypatch):
+    app, _item = _book(
+        tmp_path, monkeypatch, "KIND:group", "NOTE;ENCODING=QUOTED-PRINTABLE:caf=E9", version="4.0"
+    )
+    status, served = _call(app, "GET", CARD)
+    assert status.startswith("200")
+    assert _lines(served, "VERSION") == ["VERSION:4.0"]
+    assert _lines(served, "NOTE") == ["NOTE:caf=E9"]
+
+
+def test_vcard_behaviors_do_not_reach_calendars():
+    text = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Synthetic//Test//EN", "BEGIN:VEVENT",
+        "UID:event-1", "DTSTART:20260101T100000Z", "SUMMARY:One\\, two\\; three",
+        "DESCRIPTION;ENCODING=quoted-printable:kept as before", "URL:https://example.test/",
+        "END:VEVENT", "END:VCALENDAR", "",
+    ])
+    assert bridge_storage._prepare_card_text(text) is text
+    calendar = vobject.readOne(text)
+    for line in calendar.vevent.getChildren():
+        assert not isinstance(line.behavior, type) or not issubclass(
+            line.behavior, bridge_storage._VCardRawBehavior
+        )
+    assert "SUMMARY:One\\, two\\; three\r\n" in calendar.serialize()

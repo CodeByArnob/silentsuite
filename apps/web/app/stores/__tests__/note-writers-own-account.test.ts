@@ -493,6 +493,34 @@ describe('note saves in a tab while another account signs in in another tab', ()
     await expectOtherAccountUntouched()
   })
 
+  it.each(['replay', 'reopen', 'save over it'])('leaves a queued edit as it is once the account start loaded the other account\'s key (%s)', async (action) => {
+    const note = await queuedNote()
+    let row = note.row
+    if (action === 'reopen') {
+      expect(await casStub(row.id, row.rev, { held: 'base-changed' }, queueGuard())).toBe(true)
+      row = (await getAll(queueGuard()))[0]!
+    }
+    // The page reloads; the other account binds between the start's cache check and its key load.
+    await forgetPage()
+    await ensureFingerprint(FINGERPRINT, getAccountEpoch())
+    await otherAccountBinds()
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    server.offline = false
+    const decrypt = vi.spyOn(crypto.subtle, 'decrypt')
+
+    if (action === 'replay') await replayQueue()
+    else if (action === 'reopen') expect(await openHeldNoteRecords()).toBe('not-ready')
+    else expect(await note.saveOverQueued()).toBe(false)
+
+    // No key of this account is left, so none is tried on its text.
+    expect(decrypt).not.toHaveBeenCalled()
+    expect(hooks.opened.map((opened) => opened.kind)).toContain('not-ready')
+    expect(hooks.opened.map((opened) => opened.kind)).not.toContain('unreadable')
+    expect(await getAll(queueGuard())).toEqual([row])
+    expect(await serverText(note.account, note.collection, note.item.uid)).toBe(BASE.content)
+    await expectOtherAccountUntouched()
+  })
+
   /** The server answers a replay so that the edit is held as the note's text: its notebook is read-only, or gone. */
   function refuseReplay(how: string, collectionUid: string) {
     server.offline = false

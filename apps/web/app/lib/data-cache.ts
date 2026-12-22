@@ -501,8 +501,9 @@ async function tryOpen(key: CryptoKey, iv: number[], ct: number[], associatedDat
  * the in-memory key. When only an old in-memory key opens it, the identical
  * plaintext is re-sealed under the stored key for the caller to CAS back.
  * No usable key is `not-ready` (keep pending); keys that all fail are
- * `unreadable` (hold the ciphertext, never drop it). A key stored for another
- * account neither opens nor re-seals note text (noteOwner).
+ * `unreadable` (hold the ciphertext, never drop it). Another account's key,
+ * stored or in memory, neither opens nor re-seals note text (noteOwner): it is
+ * no usable key, so the text stays pending instead of being held as unreadable.
  */
 export async function openQueuePayload(
   sealed: { iv: unknown; ct: unknown } | undefined,
@@ -513,10 +514,11 @@ export async function openQueuePayload(
   if (!sealed || !Array.isArray(sealed.iv) || !Array.isArray(sealed.ct)) return { kind: 'unreadable' }
   const iv = sealed.iv as number[]
   const ct = sealed.ct as number[]
-  const inMemory = envelopeKey
+  const owner = noteOwner(associatedData)
+  const inMemory = owner && envelopeOwner && envelopeOwner !== owner ? null : envelopeKey
   let stored: CryptoKey | null
   try {
-    stored = await getStoredEnvelopeKey(noteOwner(associatedData))
+    stored = await getStoredEnvelopeKey(owner)
   } catch {
     return { kind: 'not-ready' }
   }

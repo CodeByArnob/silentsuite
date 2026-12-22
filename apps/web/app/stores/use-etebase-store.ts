@@ -1163,12 +1163,13 @@ export async function heldRecordHoldsTextWithoutCopy(
     return 'unknown'
   }
   assertGuard()
-  if (!outstanding.some((entry) => isHeldTextReason(entry.held))) return false
+  // A missing note can still reopen its held text after reload, just like a refused edit.
+  if (!outstanding.some((entry) => isHeldTextReason(entry.held) || entry.held === 'target-missing')) return false
   // Read as v1 or v2: an offline edit whose replay was refused stays held 'base-changed' with its v1
   // payload, which holds its own text and no copy, so it is compared like the page's own record.
   const record = outstanding.length === 1 ? outstanding[0] : undefined
   let payload: SealedNotePayload | null = null
-  if (record && record.type === 'sealed-update' && record.sealed && isHeldTextReason(record.held)
+  if (record && record.type === 'sealed-update' && record.sealed
     && typeof record.rev === 'number' && record.itemUid === itemUid) {
     try {
       const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)

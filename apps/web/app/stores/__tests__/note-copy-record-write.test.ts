@@ -454,12 +454,12 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
   })
 
-  /** An offline edit of the note whose replay was refused: its v1 payload, held 'base-changed' as replay holds it. */
-  async function holdRefusedOfflineEdit(itemUid: string, collectionUid: string, revision: string, text: { title: string; content: string }) {
+  /** Replay converts an edit to v2 when its target is gone. */
+  async function holdRefusedOfflineEdit(itemUid: string, collectionUid: string, revision: string, text: { title: string; content: string }, held: 'base-changed' | 'target-missing' = 'base-changed') {
     await ensureFingerprint(FINGERPRINT, getAccountEpoch())
     expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
     const payload = {
-      v: 1,
+      v: held === 'target-missing' ? 2 : 1,
       kind: 'note',
       body: { content: text.content, meta: { name: text.title, mtime: 1000 } },
       base: { revision, digest: '0'.repeat(64) },
@@ -467,7 +467,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     }
     const sealed = await sealQueuePayload(JSON.stringify(payload), `${FINGERPRINT}|notes|${itemUid}`)
     expect(await insertIfNoOutstanding(
-      { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed: sealed!, rev: 1, held: 'base-changed' },
+      { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed: sealed!, rev: 1, held },
       queueGuard(),
     )).toBe(true)
   }
@@ -486,6 +486,17 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     await expectCopied(result, posts, account, collection)
     // The refused edit is left as it was.
     expect((await heldRecords(item.uid)).map((record) => [record.id, record.rev, record.held])).toEqual([[otherRecord!.id, otherRecord!.rev, 'base-changed']])
+  })
+
+  it.each([true, false])('checks a missing target before upload (matching text: %s)', async (sameText) => {
+    const { account, collection, item, base } = await savedNote()
+    const text = sameText ? { title: DRAFT_TITLE, content: DRAFT_BODY } : { title: OTHER_TITLE, content: OTHER_BODY }
+    await holdRefusedOfflineEdit(item.uid, collection.uid, base.revision, text, 'target-missing')
+    const posts = countItemPosts(collection)
+    const result = await saveCopy(item.uid, base)
+    if (sameText) await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
+    else await expectCopied(result, posts, account, collection)
+    expect((await heldRecords(item.uid)).map((row) => row.held)).toEqual(['target-missing'])
   })
 
   it('counts a refused offline edit holding this text as keeping the copy back, and one holding other text as not', async () => {

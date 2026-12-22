@@ -311,13 +311,16 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     return runs
   }
   const stillA = { user: USERS.A.id, names: 'Account A list 1,Account A list 2' }
+  /** Every way a signed-in page asks Billing whose session it has; only a restore says nothing back. */
+  const CHECKS = ['refreshSession', 'retryBillingConnection', 'restoreSession'] as const
+  const checked = (action: typeof CHECKS[number]) => (action === 'restoreSession' ? undefined : true)
 
   describe.each(DEVICE_AND_TAB)('signed in on %s', (_name, rememberDevice) => {
-    it.each(['refreshSession', 'retryBillingConnection'] as const)('%s that answers another account saves nothing of the first under the second', async (action) => {
+    it.each(CHECKS)('%s that answers another account saves nothing of the first under the second', async (action) => {
       const page = await signInAndChoose(kind, rememberDevice)
       const runs = onceTheScopeIsB(page, () => page[kind].hide('A-2'))
       billingAnswers('B', true)
-      expect(await page.auth.getState()[action]()).toBe(true)
+      expect(await page.auth.getState()[action]()).toBe(checked(action))
       expect(runs).toEqual([stillA])
       expect(page.auth.getState().user?.id).toBe(USERS.B.id)
       expect(page[kind].names()).not.toContain('Account A')
@@ -355,7 +358,7 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(page[kind].choices().hidden).toEqual(['B-1'])
   })
 
-  it('saves choices again when a change of account is given up and the first account is confirmed', async () => {
+  it.each(CHECKS)('saves choices again when a change of account is given up and %s confirms the first account', async (action) => {
     const page = await signInAndChoose(kind, true)
     const saved = localStorage.getItem(KEYS[kind])
     // Something else replaces the user record meanwhile, so the refresh gives up without a reset.
@@ -366,7 +369,7 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     page[kind].hide('A-2')
     expect(localStorage.getItem(KEYS[kind])).toBe(saved)
     billingAnswers('A', true)
-    expect(await page.auth.getState().refreshSession()).toBe(true)
+    expect(await page.auth.getState()[action]()).toBe(checked(action))
     page[kind].makeDefault('A-1')
     const copy = localStorage.getItem(KEYS[kind])!
     expect(JSON.parse(copy).owner).toBe(USERS.A.id)

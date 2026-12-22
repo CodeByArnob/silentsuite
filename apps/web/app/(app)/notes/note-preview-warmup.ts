@@ -1,7 +1,10 @@
 // Loads the preview's code and starts one throwaway worker, once per page load, when the browser is idle
 // after a note has opened, so the first Preview finds both already fetched (N471). No note text is involved.
 
+import type { ComponentType } from 'react'
+
 let started = false
+let loaded: ComponentType<{ content: string }> | null = null
 
 // Browsers without requestIdleCallback (Safari) wait this long after the note opens instead.
 const FALLBACK_DELAY_MS = 500
@@ -19,7 +22,13 @@ export function scheduleNotePreviewWarmup(): () => void {
   const run = () => {
     if (started) return
     started = true
-    import('./NoteMarkdownPreview').then((preview) => preview.warmNoteMarkdownWorker(), () => {})
+    import('./NoteMarkdownPreview').then(
+      (preview) => {
+        loaded = preview.NoteMarkdownPreview
+        preview.warmNoteMarkdownWorker()
+      },
+      () => {},
+    )
   }
   if (typeof globalThis.requestIdleCallback === 'function') {
     const id = globalThis.requestIdleCallback(run, { timeout: IDLE_TIMEOUT_MS })
@@ -29,7 +38,17 @@ export function scheduleNotePreviewWarmup(): () => void {
   return () => clearTimeout(timer)
 }
 
+/**
+ * The preview itself once the warm-up has fetched it, else null. Rendered directly it does not suspend,
+ * which a `next/dynamic` component does on its first render even when its code is already here: React then
+ * shows the loading placeholder for at least 300 ms before it reveals the answer.
+ */
+export function loadedNotePreview(): ComponentType<{ content: string }> | null {
+  return loaded
+}
+
 /** Tests only: a new page load. */
 export function resetNotePreviewWarmupForTests(): void {
   started = false
+  loaded = null
 }

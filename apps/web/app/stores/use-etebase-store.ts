@@ -78,6 +78,7 @@ import {
   sealQueuePayload as cacheSealQueuePayload,
   sealedPayloadDigest as cacheSealedPayloadDigest,
 } from '@/app/lib/data-cache'
+import { contactSource } from '@/app/lib/contact-source'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { markDisplayOnlyNotebook, recordNotebookListSource } from '@/app/lib/display-only-notebooks'
 import { RestoreDiagnosticsRecorder, classifySessionPersistence } from '@/app/lib/sync-restore-diagnostics'
@@ -6151,7 +6152,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             // The record now on the server, paired with the revision this write produced.
             const accepted = {
               over: provedRevision,
-              record: { ...core.deserializeContact(payload.body.content), id: itemUid, listId: entry.collectionUid, revision: written.etag },
+              record: { ...core.deserializeContact(payload.body.content), id: itemUid, listId: entry.collectionUid, revision: written.etag, [contactSource]: payload.body.content },
             }
             const onAcknowledged = () => {
               if (getAccountEpoch() === guard.accountEpoch) contactSealedFavoriteAcknowledged(itemUid, accepted)
@@ -7708,7 +7709,7 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
       ...core.deserializeTask(row.content), id: row.uid, listId: row.collectionUid,
     })))
     else stores[2].useContactStore.getState().syncFromRemote(parse(row => ({
-      ...core.deserializeContact(row.content), id: row.uid, listId: row.collectionUid, revision: row.revision,
+      ...core.deserializeContact(row.content), id: row.uid, listId: row.collectionUid, revision: row.revision, [contactSource]: row.content,
     })))
     offline.covered.add(domain)
     for (const { collection, cursor } of snapshot.collections) session.seeds.set(collection.uid, cursor)

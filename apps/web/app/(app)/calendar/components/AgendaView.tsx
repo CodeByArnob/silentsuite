@@ -12,7 +12,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { resolveUserTimezone, shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
 import { dateToPlainDate } from '../lib/all-day'
-import { expandEventsForRange, expandGridEventsForRange, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
+import { expandEventsForRange, expandGridEventsForRange, floatingFromDisplay, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
 
 interface AgendaViewProps {
   events: CalendarEvent[]
@@ -48,11 +48,13 @@ function formatAgendaDate(
   locale: string,
   labels: { today: string; tomorrow: string },
 ): string {
-  if (isSameDay(date, currentDate)) return labels.today
+  const eventDay = allDay ? date : floatingFromDisplay(date, tz)
+  const today = allDay ? currentDate : floatingFromDisplay(currentDate, tz)
+  if (isSameDay(eventDay, today)) return labels.today
 
-  const tomorrow = new Date(currentDate)
-  tomorrow.setDate(currentDate.getDate() + 1)
-  if (isSameDay(date, tomorrow)) return labels.tomorrow
+  const tomorrow = new Date(today)
+  tomorrow.setDate(today.getDate() + 1)
+  if (isSameDay(eventDay, tomorrow)) return labels.tomorrow
 
   return date.toLocaleDateString(formatLocale(locale), {
     weekday: 'short',

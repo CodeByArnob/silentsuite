@@ -8,7 +8,7 @@
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
- * ICU quoting: '' is a literal apostrophe, and an apostrophe before { or } (or before # inside a
+ * ICU quoting: '' is a literal apostrophe, and an apostrophe before {, }, < or > (or before # inside a
  * plural branch) starts quoted text that runs to the next single apostrophe, where '' stays
  * quoted. Other apostrophes are plain text. Returns the index after the quote or apostrophe pair
  * at `index`, or `index + 1` when the apostrophe is plain.
@@ -16,7 +16,7 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 function skipQuote(text, index, inPlural) {
   const next = text[index + 1]
   if (next === "'") return index + 2
-  if (next !== '{' && next !== '}' && !(inPlural && next === '#')) return index + 1
+  if (!'{}<>'.includes(next) && !(inPlural && next === '#')) return index + 1
   let i = index + 2
   while (i < text.length) {
     if (text[i] === "'") {
@@ -90,7 +90,8 @@ function readArgument(text, index, names) {
     while (i < text.length && /\s/.test(text[i])) i += 1
     if (text[i] === '}') return i + 1
     const selectorEnd = firstOf(text, i, '{}')
-    if (text[selectorEnd] !== '{') return text.length
+    // A selector without a body ends this argument. Keep checking later placeholders.
+    if (text[selectorEnd] !== '{') return Math.min(selectorEnd + 1, text.length)
     i = readMessage(text, selectorEnd + 1, names, false, type !== 'select')
   }
   return i

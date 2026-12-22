@@ -51,6 +51,16 @@ describe('extractPlaceholders', () => {
     expect(extractPlaceholders("dell''{name} e {other}")).toEqual(['name', 'other'])
   })
 
+  it('quotes angle brackets unless the apostrophe is doubled', () => {
+    expect(extractPlaceholders("l'<b>{name}</b> {x}")).toEqual([])
+    expect(extractPlaceholders("l''<b>{name}</b> {x}")).toEqual(['name', 'x'])
+    expect(extractPlaceholders("'> {hidden}' {visible}")).toEqual(['visible'])
+  })
+
+  it('keeps checking after a selector without a branch body', () => {
+    expect(extractPlaceholders('{n, plural, one {x} other} {a}')).toEqual(['a', 'n'])
+  })
+
   it('still sees a missing or renamed argument', () => {
     const en = '{deleted} of {total} {kind, select, calendar {events} other {items}}'
     expect(extractPlaceholders('{deleted} of {totl} {kind, select, calendar {x} other {y}}')).not.toEqual(extractPlaceholders(en))

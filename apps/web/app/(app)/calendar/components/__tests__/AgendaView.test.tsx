@@ -203,6 +203,24 @@ describe('AgendaView upcoming dates in different browser and calendar zones', ()
     expect(screen.getByText(label)).toBeInTheDocument()
   })
 
+  it('keeps the selected local midnight as the agenda day after navigation', () => {
+    process.env.TZ = 'Europe/Berlin'
+    prefs.defaultTimezone = 'America/Los_Angeles'
+    renderWithIntl(
+      <AgendaView
+        mode="upcoming"
+        currentDate={new Date(2026, 11, 9)}
+        events={[
+          makeEvent('day', 'Day off', new Date(2026, 11, 9), new Date(2026, 11, 10), { allDay: true }),
+          makeEvent('meeting', 'Meeting', new Date('2026-12-09T18:00:00Z'), new Date('2026-12-09T19:00:00Z')),
+          makeEvent('next', 'Follow-up', new Date('2026-12-10T18:00:00Z'), new Date('2026-12-10T19:00:00Z')),
+        ]}
+      />,
+    )
+    expect(screen.getAllByText('Today')).toHaveLength(2)
+    expect(screen.getByText('Tomorrow')).toBeInTheDocument()
+  })
+
   // An all-day event is a local calendar date: the browser's own midnight, whatever the calendar's zone is.
   it.each(['UTC', 'America/Los_Angeles', 'Pacific/Honolulu', 'Asia/Kolkata', 'Pacific/Kiritimati'])(
     'labels a 6 December all-day event Sun, Dec 6 in a %s browser with a Los Angeles calendar',

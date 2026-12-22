@@ -24,7 +24,7 @@ android {
         targetSdkVersion 36
 
         versionCode 45
-        versionName "0.5.28-beta.1"
+        versionName "0.5.27-beta.1"
 
         buildConfigField "boolean", "customCerts", "true"
     }

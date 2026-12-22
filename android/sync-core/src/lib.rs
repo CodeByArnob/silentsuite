@@ -6,10 +6,12 @@
 * http://www.gnu.org/licenses/gpl.html
 */
 
-//! Remote item listing policy for Android's SyncManager. One listing per collection
-//! and run, after local uploads. No SDK, provider or persistent state lives here.
+//! Upload and remote listing policy for Android's SyncManager. One listing per
+//! collection and run, after uploads. Adapters own SDK, provider and durable state.
 
 #![forbid(unsafe_code)]
+
+pub mod upload;
 
 use std::collections::HashSet;
 

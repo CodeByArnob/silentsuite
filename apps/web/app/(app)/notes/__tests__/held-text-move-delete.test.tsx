@@ -261,7 +261,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
   })
 
   /** Notes A (open first) and B in one notebook, plus a second writable notebook to move to. */
-  async function twoNotesAndATarget({ withBanner = false } = {}) {
+  async function twoNotesAndATarget({ open = true, withBanner = false } = {}) {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
     const other = await account.getCollectionManager().getItemManager(collection).create({ name: OTHER_TITLE, mtime: 1 }, OTHER_BODY)
     other.encryptedItem.__markSaved()
@@ -291,6 +291,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
         { id: other.uid, uid: other.uid, title: OTHER_TITLE, content: OTHER_BODY, notebookId: collection.uid, created_at: earlier, updated_at: earlier, revision: other.etag },
       ],
     } as any)
+    if (!open) return { account, collection, item, other, target }
     renderNotesPage({ withBanner })
     fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
     await settle()
@@ -545,6 +546,23 @@ describe('text typed before Move or Delete whose last save fails', () => {
       const { account, collection, item } = await twoNotesAndATarget({ withBanner: true })
       await retriedAfterDeletedElsewhere(account, collection, item)
 
+      await reload(collection)
+
+      await opensAndCopies(account, collection, item)
+      expect(sentAfterReload).not.toContain(item.uid)
+    })
+
+    it('reopens an offline edit that replay held after the note was deleted on another device, sends no save to that note, and saves it as a copy', async () => {
+      const { account, collection, item } = await twoNotesAndATarget({ open: false })
+      const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag as string }
+      server.offline = true
+      expect(await originalUpdateNote(item.uid, { title: BASE_TITLE, content: TYPED_BODY }, { base } as any)).toBe(true)
+      server.offline = false
+      expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, undefined]])
+      await deletedElsewhere(account, collection, item)
+
+      await useSyncStore.getState().replayOfflineQueue()
+      await act(() => vi.waitFor(async () => expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'target-missing']]), { timeout: 15_000 }))
       await reload(collection)
 
       await opensAndCopies(account, collection, item)

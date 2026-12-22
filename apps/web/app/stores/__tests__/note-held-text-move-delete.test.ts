@@ -345,4 +345,91 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       expect(new TextDecoder().decode(await copy.getContent())).toBe(LATER_BODY)
     })
   })
+
+  describe('offline edits of a note deleted on another device', () => {
+    /** An offline edit, queued as main's queueSealedNoteUpdate seals it (a v1 note record). */
+    async function offlineEdit(item: any, base: HeldNoteDraft['base']) {
+      server.offline = true
+      const queued = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: DRAFT_BODY }, { base })
+      server.offline = false
+      expect(queued).toBe(true)
+      expect((await recordPayload(item.uid)).v).toBe(1)
+    }
+
+    /** Another device saves other text in the note. */
+    async function changedElsewhere(account: any, collection: any, item: any) {
+      const peer = item._clone()
+      await peer.setContent('PEER BODY held text')
+      await account.getCollectionManager().getItemManager(collection).transaction([peer])
+    }
+
+    it('converts the edit replay holds as target-missing into note text that reopens after a reload', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      await deletedElsewhere(account, collection, item)
+
+      await useSyncStore.getState().replayOfflineQueue()
+
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      expect(await recordPayload(item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
+      await reload(collection, item)
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+    })
+
+    it('reopens an offline edit already held as target-missing before this change', async () => {
+      const { collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      // Held as main's replay held it: the v1 record, only its held mark changed.
+      const [record] = await getAll(queueGuard())
+      expect(await casStub(record!.id, record!.rev, { held: 'target-missing' }, queueGuard())).toBe(true)
+
+      await reload(collection, item)
+
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+    })
+
+    it('converts the edit replay holds as base-changed (the note changed on another device) into note text that reopens after a reload', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      await changedElsewhere(account, collection, item)
+
+      await useSyncStore.getState().replayOfflineQueue()
+
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
+      expect(await recordPayload(item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
+      await reload(collection, item)
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+    })
+
+    it('reopens an offline edit already held as base-changed before this change', async () => {
+      const { collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      // Held as main's replay held it: the v1 record, only its held mark changed.
+      const [record] = await getAll(queueGuard())
+      expect(await casStub(record!.id, record!.rev, { held: 'base-changed' }, queueGuard())).toBe(true)
+
+      await reload(collection, item)
+
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+      expect(await recordPayload(item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
+    })
+
+    it('leaves an offline edit held for any other reason as it is', async () => {
+      const { collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      const [record] = await getAll(queueGuard())
+      expect(await casStub(record!.id, record!.rev, { held: 'retry-exhausted' }, queueGuard())).toBe(true)
+
+      await reload(collection, item)
+
+      expect(await reopenableTexts()).toEqual([])
+      expect(getHeldNoteDraft(item.uid)).toBeUndefined()
+      expect((await recordPayload(item.uid)).v).toBe(1)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+    })
+  })
 })

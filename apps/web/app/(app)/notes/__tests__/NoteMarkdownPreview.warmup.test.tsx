@@ -225,4 +225,20 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     })
     expect(bars(later.container)).toHaveLength(3)
   })
+
+  it('keeps counting from the start of the wait when the box is replaced before the bars are due', () => {
+    const loading = renderWithIntl(<NotePreviewPending />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS - 100)
+    })
+    expect(bars(loading.container)).toHaveLength(0)
+    const next = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    loading.unmount()
+    expect(bars(next.container)).toHaveLength(0)
+    // 100 ms more makes 300 ms in all, not 300 ms from the swap.
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(bars(next.container)).toHaveLength(3)
+  })
 })

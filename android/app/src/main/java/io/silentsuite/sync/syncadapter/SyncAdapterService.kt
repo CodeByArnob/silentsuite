@@ -109,6 +109,13 @@ abstract class SyncAdapterService : Service() {
 
         protected abstract fun onPerformSyncDo(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult): Completion
 
+        /** Called when a running sync is stopped; the superclass interrupts its thread. */
+        override fun onSyncCanceled() {
+            // The address-book adapter has no service of its own: it syncs the contacts.
+            SyncStops.record(context, outcomeService ?: SyncStatusStore.Service.CONTACTS)
+            super.onSyncCanceled()
+        }
+
         override fun onPerformSync(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult) {
             val policy = SystemSyncPolicy(context)
             if (!policy.begin(account, authority, extras)) {
@@ -219,6 +226,13 @@ abstract class SyncAdapterService : Service() {
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
             } catch (e: StaleSyncRunException) {
                 Logger.log.info("Sync stopped: its account or integration is no longer current")
+                persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+            } catch (e: InterruptedException) {
+                // Android stopped this sync (network lost, time used up) and schedules the next one itself:
+                // not a failure to report. The status store can't write while the interrupt is still set.
+                Thread.interrupted()
+                Logger.log.info("Sync stopped by Android before it finished")
+                if (SystemSyncPolicy.runWanted()) syncResult.fullSyncRequested = true
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
             } catch (e: TemporaryServerErrorException) {
                 if (!SystemSyncPolicy.runWanted()) {

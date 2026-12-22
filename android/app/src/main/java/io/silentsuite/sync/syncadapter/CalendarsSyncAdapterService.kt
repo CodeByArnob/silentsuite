@@ -55,12 +55,12 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             for (calendar in calendarsToSync(account, provider, inventory)) {
                 calendar.name?.let { calendarNames += it }
                 Logger.log.info("Synchronizing calendar #" + calendar.id)
-                CalendarSyncManager(context, account, settings, extras, authority, syncResult, calendar, principal).use {
-                    val outcome = it.performSync()
-                    providerOutcome = aggregateDirectProviderOutcome(providerOutcome, outcome)
-                    if (providerOutcome == DirectProviderAggregate.CANCELLED)
-                        return Completion.SKIPPED
+                val outcome = cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) {
+                    CalendarSyncManager(context, account, settings, extras, authority, syncResult, calendar, principal).use { it.performSync() }
                 }
+                providerOutcome = aggregateDirectProviderOutcome(providerOutcome, outcome)
+                if (outcome == SyncManager.ProviderOutcome.CANCELLED)
+                    return if (providerOutcome == DirectProviderAggregate.FAILURE) Completion.FAILURE else Completion.SKIPPED
             }
 
             val hosted = HostedCalendarSync.sync(context, account, provider, settings, principal)

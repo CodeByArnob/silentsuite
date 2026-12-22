@@ -2,14 +2,15 @@
 // The pinned Etebase SDK and libsodium reject byte arrays from the jsdom realm, so this file runs in
 // node like the web744 suites.
 import 'fake-indexeddb/auto'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { _resetForTests as resetOfflineQueue, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, onEnqueue, replay, type EnqueuedEntry, type QueueEntry } from '@/app/lib/offline-queue'
 import { isOfflineToastQuietFor } from '@/app/lib/offline-save-notice'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
-import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { serializeCalendarEvent, type CalendarEvent } from '@silentsuite/core'
+import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 
 // Set before any module reads it (the sync store captures it at load); restored after the file.
 const onLineDescriptor = vi.hoisted(() => {
@@ -75,6 +76,12 @@ async function liveTexts(account: any, collection: any): Promise<string[]> {
   const response = await account.getCollectionManager().getItemManager(collection).list()
   const live = response.data.filter((candidate: any) => !candidate.isDeleted)
   return Promise.all(live.map(async (candidate: any) => new TextDecoder().decode(await candidate.getContent())))
+}
+
+/** The items the server holds live in `collection`. */
+async function liveItems(account: any, collection: any): Promise<any[]> {
+  const response = await account.getCollectionManager().getItemManager(collection).list()
+  return response.data.filter((candidate: any) => !candidate.isDeleted)
 }
 
 /** Another device deletes the item at the revision it holds. */
@@ -201,6 +208,18 @@ describe('a move whose answer is lost keeps the copy', () => {
 
   function answerNormally() {
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+  }
+
+  /** The statuses the server gave to writes to `collection`, in the order they were answered. */
+  function recordWrites(collection: any): number[] {
+    const statuses: number[] = []
+    const matches = isWriteTo(collection)
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (matches(String(options?.method ?? 'get').toLowerCase(), requestPath(url))) statuses.push(response.status)
+      return response
+    }
+    return statuses
   }
 
   async function shownNote() {
@@ -332,6 +351,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(sourceWrites).toEqual(['not applied'])
       expect(moved).not.toBeNull()
       expect(queued(await getAll(queueGuard()))).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect((await getAll(queueGuard())).map((entry) => entry.movedCopy)).toEqual([{ collectionUid: target.uid, itemUid: moved }])
       expect(replayRuns).toEqual([])
       expect(offlineToasts).toEqual([{ type: 'delete', collectionType: 'notes', itemUid: item.uid }])
     })
@@ -454,18 +474,6 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
     })
 
-    /** The statuses the server gave to writes to `collection`, in the order they were answered. */
-    function recordWrites(collection: any): number[] {
-      const statuses: number[] = []
-      const matches = isWriteTo(collection)
-      EtebaseRequest.default = async (url: string, options: any) => {
-        const response = await server.handle(url, options)
-        if (matches(String(options?.method ?? 'get').toLowerCase(), requestPath(url))) statuses.push(response.status)
-        return response
-      }
-      return statuses
-    }
-
     it('a queued conditional delete whose item is deleted after replay read it finishes quietly', async () => {
       const { account, collection, item } = await shownNote()
       await insertIfNoOutstanding(
@@ -511,6 +519,444 @@ describe('a move whose answer is lost keeps the copy', () => {
     })
   })
 
+  describe('a queued move delete checks its copy first', () => {
+    let linkMoves: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      linkMoves = vi.fn()
+      onTestFinished(bindNoteContactLinkSync({ refresh: vi.fn(), reset: vi.fn(), moved: linkMoves }))
+    })
+
+    /**
+     * A note move whose source delete answers 503 without landing, and whose send at once loses its
+     * connection: the copy is live in the target, and the source delete waits in the queue.
+     */
+    async function noteMoveWaiting() {
+      const shown = await shownNote()
+      const sourceWrites = answerFirstWrite(shown.collection, 503, false)
+      const sendAtOnce = server.holdNext(isWriteTo(shown.collection))
+
+      const moved = await useNoteStore.getState().moveNote(shown.item.uid, shown.target.uid)
+      await sendAtOnce.arrived
+      sendAtOnce.release(true)
+      await startedReplay()
+      answerNormally()
+
+      // Preconditions: the copy and the original are both live, and the original's delete waits.
+      expect(sourceWrites).toEqual(['not applied'])
+      const [copy] = await liveItems(shown.account, shown.target)
+      expect(copy?.uid).toBe(moved)
+      expect(await serverState(shown.account, shown.collection, shown.item.uid)).toBe(BASE_BODY)
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', shown.collection.uid, shown.item.uid, shown.item.etag]])
+      // Links stay with the original while its delete waits.
+      expect(linkMoves).not.toHaveBeenCalled()
+      return { ...shown, copy }
+    }
+
+    /**
+     * Reads of `collection` are answered with `answer` instead of reaching the server: a status, a
+     * lost connection, or ('unlisted') an item list without any item. The statuses of writes to
+     * `writes` are recorded.
+     */
+    function answerReadsOf(collection: any, answer: number | 'network' | 'unlisted', writes: any) {
+      const reads: string[] = []
+      const statuses: number[] = []
+      const isWrite = isWriteTo(writes)
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        const path = requestPath(url)
+        const listing = path.endsWith(`${collection.uid}/item`)
+        if (method === 'get' && path.includes(collection.uid) && (answer !== 'unlisted' || listing)) {
+          reads.push(path)
+          if (answer === 'network') throw new TypeError('Network request failed')
+          if (answer === 'unlisted') return respond(200, { data: [], stoken: '1', done: true })
+          return respond(answer, { detail: answer === 404 ? 'Not found.' : `Answer ${answer}` })
+        }
+        const response = await server.handle(url, options)
+        if (isWrite(method, path)) statuses.push(response.status)
+        return response
+      }
+      return { reads, statuses }
+    }
+
+    /** A queue record written straight into the queue database, as web744-destructive.test.ts does. */
+    async function putRawQueueRecord(record: Record<string, unknown>) {
+      await getAll(queueGuard())
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('silentsuite-offline-queue')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('mutations', 'readwrite')
+        tx.objectStore('mutations').put(record)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+      db.close()
+    }
+
+    const linkMove = (collection: any, item: any, target: any, copyUid: string) => ({
+      epoch: getAccountEpoch(),
+      source: { collectionUid: collection.uid, itemUid: item.uid },
+      destination: { collectionUid: target.uid, itemUid: copyUid },
+    })
+
+    it('records the copy with the queued source delete, as ids only', async () => {
+      const { collection, item, target, copy } = await noteMoveWaiting()
+
+      expect(await getAll(queueGuard())).toEqual([{
+        id: expect.any(String),
+        type: 'delete',
+        collectionType: 'notes',
+        collectionUid: collection.uid,
+        itemUid: item.uid,
+        expectedEtag: item.etag,
+        movedCopy: { collectionUid: target.uid, itemUid: copy.uid },
+        createdAt: expect.any(Number),
+        retryCount: 0,
+        status: 'pending',
+        accountFingerprint: FINGERPRINT,
+      }])
+    })
+
+    it('records no copy with the queued take-back of a copy', async () => {
+      const { account, collection, item, target } = await shownNote()
+      await peerWrites(account, collection, item, 'NEWER PEER BODY')
+      // The source delete answers 409, and the take-back of the copy then cannot reach the server.
+      server.offlineAfterConflict = true
+      expect(await useNoteStore.getState().moveNote(item.uid, target.uid)).toBeNull()
+      server.offlineAfterConflict = false
+      server.offline = false
+
+      const [copy] = await liveItems(account, target)
+      const entries = await getAll(queueGuard())
+      expect(queued(entries)).toEqual([['delete', target.uid, copy.uid, copy.etag]])
+      expect(entries[0]).not.toHaveProperty('movedCopy')
+    })
+
+    it('keeps the original when the copy was deleted before the queued delete is sent', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      // The user deletes the duplicate, here or on another device.
+      await peerDeletes(account, target, copy)
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await serverState(account, target, copy.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('keeps the original when the copy\'s notebook was deleted', async () => {
+      const { account, collection, item, target } = await noteMoveWaiting()
+      const gone = await account.getCollectionManager().fetch(target.uid)
+      gone.delete()
+      server.replaceCollection(gone)
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['is not found (no longer shared)', 404],
+      ['does not list the copy', 'unlisted'],
+    ] as const)('keeps the original when the copy\'s notebook %s', async (_label, answer) => {
+      const { account, collection, item, target } = await noteMoveWaiting()
+      const { reads, statuses } = answerReadsOf(target, answer, collection)
+
+      await replayAll()
+      answerNormally()
+
+      expect(reads).not.toEqual([])
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [503, 1],
+      ['network', 0],
+    ] as const)('sends no delete while the copy cannot be read (%s), and deletes the original once it can', async (answer, retries) => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      const { reads, statuses } = answerReadsOf(target, answer, collection)
+
+      await replayAll()
+      answerNormally()
+
+      expect(reads).not.toEqual([])
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      // A server error counts a retry; a lost connection does not.
+      expect((await getAll(queueGuard())).map((entry) => [entry.status, entry.retryCount])).toEqual([['pending', retries]])
+
+      await replayAll()
+
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(await serverState(account, target, copy.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it('a queued delete without a recorded copy deletes the original at its revision, as before', async () => {
+      const { account, collection, item, target } = await shownNote()
+      // Queued by a build before this change: no copy is recorded, and none exists.
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )).toBe(true)
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      expect(statuses).toEqual([200])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(await liveItems(account, target)).toEqual([])
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    // Records this app never writes, such as from a damaged or edited queue database.
+    it.each([
+      ['null', () => null],
+      ['without ids', () => ({})],
+      ['with an empty id', (target: any) => ({ collectionUid: target.uid, itemUid: '' })],
+      ['with ids that are not text', () => ({ collectionUid: 1, itemUid: 2 })],
+      ['naming the original itself', (_target: any, collection: any, item: any) => ({ collectionUid: collection.uid, itemUid: item.uid })],
+    ])('keeps the original when the recorded copy is %s', async (_label, movedCopy) => {
+      const { account, collection, item, target } = await shownNote()
+      await putRawQueueRecord({
+        id: 'odd-move-delete', type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid,
+        expectedEtag: item.etag, movedCopy: movedCopy(target, collection, item), createdAt: Date.now(), retryCount: 0,
+        status: 'pending', accountFingerprint: FINGERPRINT,
+      })
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('sends no delete when the account changes while replay reads the copy', async () => {
+      const { account, collection, item, target } = await noteMoveWaiting()
+      const statuses = recordWrites(collection)
+      const copyRead = server.holdNext((method, path) => method === 'get' && path.includes(target.uid))
+
+      const replaying = replayAll()
+      await copyRead.arrived
+      bumpAccountEpoch()
+      copyRead.release(false)
+      await replaying
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect((await getAll(queueGuard())).map((entry) => [entry.type, entry.status, entry.retryCount])).toEqual([['delete', 'pending', 0]])
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('keeps the original when a delete of the copy waits behind its own', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      // The user deletes the duplicate while the server still fails: that delete waits behind the original's.
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: target.uid, itemUid: copy.uid, expectedEtag: copy.etag },
+        queueGuard(),
+      )).toBe(true)
+      const statuses = recordWrites(collection)
+
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await serverState(account, target, copy.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('keeps the original when a delete of the copy is queued while replay reads the copy', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      const statuses = recordWrites(collection)
+      // The last read before the delete: the listing of the copy's notebook.
+      const copyListing = server.holdNext((method, path) => method === 'get' && path.endsWith(`${target.uid}/item`))
+
+      const replaying = replayAll()
+      await copyListing.arrived
+      // Another tab deletes the duplicate meanwhile: that delete waits behind the original's.
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: target.uid, itemUid: copy.uid, expectedEtag: copy.etag },
+        queueGuard(),
+      )).toBe(true)
+      copyListing.release(false)
+      await replaying
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await serverState(account, target, copy.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('keeps the original when a delete of the copy failed and waits for the user', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      // The user deleted the duplicate and that delete ran out of retries: it waits for Retry or Discard.
+      await putRawQueueRecord({
+        id: 'failed-copy-delete', type: 'delete', collectionType: 'notes', collectionUid: target.uid, itemUid: copy.uid,
+        expectedEtag: copy.etag, createdAt: Date.now() + 1, retryCount: 3, status: 'failed', accountFingerprint: FINGERPRINT,
+      })
+      const statuses = recordWrites(collection)
+      const recordingWrites = EtebaseRequest.default
+      const copyReads: string[] = []
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const path = requestPath(url)
+        if (String(options?.method ?? 'get').toLowerCase() === 'get' && path.includes(target.uid)) copyReads.push(path)
+        return recordingWrites(url, options)
+      }
+
+      await replayAll()
+
+      // The waiting delete decides it: nothing of the copy's notebook is read.
+      expect(copyReads).toEqual([])
+      expect(statuses).toEqual([])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await serverState(account, target, copy.uid)).toBe(BASE_BODY)
+      expect((await getAll(queueGuard())).map((entry) => [entry.id, entry.status])).toEqual([['failed-copy-delete', 'failed']])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('moves the note\'s links to the copy once replay deletes the original', async () => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, 503, false)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      await startedReplay()
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(linkMoves).toHaveBeenCalledExactlyOnceWith(linkMove(collection, item, target, moved!))
+    })
+
+    it('moves the note\'s links to the copy when replay finds the original already deleted', async () => {
+      const { account, collection, item, target } = await shownNote()
+      const sourceWrites = answerFirstWrite(collection, 502, true)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      await startedReplay()
+      answerNormally()
+
+      expect(sourceWrites).toEqual(['applied 200'])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(linkMoves).toHaveBeenCalledExactlyOnceWith(linkMove(collection, item, target, moved!))
+    })
+
+    it('moves the note\'s links to the copy when the original is deleted after replay read it', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      const statuses = recordWrites(collection)
+      const replayDelete = server.holdNext(isWriteTo(collection))
+
+      const replaying = replayAll()
+      await replayDelete.arrived
+      // The move's own first delete, answered late, or another device's lands first.
+      await peerDeletes(account, collection, item)
+      replayDelete.release(false)
+      await replaying
+
+      expect(statuses).toEqual([200, 409])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(linkMoves).toHaveBeenCalledExactlyOnceWith(linkMove(collection, item, target, copy.uid))
+    })
+
+    it('finishes a delete whose original is already deleted when the copy cannot be read, and moves no links', async () => {
+      const { account, collection, item, target } = await noteMoveWaiting()
+      await peerDeletes(account, collection, item)
+      const { reads } = answerReadsOf(target, 503, collection)
+
+      await replayAll()
+      answerNormally()
+
+      // The server already holds the end state: the copy read decides only the links.
+      expect(reads).not.toEqual([])
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('keeps a delete whose original is already deleted while the copy read loses its connection, and moves the links next time', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      await peerDeletes(account, collection, item)
+      const { reads } = answerReadsOf(target, 'network', collection)
+
+      await replayAll()
+      answerNormally()
+
+      expect(reads).not.toEqual([])
+      expect((await getAll(queueGuard())).map((entry) => [entry.status, entry.retryCount])).toEqual([['pending', 0]])
+      expect(linkMoves).not.toHaveBeenCalled()
+
+      await replayAll()
+
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(linkMoves).toHaveBeenCalledExactlyOnceWith(linkMove(collection, item, target, copy.uid))
+    })
+
+    it('moves no links when the original is already deleted and the copy is gone', async () => {
+      const { account, collection, item, target, copy } = await noteMoveWaiting()
+      await peerDeletes(account, collection, item)
+      await peerDeletes(account, target, copy)
+
+      await replayAll()
+
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('moves no links when the original changed after replay read it', async () => {
+      const { account, collection, item } = await noteMoveWaiting()
+      const statuses = recordWrites(collection)
+      const replayDelete = server.holdNext(isWriteTo(collection))
+
+      const replaying = replayAll()
+      await replayDelete.arrived
+      await peerWrites(account, collection, item, 'NEWER PEER BODY')
+      replayDelete.release(false)
+      await replaying
+
+      expect(statuses).toEqual([200, 409])
+      expect(await serverState(account, collection, item.uid)).toBe('NEWER PEER BODY')
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[`Couldn't delete "${BASE_TITLE}" because it changed after you deleted it. It's been restored.`]])
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+
+    it('a calendar move\'s queued delete moves no links', async () => {
+      const { account, source, target, item } = await shownEvent()
+      answerFirstWrite(source, 503, false)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      await startedReplay()
+      answerNormally()
+
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      expect(linkMoves).not.toHaveBeenCalled()
+    })
+  })
+
   describe('calendar moves', () => {
     async function liveEventCount(account: any, collection: any): Promise<number> {
       return (await liveTexts(account, collection)).length
@@ -548,6 +994,8 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(sourceWrites).toEqual(['not applied'])
       expect(await liveEventCount(account, target)).toBe(1)
       await startedReplay()
+      const [copy] = await liveItems(account, target)
+      expect(queuedAtReplay[0]!.map((entry) => entry.movedCopy)).toEqual([{ collectionUid: target.uid, itemUid: copy.uid }])
       expect(await serverState(account, source, item.uid)).toBe('deleted')
       expect(await getAll(queueGuard())).toEqual([])
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
@@ -669,6 +1117,31 @@ describe('a move whose answer is lost keeps the copy', () => {
 
       expect(await serverState(account, source, item.uid)).toBe(peerContent)
       expect(await liveEventCount(account, target)).toBe(1)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('an offline single event move queued at no known revision keeps the event when its copy was deleted', async () => {
+      const { account, source, target, item, content } = await shownEvent()
+      const sourceDelete = server.holdNext(isWriteTo(source))
+
+      const saving = useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      await sourceDelete.arrived
+      server.offline = true
+      sourceDelete.release(true)
+      await saving
+      server.offline = false
+
+      // Precondition: no revision was known, so the queued delete is unconditional.
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', source.uid, item.uid, undefined]])
+      const [copy] = await liveItems(account, target)
+      expect((await getAll(queueGuard())).map((entry) => entry.movedCopy)).toEqual([{ collectionUid: target.uid, itemUid: copy.uid }])
+      await peerDeletes(account, target, copy)
+      const statuses = recordWrites(source)
+
+      await replayAll()
+
+      expect(statuses).toEqual([])
+      expect(await serverState(account, source, item.uid)).toBe(content)
       expect(await getAll(queueGuard())).toEqual([])
     })
   })

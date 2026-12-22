@@ -107,8 +107,8 @@ const BASE_BODY = 'BASE BODY R0 held text page'
 const OTHER_TITLE = 'Another note held text page'
 const OTHER_BODY = 'ANOTHER NOTE BODY held text page'
 const TYPED_BODY = 'TYPED TEXT NOT ON THE SERVER held text page'
-const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Move it again once the note shows Saved.'
-const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Delete it again once the note shows Saved.'
+const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet.'
+const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet.'
 
 /**
  * Text typed into a note before Move or Delete, whose last save then fails, stays reachable. The

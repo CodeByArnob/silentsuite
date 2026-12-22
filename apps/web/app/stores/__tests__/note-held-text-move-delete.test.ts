@@ -5,8 +5,9 @@ import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-q
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 
 /**
- * Text typed into a note stays reachable when the note is moved. Store level, with the real note
- * store, Etebase store, queue and SDK; the reference server is the transport.
+ * Text typed into a note stays reachable when the note is moved, or deleted here or on another
+ * device. Store level, with the real note store, Etebase store, queue and SDK; the reference
+ * server is the transport.
  */
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
@@ -43,6 +44,7 @@ const BASE_BODY = 'BASE BODY R0 held text'
 const DRAFT_TITLE = 'PRIVATE TITLE held text'
 const DRAFT_BODY = 'PRIVATE BODY held text'
 const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
+const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
 
 describe('held note text stays reachable after Move, Delete and Retry', () => {
   const originalRequest = EtebaseRequest.default
@@ -151,6 +153,52 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       expect(writes).toEqual([])
       expect(listed()).toEqual([[item.uid, collection.uid]])
       expect(toastMock.showErrorToast).toHaveBeenCalledWith(MOVE_REFUSED_TOAST)
+    })
+  })
+
+  describe('Delete and sync', () => {
+    it('refuses an offline delete while the last save of its closed editor runs, so nothing blocks that save\'s record', async () => {
+      const { collection, item } = await shownNote()
+      server.offline = true
+      beginClosingNoteSave(item.uid)
+
+      expect(await useNoteStore.getState().deleteNote(item.uid)).toBe(false)
+
+      // Precondition: nothing reached the server, and no delete waits in the queue.
+      expect(await queueSummary()).toEqual([])
+      expect(listed()).toEqual([[item.uid, collection.uid]])
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(DELETE_REFUSED_TOAST)
+      // That save fails now: its text goes into a record, as no queued delete refuses it.
+      const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag as string }
+      holdNoteDraft(item.uid, heldText(base))
+      endClosingNoteSave(item.uid)
+      await settleNoteTextForCount()
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+    })
+
+    it('refuses an offline delete of a note whose text is held, and says why', async () => {
+      const { collection, item, base } = await shownNote()
+      holdNoteDraft(item.uid, heldText(base))
+      await settleNoteTextForCount()
+      server.offline = true
+
+      expect(await useNoteStore.getState().deleteNote(item.uid)).toBe(false)
+
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+      expect(listed()).toEqual([[item.uid, collection.uid]])
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(DELETE_REFUSED_TOAST)
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+    })
+
+    it('keeps a note the server no longer lists while the last save of its closed editor runs', async () => {
+      const { collection, item } = await shownNote()
+      beginClosingNoteSave(item.uid)
+      onTestFinished(() => endClosingNoteSave(item.uid))
+
+      useNoteStore.getState().syncFromRemote([])
+
+      expect(listed()).toEqual([[item.uid, collection.uid]])
     })
   })
 })

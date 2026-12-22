@@ -2028,6 +2028,10 @@ function typedSince(id: string, authorized: MountedNoteEditor | undefined, perio
 // or an offline save. The text stays in the editor, held as not saved.
 const NOTE_SAVE_FAILED_TOAST = 'Note not saved: the server did not confirm the change. Your text is still here.'
 
+// Shown when a delete is refused because the note's latest text is not saved yet (see deleteNote).
+const NOTE_DELETE_TEXT_NOT_SAVED_TOAST =
+  'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
+
 /** A move this store refused before anything was written; `toast` says why and that nothing moved. */
 class NoteMoveRefusedError extends Error {
   constructor(name: string, message: string, readonly toast: string) {
@@ -2436,6 +2440,11 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           revision = proved.revision
         }
         if (!notesAccess()) return false
+        // Offline, a queued delete refuses every later record of the note (insertIfNoOutstanding),
+        // so it is not admitted while the note's latest text is not saved: the last save of a closed
+        // editor still runs, or the text is held after a failed save. That save's record, or the
+        // held text's, stays possible.
+        let refusedUnsaved = false
         const outcome = await useEtebaseStore.getState().deleteItem('notes', id, {
           collectionUid: shown.notebookId,
           conditional: true,
@@ -2443,16 +2452,28 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           offlineAllowed: !obligated,
           // Repeated inside the offline admission transaction.
           admit: () => {
+            if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) {
+              refusedUnsaved = true
+              return false
+            }
             const current = getMountedNoteEditor(id)
             return !current || noteEditorMatches(current, shown)
           },
         })
-        if (!isCurrentAccountEpoch(accountEpoch) || outcome === false) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (outcome === false) {
+          // Held text has its record waiting in the queue, which refuses the delete's offline
+          // admission before the check above runs.
+          if (refusedUnsaved || getHeldNoteDraft(id) !== undefined) showErrorToast(NOTE_DELETE_TEXT_NOT_SAVED_TOAST)
+          return false
+        }
         // Deleted on the server at that revision: a sync that read the note before stays without it.
         // A queued delete has not reached the server, which still lists the note.
         if (outcome === 'remote') noteWriteAccepted(id, null, [revision, shown.revision])
         // Typing begun on the open editor while the delete was in flight stays shown, and can only be refused.
-        if (typedSince(id, editor, period)) return true
+        // So does a note whose closed editor's last save still runs: if that save fails, its text is
+        // held on this row and in its notebook.
+        if (typedSince(id, editor, period) || isNoteSaveClosing(id)) return true
         set((state) => ({ notes: state.notes.filter((n) => n.id !== id) }))
         return true
       } catch (err) {
@@ -2599,9 +2620,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         if (getOwnNoteWrites(row.id)?.committed !== null) saved.push(rowBeforeRunningSaves(own))
       }
       // A note the server no longer lists stays shown while its open editor holds unsaved typing (#744),
-      // or while its text is held after a failed save (#1113 D1).
+      // while its text is held after a failed save (#1113 D1), or while the last save of its closed
+      // editor runs: a failure of that save holds its text on this row and in its notebook.
       const remoteIds = new Set(rows.map((n) => n.id))
-      const kept = get().notes.filter((n) => !remoteIds.has(n.id) && hasUnsavedNoteText(n.id))
+      const kept = get().notes.filter((n) => !remoteIds.has(n.id) && (hasUnsavedNoteText(n.id) || isNoteSaveClosing(n.id)))
       // Held text reopened from its record before the list loaded, for a note the list does not show.
       const listed = new Set([...remoteIds, ...kept.map((n) => n.id)])
       const reopened: StoredNote[] = []

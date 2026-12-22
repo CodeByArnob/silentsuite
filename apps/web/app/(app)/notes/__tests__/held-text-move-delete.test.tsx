@@ -108,11 +108,12 @@ const TYPED_BODY = 'TYPED TEXT NOT ON THE SERVER held text page'
 const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
 
 /**
- * Text typed into a note before Move, whose last save then fails, stays reachable. The page, the
- * note store, the Etebase store, the queue and the SDK are real; the reference server is the
- * transport. The one controlled delay: `updateNote` of the note store is wrapped, so each editor
+ * Text typed into a note before Move or Delete, whose last save then fails, stays reachable. The
+ * page, the note store, the Etebase store, the queue and the SDK are real; the reference server is
+ * the transport. The one controlled delay: `updateNote` of the note store is wrapped, so each editor
  * save is a deferred promise the test resolves false at the moment the case needs (a failed save at
- * a chosen time). Everything else, including moveNote and the held-record write, is real.
+ * a chosen time). Everything else, including moveNote, deleteNote, deleteItem and the held-record
+ * write, is real.
  */
 
 const mounted: { unmount: () => void }[] = []
@@ -180,10 +181,12 @@ describe('text typed before Move or Delete whose last save fails', () => {
   const originalRequest = EtebaseRequest.default
   const originalUpdateNote = useNoteStore.getState().updateNote
   const originalMoveNote = useNoteStore.getState().moveNote
+  const originalDeleteNote = useNoteStore.getState().deleteNote
   let server: ReferenceServer
   let stopSync: () => void
   let saves: PendingSave[]
   let moves: { id: string; to: string; result?: string | null; done: boolean }[]
+  let deletes: { id: string; result?: boolean; done: boolean }[]
 
   beforeEach(async () => {
     await resetOfflineQueue()
@@ -203,6 +206,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
     stopSync = useSyncStore.getState().initializeSync()
     saves = []
     moves = []
+    deletes = []
     // The controlled delay: every editor save waits for the test and then reports "not saved".
     useNoteStore.setState({
       updateNote: (async (id: string, draft: { title: string; content: string }) => {
@@ -215,11 +219,19 @@ describe('text typed before Move or Delete whose last save fails', () => {
           }
         })
       }) as any,
-      // Real moveNote, only observed.
+      // Real moveNote and deleteNote, only observed.
       moveNote: (async (id: string, to: string) => {
         const record: (typeof moves)[number] = { id, to, done: false }
         moves.push(record)
         const result = await originalMoveNote(id, to)
+        record.result = result
+        record.done = true
+        return result
+      }) as any,
+      deleteNote: (async (id: string) => {
+        const record: (typeof deletes)[number] = { id, done: false }
+        deletes.push(record)
+        const result = await originalDeleteNote(id)
         record.result = result
         record.done = true
         return result
@@ -232,7 +244,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
     while (mounted.length > 0) mounted.pop()!.unmount()
     stopSync()
     await settle()
-    useNoteStore.setState({ updateNote: originalUpdateNote, moveNote: originalMoveNote })
+    useNoteStore.setState({ updateNote: originalUpdateNote, moveNote: originalMoveNote, deleteNote: originalDeleteNote })
     await _resetDeletedNotebooksForTests()
     EtebaseRequest.default = originalRequest
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
@@ -326,6 +338,47 @@ describe('text typed before Move or Delete whose last save fails', () => {
     // A held queue record in the note's notebook has the text, so a reload reopens it.
     expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'retry-exhausted']])
     expect(await reopenableTexts()).toEqual([TYPED_BODY])
+  })
+
+  it('keeps a note deleted while its closing save runs, and its typed text when that save fails', async () => {
+    const { collection, item } = await twoNotesAndATarget()
+    // The delete's request is held at the server until the test lets it through.
+    const hold = server.holdNext((method, path) => method === 'post' && /item\/(transaction|batch)$/.test(path))
+    fireEvent.click(ui().getByRole('button', { name: 'Note actions' }))
+    fireEvent.click(within(ui().getByRole('menu', { name: 'Note actions' })).getByRole('menuitem', { name: 'Delete note…' }))
+    fireEvent.click(within(ui().getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
+    await act(() => vi.waitFor(() => expect(deletes.length).toBe(1), { timeout: 10_000 }))
+    await act(async () => { await hold.arrived })
+    // Precondition: the delete is in flight (its request is at the server), the row is still listed, the editor takes text.
+    expect(deletes[0]).toMatchObject({ id: item.uid, done: false })
+    expect(storedNote(item.uid)).toBeDefined()
+    expect(bodyBox().readOnly).toBe(false)
+    // Typing after the delete started.
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    expect(bodyBox().value).toBe(TYPED_BODY)
+    // Switch to note B before the delete completes: A's editor closes and its closing save starts.
+    await openOtherNote()
+    await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+    expect([saves[0]!.noteId, saves[0]!.content, saves[0]!.settled]).toEqual([item.uid, TYPED_BODY, false])
+    expect(deletes[0]!.done).toBe(false)
+    // The delete resolves: the server applies it.
+    await act(async () => { hold.release(false) })
+    await act(() => vi.waitFor(() => expect(deletes[0]!.done).toBe(true), { timeout: 15_000 }))
+    await settle()
+    expect(deletes[0]!.result).toBe(true)
+    expect(saves[0]!.settled).toBe(false)
+    // The row stays while the closing save runs.
+    expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+    // A's closing save fails now.
+    await act(async () => { saves[0]!.fail() })
+    await settle()
+    await settleNoteTextForCount()
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(TYPED_BODY)
+    expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'retry-exhausted']])
+    expect(await reopenableTexts()).toEqual([TYPED_BODY])
+    // Opening the kept row shows the typed text (the list line may still show the last saved title).
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(TYPED_BODY), { timeout: 10_000 }))
   })
 
   it('control: the same closing save failing with the row still listed leaves a held record', async () => {

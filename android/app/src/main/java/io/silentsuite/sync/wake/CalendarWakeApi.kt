@@ -61,6 +61,9 @@ internal fun wakeFailure(status: Int, code: String?, confirming: Boolean): WakeR
     else -> WakeReply.Rejected
 }
 
+/** Exactly the number 1. JSONObject's typed getters would also accept 1.5 and "1". */
+internal fun isWakeVersion(value: Any?): Boolean = value == 1
+
 internal fun wakeProblem(lastError: String?): WakeProblem? = when (lastError) {
     null, "rate_limited" -> null
     else -> WakeProblem.UNREACHABLE
@@ -74,11 +77,7 @@ internal class CalendarWakeHttp(client: OkHttpClient, api: HttpUrl, private val 
     fun discover(): WakeDiscovery = try {
         execute("", "GET", null) { status, body ->
             when {
-                status == 200 -> {
-                    val origin = body?.optString("origin").orEmpty()
-                    if (body?.optInt("version") == 1 && CalendarWakeStore.validOrigin(origin)) WakeDiscovery.Supported(origin)
-                    else WakeDiscovery.Unavailable
-                }
+                status == 200 -> discovered(body)
                 status == 401 || status == 408 || status == 429 || status >= 500 -> WakeDiscovery.Failed
                 else -> WakeDiscovery.Unavailable
             }
@@ -133,6 +132,12 @@ internal class CalendarWakeHttp(client: OkHttpClient, api: HttpUrl, private val 
 
     companion object {
         private const val MAX_BODY = 64L * 1024
+
+        internal fun discovered(body: JSONObject?): WakeDiscovery {
+            val origin = body?.optString("origin").orEmpty()
+            return if (isWakeVersion(body?.opt("version")) && CalendarWakeStore.validOrigin(origin))
+                WakeDiscovery.Supported(origin) else WakeDiscovery.Unavailable
+        }
 
         /** Runs [action] with the account's own client and session. Null when the row or its session is gone. */
         fun <T> open(context: Context, account: Account, creationId: String, action: (CalendarWakeHttp) -> T): T? {

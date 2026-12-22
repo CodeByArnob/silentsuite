@@ -1124,6 +1124,7 @@
     <string name="calendar_wake_consent">Dein Server erfährt, welche Kalender dieses Handy synchronisiert. Dein Push-Dienst (%1$s) sieht, wann sie sich ändern, aber nicht, was sich geändert hat. Wenn du die Funktion offline ausschaltest, können noch bis zu 14 Tage lang Signale kommen. Dieses Handy ignoriert sie.</string>
     <string name="calendar_wake_turn_on">Einschalten</string>
     <string name="calendar_wake_off">Nutzt deine ntfy-App</string>
+    <string name="calendar_wake_not_saved">Nicht gespeichert. Versuche es erneut.</string>
     <string name="calendar_wake_setting_up">Wird eingerichtet</string>
     <string name="calendar_wake_on">Ein</string>
     <string name="calendar_wake_paused">Pausiert: Automatische Kalendersynchronisierung ist aus</string>

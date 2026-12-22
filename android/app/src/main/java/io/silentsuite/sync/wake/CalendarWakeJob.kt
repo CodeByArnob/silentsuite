@@ -39,7 +39,8 @@ internal class CalendarWakeReconciler(
             val reply = when {
                 challenge != null -> api.confirm(enrollment.id, challenge)
                 sending -> {
-                    if (!store.markSent(creationId, enrollment.id)) return Outcome.RETRY
+                    // Turned off, or the calendars changed since this record was read: look again.
+                    if (!store.markSent(creationId, enrollment.id, record.calendars)) return@repeat
                     asked = true
                     api.put(enrollment, record.calendars)
                 }

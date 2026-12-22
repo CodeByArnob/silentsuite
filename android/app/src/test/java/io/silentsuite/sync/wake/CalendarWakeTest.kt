@@ -12,15 +12,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarWakeTest {
-    private class Memory : CalendarWakeStore.Backing {
-        val records = mutableMapOf<String, WakeRecord>()
+    /** Like SharedPreferences: a failed write still changes what this process reads, and a good one saves everything. */
+    private class Memory(private var disk: Map<String, WakeRecord> = emptyMap()) : CalendarWakeStore.Backing {
+        private val records = disk.toMutableMap()
         var writes = true
         override fun read(): Map<String, WakeRecord> = records.toMap()
         override fun write(creationId: String, record: WakeRecord?): Boolean {
-            if (!writes) return false
             if (record == null) records.remove(creationId) else records[creationId] = record
-            return true
+            if (writes) disk = records.toMap()
+            return writes
         }
+        /** What the next app process finds. */
+        fun reopened() = CalendarWakeStore(Memory(disk))
     }
 
     private enum class Fault { OFFLINE, LOST_ANSWER, DELAYED }
@@ -34,6 +37,7 @@ class CalendarWakeTest {
         var row: Row? = null
         var forced: WakeReply? = null
         val calls = mutableListOf<String>()
+        val lists = mutableListOf<List<String>>()
         val verifications = mutableListOf<WakeMessage>()
         val faults = mutableListOf<Pair<String, Fault>>()
         val late = ArrayDeque<() -> Unit>()
@@ -58,6 +62,7 @@ class CalendarWakeTest {
         override fun state() = answer("GET") { current() }
 
         override fun put(enrollment: WakeEnrollment, calendars: List<String>) = answer("PUT ${enrollment.id}") {
+            lists += calendars
             val held = row
             if (held?.id == enrollment.id && held.endpoint != enrollment.endpoint) return@answer WakeReply.Conflict
             val now = held?.takeIf { it.id == enrollment.id } ?: Row(enrollment.id, enrollment.endpoint!!).also { row = it }
@@ -127,7 +132,81 @@ class CalendarWakeTest {
     @Test fun consentThatCannotBeSavedStartsNothing() {
         memory.writes = false
         assertNull(store.begin(account, origin, calendars))
-        assertFalse(store.anyEnabled())
+        assertFalse("not used by this process either", store.anyEnabled())
+        assertFalse(memory.reopened().anyEnabled())
+        memory.writes = true
+        assertNotNull(store.begin(account, origin, calendars))
+        assertTrue(memory.reopened().anyEnabled())
+    }
+
+    @Test fun turningOffThatCannotBeSavedIsShownAndCanBeRetried() {
+        activate()
+        val instance = enrollment.instance
+        fun view() = wakeView(store.get("generation"), true, true, true, now, store.offUnsaved("generation"))
+        memory.writes = false
+        assertEquals("the push app is told all the same", WakeOff(instance, saved = false), store.turnOff("generation"))
+        assertEquals(WakeDelivery.Unknown, store.deliver(instance, WakeMessage(false, "id", "")))
+        assertEquals("the next process would find it on", WakePhase.ACTIVE, memory.reopened().get("generation")!!.phase)
+        assertEquals(WakeStatus.NOT_SAVED, view().status)
+        assertTrue("so the switch stays on and usable", view().on && view().enabled && view().visible)
+        assertEquals(WakeOff(null, saved = false), store.turnOff("generation"))
+        assertEquals(WakeStatus.NOT_SAVED, view().status)
+
+        memory.writes = true
+        assertEquals(WakeOff(null, saved = true), store.turnOff("generation"))
+        assertEquals(WakeStatus.OFF, view().status)
+        assertFalse(view().on)
+        val next = memory.reopened().get("generation")!!
+        assertEquals(WakePhase.OFF, next.phase)
+        assertNotNull("the server registration is still owed", next.cleanupUntil)
+        assertNull("nothing left to turn off", store.turnOff("generation"))
+    }
+
+    @Test fun anyLaterSaveAlsoSavesAnEarlierTurnOff() {
+        activate()
+        memory.writes = false
+        store.turnOff("generation")
+        memory.writes = true
+        assertEquals(Outcome.DONE, run())
+        assertNull(server.row)
+        assertFalse(store.offUnsaved("generation"))
+        assertEquals(WakePhase.OFF, memory.reopened().get("generation")!!.phase)
+    }
+
+    @Test fun aListThatChangesJustBeforeThePutIsNeverSent() {
+        begin()
+        answered()
+        val reconciler = CalendarWakeReconciler(store, { now })
+        assertEquals(Outcome.DONE, reconciler.run("generation", server, {
+            store.calendarsSynced("generation", emptyList())
+            true
+        }))
+        assertEquals("the last calendar went away", emptyList<String>(), server.calls)
+        assertFalse(enrollment.sent)
+
+        store.calendarsSynced("generation", calendars)
+        val changed = listOf("calendar-cccccccccccccccc")
+        assertEquals(Outcome.RETRY, reconciler.run("generation", server, {
+            store.calendarsSynced("generation", changed)
+            true
+        }))
+        assertEquals(listOf(changed), server.lists)
+    }
+
+    @Test fun wakesDuringASyncAskForOneMore() {
+        activate()
+        assertFalse(record.followUp)
+        store.syncStarted("generation", followUp = false)
+        assertTrue("differs from the running sync", record.followUp)
+        store.syncStarted("generation", followUp = false)
+        assertTrue("Android repeating the first one changes nothing", record.followUp)
+        store.syncStarted("generation", followUp = true)
+        assertFalse(record.followUp)
+    }
+
+    @Test fun onlyTheExactVersionNumberIsAccepted() {
+        assertTrue(isWakeVersion(1))
+        for (bad in listOf(null, 0, 2, 1.0, 1.5, "1", 1L, true)) assertFalse("$bad", isWakeVersion(bad))
     }
 
     @Test fun onlyTheAgreedPushServerAndItsRandomTopicsAreAccepted() {
@@ -422,7 +501,7 @@ class CalendarWakeTest {
         activate()
         store.turnOff("generation")
         begin()
-        store.markSent("generation", enrollment.id)
+        store.markSent("generation", enrollment.id, record.calendars)
         var turned = false
         server.before = { call -> if (call == "GET" && !turned) { turned = true; store.turnOff("generation") } }
         server.row = null

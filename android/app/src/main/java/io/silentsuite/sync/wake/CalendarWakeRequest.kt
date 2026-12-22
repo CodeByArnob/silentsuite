@@ -18,14 +18,15 @@ internal const val EXTRA_CALENDAR_WAKE = "io.silentsuite.sync.CALENDAR_WAKE"
 internal object CalendarWakeRequest {
     /**
      * Asks Android for one automatic calendar sync. No manual, expedited, override or refresh flag and no
-     * request ID, so Android's own limits apply and repeated wakes carry identical extras it can merge.
+     * request ID, so Android's own limits apply. Wakes before a sync starts are identical and Android merges
+     * them; those during one differ from it by [WakeRecord.followUp] and merge into one more.
      */
     fun submit(context: Context, account: Account, creationId: String): Boolean {
         val policy = SystemSyncPolicy(context)
         return policy.whileScheduling {
             synchronized(AccountCreationRegistry.ROW_LOCK) {
-                if (!admitted(context, account, creationId)) return@synchronized false
-                val extras = Bundle().apply { putBoolean(EXTRA_CALENDAR_WAKE, true) }
+                val record = admitted(context, account, creationId) ?: return@synchronized false
+                val extras = Bundle().apply { putBoolean(EXTRA_CALENDAR_WAKE, record.followUp) }
                 putSyncMainIdentity(extras, SyncStatusStore(context).identity(account, creationId))
                 policy.dispatch(account, CalendarContract.AUTHORITY, extras, userInitiated = false) {
                     dispatchSync(account, CalendarContract.AUTHORITY, extras)
@@ -36,15 +37,20 @@ internal object CalendarWakeRequest {
 
     /**
      * Checked again when Android starts the adapter, which can be much later. It covers accounts without
-     * saved sync modes too, for which the policy has no setting to check.
+     * saved sync modes too, for which the policy has no setting to check. From here on a new wake asks for
+     * another sync, because this one may already be past the change.
      */
-    fun admits(context: Context, account: Account, creationId: String?, authority: String, extras: Bundle): Boolean =
-        creationId != null && authority == CalendarContract.AUTHORITY &&
-            syncMainIdentity(extras) == SyncStatusStore(context).identity(account, creationId) &&
-            admitted(context, account, creationId)
+    fun admits(context: Context, account: Account, creationId: String?, authority: String, extras: Bundle): Boolean {
+        if (creationId == null || authority != CalendarContract.AUTHORITY ||
+            syncMainIdentity(extras) != SyncStatusStore(context).identity(account, creationId) ||
+            admitted(context, account, creationId) == null) return false
+        CalendarWake.store(context).syncStarted(creationId, extras.getBoolean(EXTRA_CALENDAR_WAKE))
+        return true
+    }
 
-    private fun admitted(context: Context, account: Account, creationId: String): Boolean =
-        CalendarWake.store(context).get(creationId)?.let {
-            it.phase == WakePhase.ACTIVE && it.account.name == account.name && it.account.type == account.type
-        } == true && CalendarWake.allows(context, account, creationId)
+    private fun admitted(context: Context, account: Account, creationId: String): WakeRecord? =
+        CalendarWake.store(context).get(creationId)?.takeIf {
+            it.phase == WakePhase.ACTIVE && it.account.name == account.name && it.account.type == account.type &&
+                CalendarWake.allows(context, account, creationId)
+        }
 }

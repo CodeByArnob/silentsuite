@@ -7,12 +7,14 @@ import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.EXTRA_FORCE_COLLECTION_REFRESH
 import io.silentsuite.sync.syncadapter.SyncStatusStore
@@ -26,10 +28,12 @@ import io.silentsuite.sync.syncadapter.syncMainIdentity
 import io.silentsuite.sync.syncadapter.syncRequestId
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.net.URI
+import java.util.concurrent.CountDownLatch
 
 class CalendarWakeRuntimeTest {
     @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(
@@ -71,11 +75,15 @@ class CalendarWakeRuntimeTest {
             for (flag in listOf(ContentResolver.SYNC_EXTRAS_MANUAL, ContentResolver.SYNC_EXTRAS_EXPEDITED,
                 ContentResolver.SYNC_EXTRAS_IGNORE_SETTINGS, ContentResolver.SYNC_EXTRAS_IGNORE_BACKOFF,
                 ContentResolver.SYNC_EXTRAS_UPLOAD, EXTRA_FORCE_COLLECTION_REFRESH)) assertFalse(flag, extras.containsKey(flag))
-            assertTrue(begin(account, extras))
-
             fixture.push("wake  ")
             awaitSystemSync("a second wake") { fixture.dispatched.size == 2 }
             assertTrue("Android can merge repeated wakes", sameExtras(extras, fixture.dispatched[1]))
+
+            assertTrue(begin(account, extras))
+            fixture.push("wake  ")
+            awaitSystemSync("a wake after that sync started") { fixture.dispatched.size == 3 }
+            assertFalse("Android would ignore a copy of a running sync", sameExtras(extras, fixture.dispatched[2]))
+            assertTrue(begin(account, fixture.dispatched[2]))
         }
     }
 
@@ -176,6 +184,59 @@ class CalendarWakeRuntimeTest {
         assertFalse(begin(account, extras))
     }
 
+    @Test fun androidMergesWakesAndRunsExactlyOneMoreSyncForThoseDuringARun() = withAccount { account ->
+        activeRecord(account)
+        CalendarWakeRuns(context, account).use { runs ->
+            val finish = CountDownLatch(1)
+            runs.hold = finish
+            repeat(3) { assertTrue(CalendarWakeRequest.submit(context, account, generation)) }
+            val first = runs.awaitStarted("the wake's sync", { runs.wakes }, 1)
+            assertTrue(ContentResolver.isSyncActive(account, authority))
+            repeat(3) { assertTrue(CalendarWakeRequest.submit(context, account, generation)) }
+            SystemClock.sleep(2_000)
+            assertEquals("one calendar sync at a time", 1, runs.wakes.size)
+            assertTrue(first.thread.isAlive)
+            runs.hold = null
+            finish.countDown()
+            runs.awaitEnded("the first sync", first)
+            assertTrue(runs.reachedServer(first))
+            runs.awaitEnded("the follow-up", runs.awaitStarted("the follow-up", { runs.wakes }, 2))
+            // Longer than the 10 seconds by which Android defers a sync that meets a running one.
+            SystemClock.sleep(15_000)
+            assertEquals("no more syncs than needed", 2, runs.wakes.size)
+        }
+    }
+
+    @Test fun aWakeSyncFollowsWifiOnlyAndStartsNoNotesRun() = withAccount { account ->
+        activeRecord(account)
+        CalendarWakeRuns(context, account).use { runs ->
+            fun wake(count: Int): CalendarWakeRuns.Run {
+                assertTrue(CalendarWakeRequest.submit(context, account, generation))
+                return runs.awaitStarted("wake $count", { runs.wakes }, count).also { runs.awaitEnded("wake $count", it) }
+            }
+            val settings = AccountSettings(context, account)
+            settings.setSyncWiFiOnly(true)
+            // A saved network name is never matched, so this does not depend on the emulator's network.
+            settings.syncWifiOnlySSID = "calendar-wake-no-such-network"
+            assertFalse("Wi-Fi only stops a wake's sync", runs.reachedServer(wake(1)))
+
+            settings.syncWifiOnlySSID = null
+            settings.setSyncWiFiOnly(false)
+            assertTrue(AccountSettings.writeNotesEnabled(manager, account, true))
+            val others = runs.others.size
+            runs.forgetListing()
+            assertTrue("without it the same request syncs", runs.reachedServer(wake(2)))
+            assertTrue(NotesSyncCoordinator.drainForTesting(10_000))
+            assertEquals("only the wake ran", others, runs.others.size)
+            assertEquals("a wake syncs calendars only", emptyList<String>(), runs.notes)
+
+            ContentResolver.requestSync(account, authority, Bundle())
+            runs.awaitEnded("an ordinary sync", runs.awaitStarted("an ordinary sync", { runs.others }, others + 1))
+            assertTrue(NotesSyncCoordinator.drainForTesting(10_000))
+            assertEquals("an ordinary automatic sync does start Notes", listOf(generation), runs.notes)
+        }
+    }
+
     @Test fun aReplacedAccountLosesItsRecordAndAnUnansweredEnrolmentContinuesAfterRestart() = withAccount { account ->
         calendar(account, "calendar-aaaaaaaaaaaaaaaa")
         withFixture(account) { fixture ->
@@ -199,7 +260,7 @@ class CalendarWakeRuntimeTest {
         val identity = ExactAccountIdentity("type", "name", "generation")
         val empty = WakeRecord(identity)
         val full = WakeRecord(identity, WakePhase.ACTIVE, WakeEnrollment("id", "instance", 5, "endpoint", "key", "auth",
-            "challenge", true, listOf("a", "b"), 7), WAKE_ORIGIN, listOf("a"), 9, 3, WakeProblem.UNREACHABLE, true)
+            "challenge", true, listOf("a", "b"), 7), WAKE_ORIGIN, listOf("a"), 9, 3, WakeProblem.UNREACHABLE, true, true)
         for (record in listOf(empty, full, full.copy(phase = WakePhase.ENROLLING, cleanupUntil = null, problem = null,
             enrollment = WakeEnrollment("id", "instance", 5))))
             assertEquals(record, CalendarWakePreferences.decode(CalendarWakePreferences.encode(record)))
@@ -218,7 +279,16 @@ class CalendarWakeRuntimeTest {
         fun parse(text: String) = WakeMessage.parse(text.toByteArray())
         assertEquals(WakeMessage(true, id, code), parse("""{"v":1,"k":"verify","r":"$id","c":"$code"}"""))
         assertEquals(WakeMessage(false, id, code), parse("""{"v":1,"k":"wake  ","r":"$id","c":"$code","new":[1]}"""))
-        for (bad in listOf("", "[]", "wake", """{"v":2,"k":"verify","r":"$id","c":"$code"}""",
+        for (version in listOf("1.5", "1.0", "\"1\"", "2", "true", "null")) {
+            assertNull(version, parse("""{"v":$version,"k":"verify","r":"$id","c":"$code"}"""))
+            assertEquals(version, WakeDiscovery.Unavailable,
+                CalendarWakeHttp.discovered(JSONObject("""{"version":$version,"origin":"$WAKE_ORIGIN"}""")))
+        }
+        assertEquals(WakeDiscovery.Supported(WAKE_ORIGIN),
+            CalendarWakeHttp.discovered(JSONObject("""{"version":1,"origin":"$WAKE_ORIGIN","new":true}""")))
+        assertEquals(WakeDiscovery.Unavailable, CalendarWakeHttp.discovered(JSONObject("""{"origin":"$WAKE_ORIGIN"}""")))
+        assertEquals(WakeDiscovery.Unavailable, CalendarWakeHttp.discovered(null))
+        for (bad in listOf("", "[]", "wake", """{"k":"verify","r":"$id","c":"$code"}""",
             """{"v":1,"k":"wake","r":"$id","c":"$code"}""", """{"v":1,"k":"verify","r":"$id","c":"short"}""",
             """{"v":1,"k":"verify","r":"short","c":"$code"}""", """{"v":1,"k":"verify","r":"$id"}""",
             """{"v":1,"k":"verify","r":"$id","c":"$code","x":"${"y".repeat(5000)}"}""")) assertNull(bad.take(60), parse(bad))

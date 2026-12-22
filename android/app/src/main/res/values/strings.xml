@@ -1242,6 +1242,7 @@
     <string name="calendar_wake_consent">Your server will know which calendars this phone syncs. Your push service (%1$s) will see when they change, not what changed. If you turn this off while offline, wakes can continue for up to 14 days, but this phone ignores them.</string>
     <string name="calendar_wake_turn_on">Turn on</string>
     <string name="calendar_wake_off">Uses your ntfy app</string>
+    <string name="calendar_wake_not_saved">Not saved. Try again.</string>
     <string name="calendar_wake_setting_up">Setting up</string>
     <string name="calendar_wake_on">On</string>
     <string name="calendar_wake_paused">Paused: automatic calendar sync is off</string>

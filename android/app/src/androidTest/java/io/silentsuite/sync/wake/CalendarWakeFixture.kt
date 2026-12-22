@@ -279,6 +279,12 @@ internal class CalendarWakeFixture(private val context: Context, private val acc
 }
 
 internal fun calendarWakeConnectorEnabled(context: Context): Boolean {
+    context.packageManager.run {
+        assertFalse("off in the installed manifest", getReceiverInfo(ComponentName(context, MessagingReceiverImpl::class.java),
+            PackageManager.MATCH_DISABLED_COMPONENTS).enabled)
+        assertFalse("off in the installed manifest", getServiceInfo(ComponentName(context, RaiseToForegroundService::class.java),
+            PackageManager.MATCH_DISABLED_COMPONENTS).enabled)
+    }
     val states = listOf(MessagingReceiverImpl::class.java, RaiseToForegroundService::class.java).map {
         context.packageManager.getComponentEnabledSetting(ComponentName(context, it))
     }

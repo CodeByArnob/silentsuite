@@ -47,9 +47,17 @@ internal data class WakeRecord(
     val discards: Long = 0,
     val problem: WakeProblem? = null,
     val waitForSync: Boolean = false,
+    /**
+     * Sent with each sync request and flipped when a requested sync starts. Android ignores a request that is
+     * identical to a running sync, so without this a change late in that sync would wait for the hourly one.
+     */
+    val followUp: Boolean = false,
 )
 
 internal enum class WakeEndpoint { SAVED, IGNORED, UNKNOWN, WRONG_SERVER }
+
+/** [instance] is the push instance to drop. When not [saved], the next app process would find it still on. */
+internal data class WakeOff(val instance: String?, val saved: Boolean)
 
 internal sealed interface WakeDelivery {
     data class Sync(val account: ExactAccountIdentity) : WakeDelivery
@@ -67,11 +75,13 @@ internal class CalendarWakeStore(
     interface Backing {
         /** Unreadable records are left out: a missing record means off. */
         fun read(): Map<String, WakeRecord>
+        /** False when it did not reach the disk. [read] may return the new value even then. */
         fun write(creationId: String, record: WakeRecord?): Boolean
     }
 
     private val lock = Any()
     private val revision = MutableStateFlow(0L)
+    private val unsavedOff = mutableSetOf<String>()
     val changes: StateFlow<Long> get() = revision
 
     fun records(): List<WakeRecord> = synchronized(lock) { backing.read().values.toList() }
@@ -79,8 +89,11 @@ internal class CalendarWakeStore(
     fun anyEnabled(): Boolean = records().any { it.phase != WakePhase.OFF }
     fun knows(instance: String): Boolean = records().any { it.enrollment?.instance == instance }
 
-    private fun save(creationId: String, record: WakeRecord?): Boolean =
-        backing.write(creationId, record).also { if (it) revision.value++ }
+    private fun save(creationId: String, record: WakeRecord?): Boolean = backing.write(creationId, record).also {
+        // A write saves the whole file, and with it an earlier turn-off that failed.
+        if (it) unsavedOff.clear()
+        revision.value++
+    }
 
     private fun update(creationId: String, change: (WakeRecord) -> WakeRecord): Boolean = synchronized(lock) {
         val current = backing.read()[creationId] ?: return@synchronized false
@@ -117,15 +130,32 @@ internal class CalendarWakeStore(
         val enrollment = WakeEnrollment(newId(), UUID.randomUUID().toString(), clock())
         val next = (current ?: WakeRecord(account)).copy(phase = WakePhase.ENROLLING, enrollment = enrollment,
             origin = origin, calendars = normalize(calendars), problem = null, waitForSync = false)
-        enrollment.takeIf { save(account.creationId, next) }
+        if (save(account.creationId, next)) return@synchronized enrollment
+        // Consent that is not saved must not be used by this process either.
+        save(account.creationId, current)
+        null
     }
 
-    /** Always allowed and local. Returns the push instance to drop, or null when this was not on. */
-    fun turnOff(creationId: String): String? = synchronized(lock) {
+    /**
+     * Always allowed and local. Null when there was nothing to turn off. This process ignores every later
+     * wake even if saving failed; turning off again then retries the save.
+     */
+    fun turnOff(creationId: String): WakeOff? = synchronized(lock) {
         val current = backing.read()[creationId] ?: return@synchronized null
-        val instance = current.enrollment?.instance ?: return@synchronized null
-        instance.takeIf { save(creationId, current.discard(null, WakePhase.OFF)) }
+        val enrollment = current.enrollment
+        if (enrollment == null && creationId !in unsavedOff) return@synchronized null
+        val saved = save(creationId, if (enrollment == null) current else current.discard(null, WakePhase.OFF))
+        if (!saved) {
+            unsavedOff += creationId
+            revision.value++
+        }
+        WakeOff(enrollment?.instance, saved)
     }
+
+    fun offUnsaved(creationId: String): Boolean = synchronized(lock) { creationId in unsavedOff }
+
+    /** A sync requested with [followUp] is starting: later wakes ask for one more. */
+    fun syncStarted(creationId: String, followUp: Boolean) = update(creationId) { it.copy(followUp = !followUp) }
 
     fun remove(creationId: String): Boolean = synchronized(lock) { save(creationId, null) }
 
@@ -203,8 +233,14 @@ internal class CalendarWakeStore(
 
     fun stale(enrollment: WakeEnrollment): Boolean = clock() - enrollment.acknowledgedAt !in 0 until RENEW_MS
 
-    fun markSent(creationId: String, id: String): Boolean =
-        updateCurrent(creationId, id) { record, enrollment -> record.copy(enrollment = enrollment.copy(sent = true)) }
+    /** Just before a PUT. False when [calendars] is no longer the current list, which must then not be sent. */
+    fun markSent(creationId: String, id: String, calendars: List<String>): Boolean {
+        var same = false
+        return updateCurrent(creationId, id) { record, enrollment ->
+            same = record.calendars == calendars
+            if (same) record.copy(enrollment = enrollment.copy(sent = true)) else record
+        } && same
+    }
 
     /** The server answered a PUT for the current enrolment, which also replaced any older row it held. */
     fun acknowledged(creationId: String, id: String, list: List<String>, active: Boolean, problem: WakeProblem?, discards: Long) =
@@ -295,6 +331,7 @@ internal class CalendarWakePreferences(context: Context) : CalendarWakeStore.Bac
             .put("calendars", JSONArray(record.calendars))
             .putOpt("cleanupUntil", record.cleanupUntil).put("discards", record.discards)
             .putOpt("problem", record.problem?.name).put("waitForSync", record.waitForSync)
+            .put("followUp", record.followUp)
             .putOpt("enrollment", record.enrollment?.let { e ->
                 JSONObject().put("id", e.id).put("instance", e.instance).put("startedAt", e.startedAt)
                     .putOpt("endpoint", e.endpoint).putOpt("p256dh", e.p256dh).putOpt("auth", e.auth)
@@ -315,7 +352,7 @@ internal class CalendarWakePreferences(context: Context) : CalendarWakeStore.Bac
                 ExactAccountIdentity(json.getString("type"), json.getString("name"), json.getString("creationId")),
                 phase, enrollment, json.getString("origin"), json.getJSONArray("calendars").strings(),
                 if (json.has("cleanupUntil")) json.getLong("cleanupUntil") else null, json.getLong("discards"),
-                json.text("problem")?.let { WakeProblem.valueOf(it) }, json.getBoolean("waitForSync"),
+                json.text("problem")?.let { WakeProblem.valueOf(it) }, json.getBoolean("waitForSync"), json.getBoolean("followUp"),
             )
         }
 

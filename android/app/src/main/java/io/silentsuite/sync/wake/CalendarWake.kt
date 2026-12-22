@@ -89,13 +89,16 @@ internal object CalendarWake {
         return true
     }
 
-    /** One local write; no network, permission or push app is needed. Every later wake is then ignored. */
+    /**
+     * One local write; no network, permission or push app is needed. Every later wake is then ignored. False
+     * when it could not be saved: signals are stopped all the same, but it must be turned off again.
+     */
     fun turnOff(context: Context, creationId: String): Boolean {
         val app = context.applicationContext
-        val instance = store(app).turnOff(creationId) ?: return false
-        onWorker("removal") { unregister(app, instance) }
+        val off = store(app).turnOff(creationId) ?: return true
+        off.instance?.let { instance -> onWorker("removal") { unregister(app, instance) } }
         CalendarWakeJob.schedule(app)
-        return true
+        return off.saved
     }
 
     /** On the worker. Safe to repeat: the push app keeps one address per instance. */
@@ -178,12 +181,12 @@ internal object CalendarWake {
     fun view(context: Context, account: Account, creationId: String): WakeView {
         val record = store(context).get(creationId)
         return wakeView(record, selfHosted(context, account), allows(context, account, creationId),
-            pushAppInstalled(context), System.currentTimeMillis())
+            pushAppInstalled(context), System.currentTimeMillis(), store(context).offUnsaved(creationId))
     }
 }
 
 internal enum class WakeStatus {
-    OFF, SETTING_UP, ON, PAUSED, INSTALL_PUSH_APP, WRONG_PUSH_SERVER, NO_ANSWER, UNREACHABLE, NOT_AVAILABLE
+    OFF, NOT_SAVED, SETTING_UP, ON, PAUSED, INSTALL_PUSH_APP, WRONG_PUSH_SERVER, NO_ANSWER, UNREACHABLE, NOT_AVAILABLE
 }
 
 internal data class WakeView(
@@ -194,7 +197,11 @@ internal data class WakeView(
 private const val ANSWER_WAIT_MS = 30_000L
 
 /** The switch can always be turned off. Only turning it on depends on the sync settings. */
-internal fun wakeView(record: WakeRecord?, selfHosted: Boolean, allowed: Boolean, installed: Boolean, now: Long): WakeView {
+internal fun wakeView(
+    record: WakeRecord?, selfHosted: Boolean, allowed: Boolean, installed: Boolean, now: Long, offUnsaved: Boolean = false,
+): WakeView {
+    // Still on for the next app process, so it is shown as on and can be turned off again.
+    if (offUnsaved) return WakeView(WakeStatus.NOT_SAVED, true, true, true, record?.origin.orEmpty(), null)
     val enrollment = record?.enrollment
     val waited = enrollment?.let { now - it.startedAt } ?: 0
     val waiting = enrollment != null && enrollment.endpoint == null && record?.problem == null && waited in 0 until ANSWER_WAIT_MS

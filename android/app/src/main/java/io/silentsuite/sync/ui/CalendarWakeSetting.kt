@@ -79,6 +79,7 @@ internal class CalendarWakeSetting(
         preference.isEnabled = view.enabled && !asking
         preference.summary = if (offline) text(R.string.calendar_wake_offline) else when (refusal ?: view.status) {
             WakeStatus.OFF -> text(R.string.calendar_wake_off)
+            WakeStatus.NOT_SAVED -> text(R.string.calendar_wake_not_saved)
             WakeStatus.SETTING_UP -> text(R.string.calendar_wake_setting_up)
             WakeStatus.ON -> text(R.string.calendar_wake_on)
             WakeStatus.PAUSED -> text(R.string.calendar_wake_paused)
@@ -96,7 +97,8 @@ internal class CalendarWakeSetting(
 
     private fun turnOff() {
         val (_, creationId) = selected() ?: return
-        // One small local write, on this thread so that leaving the screen cannot lose it.
+        // One small local write, on this thread so that leaving the screen cannot lose it. If it fails, the
+        // switch stays on and says so.
         CalendarWake.turnOff(app, creationId)
         fragment.lifecycleScope.launch { render() }
     }
@@ -132,7 +134,8 @@ internal class CalendarWakeSetting(
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.calendar_wake_turn_on) { _, _ ->
                 if (selected() == account to creationId) fragment.lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { CalendarWake.turnOn(app, account, creationId, origin) }
+                    if (!withContext(Dispatchers.IO) { CalendarWake.turnOn(app, account, creationId, origin) })
+                        refusal = WakeStatus.NOT_SAVED
                     render()
                 }
             }

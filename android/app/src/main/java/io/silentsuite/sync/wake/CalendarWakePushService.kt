@@ -16,7 +16,7 @@ internal data class WakeMessage(val verify: Boolean, val registration: String, v
         fun parse(content: ByteArray): WakeMessage? = runCatching {
             require(content.size <= MAX_BYTES)
             val json = JSONObject(content.decodeToString(throwOnInvalidSequence = true))
-            require(json.getInt("v") == 1)
+            require(isWakeVersion(json.opt("v")))
             val verify = when (json.getString("k")) {
                 "verify" -> true
                 "wake  " -> false

@@ -589,7 +589,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
       await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
       await closingSaveFails(collection, item)
       await deletedElsewhere(account, collection, item)
-      const row = () => ui().getByText(messages.SharedSync.heldRetryExhausted).closest('div')!
+      const row = () => ui().getByText(messages.SharedSync.heldRetryExhausted).closest<HTMLElement>('div.rounded-lg')!
       await act(() => vi.waitFor(() => expect(row()).toBeTruthy(), { timeout: 10_000 }))
       fireEvent.click(within(row()).getByRole('button', { name: 'Retry' }))
       await act(() => vi.waitFor(async () => expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'target-missing']]), { timeout: 15_000 }))
@@ -656,7 +656,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
       await retriedAfterDeletedElsewhere(account, collection, item)
       await reload(collection)
       expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
-      const row = () => ui().getByText(messages.SharedSync.heldTargetMissing).closest('div')!
+      const row = () => ui().getByText(messages.SharedSync.heldTargetMissing).closest<HTMLElement>('div.rounded-lg')!
       await act(() => vi.waitFor(() => expect(row()).toBeTruthy(), { timeout: 10_000 }))
 
       fireEvent.click(within(row()).getByRole('button', { name: 'Discard' }))

@@ -137,12 +137,12 @@ fn restore<A: Adapter>(adapter: &mut A, row: &mut A::Row) -> Result<Option<Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
 
     #[derive(Clone)]
-    struct Row {
+    pub(crate) struct Row {
         id: usize,
         uuid: bool,
         uid: Option<String>,
@@ -156,7 +156,7 @@ mod tests {
     type TestResult<T> = Result<T, &'static str>;
 
     #[derive(Default)]
-    struct Store {
+    pub(crate) struct Store {
         /// None once the row was deleted from the provider.
         rows: Vec<Option<Row>>,
         cache: HashMap<String, (bool, &'static str)>,
@@ -171,7 +171,7 @@ mod tests {
 
     impl Store {
         /// Edited rows "0", "1", ... with a newer live copy in the cache.
-        fn new(count: usize) -> Self {
+        pub(crate) fn new(count: usize) -> Self {
             let row = |id: usize| Row {
                 id,
                 uuid: true,

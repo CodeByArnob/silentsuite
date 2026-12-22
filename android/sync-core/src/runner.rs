@@ -71,6 +71,79 @@ pub fn run<S: Source>(
     }
 }
 
+/// Provider selected at the start of the run. Only the active generated
+/// birthday calendar overrides the server's write access.
+#[derive(Clone, Copy)]
+pub enum Target {
+    Calendar,
+    ActiveBirthdays,
+    Tasks,
+    AddressBook,
+}
+
+/// Snapshot taken under the collection lease before changing any provider row.
+/// Fail the run if any of these reads fails. Tasks have no failed UID store.
+pub struct Plan {
+    pub target: Target,
+    pub writable: bool,
+    pub shared_token: Option<String>,
+    pub remote_ctag: Option<String>,
+    pub rebuild: bool,
+    pub blocked: std::collections::HashSet<String>,
+}
+
+/// One fresh session per collection run. All three views use the same lease.
+pub trait Session: Source {
+    type Upload: crate::upload::Adapter<Error = Self::Error>;
+    type Restore: crate::restore::Adapter<Error = Self::Error>;
+
+    fn uploader(&mut self) -> &mut Self::Upload;
+    fn restorer(&mut self) -> &mut Self::Restore;
+    /// Deliver any completed calendar upload report, then retain this run
+    /// for pending_etag checks in Destination::local until listing ends.
+    fn after_upload(
+        &mut self,
+        accepted: crate::upload::UploadRun<Self::Upload>,
+    ) -> Result<(), Self::Error>;
+}
+
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub outcome: Outcome,
+    /// Discard notification count. Failed listings must not trigger a notice.
+    pub discarded: usize,
+}
+
+/// Complete the local phase before fetching even when the tokens already match.
+/// A local failure must never advance a cursor or certify a remote listing.
+pub fn sync<S: Session>(plan: Plan, session: &mut S) -> Result<Report, S::Error> {
+    use crate::Collection;
+
+    session.check_run()?;
+    let writable = plan.writable && !matches!(plan.target, Target::ActiveBirthdays);
+    let collection = match plan.target {
+        Target::Calendar | Target::ActiveBirthdays => Collection::Calendar,
+        Target::Tasks => Collection::Tasks,
+        Target::AddressBook => Collection::AddressBook { writable },
+    };
+    let discarded = if writable {
+        let accepted = crate::upload::UploadRun::run(session.uploader(), &plan.blocked)?;
+        session.after_upload(accepted)?;
+        0
+    } else {
+        crate::restore::discard_local_changes(session.restorer(), &plan.blocked)?
+    };
+
+    let listing = Listing::new(collection, plan.shared_token, plan.rebuild, plan.blocked);
+    let outcome = run(listing, plan.remote_ctag.as_deref(), session)?;
+    let discarded = match outcome {
+        Outcome::Complete | Outcome::Skipped => discarded,
+        Outcome::Stalled | Outcome::Unresolved(_) => 0,
+    };
+    Ok(Report { outcome, discarded })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,9 +160,9 @@ mod tests {
         fn items(&self) -> Vec<Item<'_>> {
             self.rows
                 .iter()
-                .map(|(uid, _)| Item {
+                .map(|(uid, body)| Item {
                     uid,
-                    etag: "v1",
+                    etag: body,
                     deleted: false,
                 })
                 .collect()
@@ -106,6 +179,9 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
+        upload: crate::upload::tests::Store,
+        restore: crate::restore::tests::Store,
+        accepted: Option<crate::upload::UploadRun<crate::upload::tests::Store>>,
         /// Fetching past the last page fails like a lost connection.
         pages: VecDeque<FakePage>,
         page: Option<Rc<FakePage>>,
@@ -125,6 +201,142 @@ mod tests {
         }
     }
 
+    impl Session for Fake {
+        type Upload = crate::upload::tests::Store;
+        type Restore = crate::restore::tests::Store;
+
+        fn uploader(&mut self) -> &mut Self::Upload {
+            self.events.push("upload".into());
+            &mut self.upload
+        }
+
+        fn restorer(&mut self) -> &mut Self::Restore {
+            self.events.push("restore".into());
+            &mut self.restore
+        }
+
+        fn after_upload(
+            &mut self,
+            accepted: crate::upload::UploadRun<Self::Upload>,
+        ) -> Result<(), Self::Error> {
+            self.events.push("after upload".into());
+            self.accepted = Some(accepted);
+            Ok(())
+        }
+    }
+
+    fn plan(target: Target, writable: bool) -> Plan {
+        Plan {
+            target,
+            writable,
+            shared_token: Some("old".into()),
+            remote_ctag: Some("old".into()),
+            rebuild: false,
+            blocked: Default::default(),
+        }
+    }
+
+    #[test]
+    fn upload_before_skipping_unchanged_listing() {
+        let mut fake = Fake::default();
+        fake.upload = crate::upload::tests::Store::new(1);
+        let report = sync(plan(Target::Calendar, true), &mut fake).unwrap();
+        assert_eq!(report.outcome, Outcome::Skipped);
+        assert_eq!(report.discarded, 0);
+        assert_eq!(fake.events, ["upload", "after upload", "post"]);
+    }
+
+    #[test]
+    fn upload_failure_stops_before_fetch_or_completion() {
+        let mut fake = Fake::default();
+        fake.upload = crate::upload::tests::Store::new(1);
+        fake.upload.fail = Some("lost");
+        assert_eq!(sync(plan(Target::Calendar, true), &mut fake), Err("lost"));
+        assert_eq!(fake.events, ["upload"]);
+    }
+
+    #[test]
+    fn a_new_edit_protects_the_exact_echo_during_listing() {
+        let rows = [("1", "rev-0"), ("1", "next")];
+        let mut fake = Fake::new(vec![page(&rows, Some("end"), true)]);
+        fake.upload = crate::upload::tests::Store::new(1);
+        fake.upload.edit_during_batch = true;
+        let mut update = plan(Target::Tasks, true);
+        update.remote_ctag = Some("end".into());
+        let report = sync(update, &mut fake).unwrap();
+        assert_eq!(report.outcome, Outcome::Complete);
+        assert_eq!(
+            fake.events,
+            [
+                "upload",
+                "after upload",
+                "fetch old",
+                "persist 1 next",
+                "save end",
+                "post",
+                "complete end",
+            ]
+        );
+    }
+
+    #[test]
+    fn active_birthdays_and_read_only_providers_restore_without_uploading() {
+        for target in [
+            Target::ActiveBirthdays,
+            Target::Calendar,
+            Target::Tasks,
+            Target::AddressBook,
+        ] {
+            let mut fake = Fake::default();
+            fake.restore = crate::restore::tests::Store::new(1);
+            let writable = matches!(target, Target::ActiveBirthdays);
+            let report = sync(plan(target, writable), &mut fake).unwrap();
+            assert_eq!(report.outcome, Outcome::Skipped);
+            assert_eq!(report.discarded, 1);
+            assert_eq!(fake.events, ["restore", "post"]);
+        }
+    }
+
+    #[test]
+    fn blocked_rows_are_excluded_from_restore_and_force_replay() {
+        let mut fake = Fake::new(vec![page(&[("0", "new")], Some("end"), true)]);
+        fake.restore = crate::restore::tests::Store::new(2);
+        let mut retry = plan(Target::AddressBook, false);
+        retry.blocked.insert("0".into());
+        let report = sync(retry, &mut fake).unwrap();
+        assert_eq!(report.outcome, Outcome::Complete);
+        assert_eq!(report.discarded, 1);
+        assert_eq!(&fake.events[..2], ["restore", "fetch start"]);
+    }
+
+    #[test]
+    fn failed_replay_suppresses_discard_notification() {
+        let mut fake = Fake::new(vec![page(&[], Some("end"), true)]);
+        fake.restore = crate::restore::tests::Store::new(1);
+        let mut retry = plan(Target::Calendar, false);
+        retry.blocked.insert("absent".into());
+        let report = sync(retry, &mut fake).unwrap();
+        assert_eq!(report.outcome, Outcome::Unresolved(1));
+        assert_eq!(report.discarded, 0);
+    }
+
+    #[test]
+    fn cancelled_before_any_local_or_remote_work() {
+        let mut fake = Fake::default();
+        fake.cancel_at = 1;
+        assert_eq!(sync(plan(Target::Tasks, true), &mut fake), Err("cancelled"));
+        assert!(fake.events.is_empty());
+    }
+
+    #[test]
+    fn same_page_repeated_uid_uses_each_exact_revision() {
+        let rows = [("a", "first"), ("a", "second")];
+        let mut fake = Fake::new(vec![page(&rows, Some("end"), true)]);
+        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        assert_eq!(result, Ok(Outcome::Complete));
+        assert_eq!(&fake.events[1..3], ["persist a first", "persist a second"]);
+    }
+
     impl Destination for Fake {
         type Error = &'static str;
 
@@ -136,8 +348,13 @@ mod tests {
             Ok(())
         }
 
-        fn local<'a>(&'a mut self, _: &'a Item<'_>) -> Result<Local<'a>, Self::Error> {
-            Ok(Local::default())
+        fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error> {
+            let mut local = Local::default();
+            if let Some(run) = &self.accepted {
+                local.pending_upload_etag =
+                    run.pending_etag(&mut self.upload, item.uid, item.etag)?;
+            }
+            Ok(local)
         }
 
         fn apply(
@@ -149,7 +366,10 @@ mod tests {
                 return Ok(Applied::Invalid("malformed"));
             }
             let page = self.page.as_ref().expect("a fetched page");
-            let row = page.rows.iter().find(|(uid, _)| *uid == item.uid);
+            let row = page
+                .rows
+                .iter()
+                .find(|(uid, body)| *uid == item.uid && *body == item.etag);
             let (uid, body) = row.expect("an item of the current page");
             self.events.push(format!("persist {uid} {body}"));
             Ok(Applied::Persisted)

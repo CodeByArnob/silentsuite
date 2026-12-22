@@ -3,7 +3,7 @@
 package io.silentsuite.sync.syncadapter;
 
 /**
- * Calls the Rust per-item listing decision and checks it against the Kotlin sync managers.
+ * Calls the Rust per-item listing decision and checks hand-written expectations from the Kotlin sync managers.
  * Not used by the app. The constants mirror jni/src/lib.rs.
  */
 public final class RustSyncPolicy {

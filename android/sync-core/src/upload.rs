@@ -34,6 +34,9 @@ pub trait Adapter: Sized {
     /// Exclude deletions and apply collection-specific holds, including
     /// contacts with unresolved labels and existing groups during replay.
     fn dirty(&mut self, limit: usize) -> Result<Vec<Self::Row>, Self::Error>;
+    /// After holds, before payload capture. Calendars update the outgoing
+    /// sequence and prepare invitations for eligible organizer edits here.
+    fn prepare_dirty(&mut self, rows: &mut [Self::Row]) -> Result<(), Self::Error>;
     fn file_name(row: &Self::Row) -> Option<&str>;
 
     fn cached(&mut self, uid: &str) -> Result<Option<Self::Item>, Self::Error>;
@@ -94,7 +97,12 @@ impl<A: Adapter> UploadRun<A> {
             adapter.check_run()?;
             adapter.prepare_local()?;
             let deleted = adapter.deleted()?;
-            let dirty = adapter.dirty(MAX_PUSH + blocked.len() + run.deferred.len())?;
+            let mut dirty = adapter.dirty(MAX_PUSH + blocked.len() + run.deferred.len())?;
+            dirty.retain(|row| match A::file_name(row) {
+                Some(uid) => !blocked.contains(uid) && !run.deferred.contains(uid),
+                None => true,
+            });
+            adapter.prepare_dirty(&mut dirty)?;
             adapter.check_run()?;
             let mut chunk = Vec::with_capacity(MAX_PUSH);
             for (mut row, deleting) in deleted
@@ -102,10 +110,8 @@ impl<A: Adapter> UploadRun<A> {
                 .map(|r| (r, true))
                 .chain(dirty.into_iter().map(|r| (r, false)))
             {
-                if let Some(uid) = A::file_name(&row) {
-                    if blocked.contains(uid) || (!deleting && run.deferred.contains(uid)) {
-                        continue;
-                    }
+                if deleting && A::file_name(&row).is_some_and(|uid| blocked.contains(uid)) {
+                    continue;
                 }
                 adapter.check_run()?;
                 let mut item = Self::prepare(adapter, &mut row)?;
@@ -194,11 +200,11 @@ impl<A: Adapter> UploadRun<A> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[derive(Clone, Default)]
-    struct Row {
+    pub(crate) struct Row {
         id: usize,
         uid: Option<String>,
         version: usize,
@@ -207,7 +213,7 @@ mod tests {
     }
 
     #[derive(Clone)]
-    struct Item {
+    pub(crate) struct Item {
         uid: String,
         payload: String,
         etag: String,
@@ -226,22 +232,23 @@ mod tests {
     type TestResult<T> = Result<T, &'static str>;
 
     #[derive(Default)]
-    struct Store {
+    pub(crate) struct Store {
         rows: Vec<Row>,
         creates: usize,
         pending: HashMap<String, Item>,
         cached: HashMap<String, Item>,
         server: HashMap<String, String>,
-        fail: Option<&'static str>,
+        pub(crate) fail: Option<&'static str>,
         batches: Vec<Vec<String>>,
         limits: Vec<usize>,
         prepared: usize,
-        edit_during_batch: bool,
+        pub(crate) edit_during_batch: bool,
+        prepared_ids: Vec<usize>,
         acknowledged: Vec<usize>,
     }
 
     impl Store {
-        fn new(count: usize) -> Self {
+        pub(crate) fn new(count: usize) -> Self {
             Self {
                 rows: (0..count)
                     .map(|id| Row {
@@ -297,6 +304,12 @@ mod tests {
                 .take(limit)
                 .cloned()
                 .collect())
+        }
+
+        fn prepare_dirty(&mut self, rows: &mut [Row]) -> TestResult<()> {
+            self.check("invite")?;
+            self.prepared_ids.extend(rows.iter().map(|row| row.id));
+            Ok(())
         }
 
         fn file_name(row: &Row) -> Option<&str> {
@@ -404,6 +417,15 @@ mod tests {
             self.check("read")?;
             Ok(self.rows[id].dirty)
         }
+    }
+
+    #[test]
+    fn invitation_failure_stops_before_creating_any_items() {
+        let mut store = Store::new(1);
+        store.fail = Some("invite");
+        assert_eq!(store.run().err(), Some("invite"));
+        assert_eq!(store.creates, 0);
+        assert!(store.batches.is_empty());
     }
 
     #[test]
@@ -525,6 +547,7 @@ mod tests {
         let blocked = HashSet::from(["blocked".to_owned(), "deleted".to_owned()]);
         let run = UploadRun::run(&mut store, &blocked).unwrap();
         assert_eq!(store.limits, [32, 62]);
+        assert_eq!(store.prepared_ids, (2..33).collect::<Vec<_>>());
         assert_eq!(store.batches.len(), 2);
         assert_eq!(store.batches[0].len(), 30);
         assert_eq!(store.batches[1], ["31"]);

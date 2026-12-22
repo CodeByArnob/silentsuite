@@ -5903,10 +5903,27 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           // Loaded before the delete, so nothing can fail between the delete and its record.
           const noteStore = entry.collectionType === 'notes' ? await import('@/app/stores/use-note-store') : null
           assertOfflineQueueAccountGuard(guard, get())
+          // A moved note's contact links follow it to its copy once the original is deleted.
+          const moveLinksToCopy = (copyLive: boolean) => {
+            if (!copyLive || entry.collectionType !== 'notes' || !entry.movedCopy || !entry.collectionUid || !entry.itemUid) return
+            noteContactLinkMoveCommitted({
+              epoch: guard.accountEpoch,
+              source: { collectionUid: entry.collectionUid, itemUid: entry.itemUid },
+              destination: { collectionUid: entry.movedCopy.collectionUid, itemUid: entry.movedCopy.itemUid },
+            })
+          }
           if (child.isDeleted) {
             // Already deleted on the server (an earlier try's delete whose response was lost, or
             // another device's): recorded as this delete would be.
+            // The server already holds the end state: a copy read that fails leaves only the links
+            // where they are. A lost connection waits for the next replay, which reads it again.
+            const copyLive = noteStore !== null && entry.movedCopy !== undefined && await movedCopyLive().catch((err) => {
+              if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
+              return false
+            })
+            assertOfflineQueueAccountGuard(guard, get())
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+            moveLinksToCopy(copyLive)
             return { remoteMutationConfirmed: true }
           }
           // Checked last, so that only the delete request itself follows the read of the copy.
@@ -5925,6 +5942,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             assertOfflineQueueAccountGuard(guard, get())
             if (reread?.isDeleted) {
               noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+              moveLinksToCopy(copyLive)
               return { remoteMutationConfirmed: true }
             }
             if (entry.collectionType === 'contacts') {
@@ -5945,6 +5963,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             // Deleted on the server at the revision it was authorized at, as a live delete
             // records: a sync that read the note before stays without it.
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
+            moveLinksToCopy(copyLive)
           }
           return { remoteMutationConfirmed: true }
         }

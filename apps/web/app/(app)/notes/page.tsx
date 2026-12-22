@@ -1955,7 +1955,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           setSelectedId(null)
         }}
         aria-label={t('backToNotes')}
-        className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+        className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >
         <ArrowLeft className="h-5 w-5" />
       </button>
@@ -2020,7 +2020,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             <Folder className="h-5 w-5" />
           </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
-              Hidden below md with a variant, because touch-target also sets display
+              Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
           {!isSidebarExpanded && (
             <button

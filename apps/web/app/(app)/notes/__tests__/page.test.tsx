@@ -2508,6 +2508,8 @@ describe('NotesPage', () => {
 
     const backSlot = () => screen.getByRole('button', { name: 'Back to notes' }).parentElement!
     expect(backSlot().className).toContain('lg:hidden')
+    // Back is drawn from md to lg here, beside Preview and the "..." menu: the same size as them.
+    expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveClass(...NOTE_CONTROL.split(' '))
     expect(listColumn().className).toContain('hidden lg:flex')
 
     act(() => {

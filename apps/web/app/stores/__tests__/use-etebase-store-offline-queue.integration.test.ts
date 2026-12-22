@@ -1717,6 +1717,21 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(server.transactions).toHaveLength(0)
     })
 
+    it('removes a pending task deletion with its list after an offline edit', async () => {
+      const { task } = await existingTask()
+      const { account, collections } = useEtebaseStore.getState()
+      const other = await account!.getCollectionManager().create('etebase.vtodo', { name: 'Other', mtime: 1 }, '')
+      useEtebaseStore.setState({ collections: { ...collections, tasks: [...collections.tasks, other] } })
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: task.listId, itemUid: task.id }, queueGuard())
+      expect(await getAll()).toMatchObject([{ type: 'delete' }])
+      fault = 'none'
+      useEtebaseStore.setState({ syncEngine: { getStatus: () => 'synced', untrackCollection: vi.fn() } as never })
+      expect(await useEtebaseStore.getState().deleteCollection('tasks', task.listId!)).toBe(true)
+      expect(await getAll()).toEqual([])
+    })
+
     it('replays the latest encrypted task after a display cache schema reset', async () => {
       const { task, serverTexts } = await existingTask()
       fault = 'offline-before-apply'

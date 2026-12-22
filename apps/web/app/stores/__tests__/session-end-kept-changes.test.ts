@@ -556,13 +556,17 @@ describe('session end without Log out (#1267)', () => {
     expect(queueWaits).toEqual([60_000])
   })
 
-  it('opens the queued task edit after a session end replaces the display key', async () => {
+  it.each(['edit', 'delete'])('opens a queued task %s after a session end replaces the display key', async action => {
     await signInWithPendingChange()
     const binding = taskEditBinding(fingerprint, 'task-2')
     const sealed = await sealQueuePayload('offline task text', binding, getAccountEpoch())
     expect(sealed).toBeTruthy()
     await enqueue({ type: 'sealed-update', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2',
       expectedEtag: 'rev-1', rev: 1, sealed: sealed! }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    if (action === 'delete') {
+      await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' },
+        { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    }
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
     expect(await useAuthStore.getState().refreshSession()).toBe(false)
     await ensureFingerprint(fingerprint, getAccountEpoch())
@@ -571,6 +575,11 @@ describe('session end without Log out (#1267)', () => {
     expect(result.restored).toBe(2)
     const task = (await getAll()).find(row => row.itemUid === 'task-2')
     expect(task?.held).toBeUndefined()
+    if (action === 'delete') {
+      expect(task).toMatchObject({ type: 'delete', expectedEtag: 'rev-1' })
+      expect(task?.sealed).toBeUndefined()
+      return
+    }
     expect(await openQueuePayload(task!.sealed!, binding, getAccountEpoch())).toMatchObject({ kind: 'opened', plaintext: 'offline task text' })
   })
 

@@ -509,8 +509,14 @@ async function compact(
       }
       if ((existing.type === 'update' || (existing.type === 'sealed-update' && existing.collectionType === 'tasks')) &&
           incoming.type === 'delete') {
-        // Replace update with delete
-        await updateEntry({ ...existing, type: 'delete', content: undefined }, guard)
+        const deletion: QueueEntry = { ...existing, type: 'delete', content: undefined }
+        // A delete keeps the server revision but no edit body. Otherwise a
+        // later sign-in tries to recover that obsolete body as a sealed delete.
+        if (existing.type === 'sealed-update') {
+          delete deletion.sealed
+          delete deletion.rev
+        }
+        await updateEntry(deletion, guard)
         return existing.id
       }
     }

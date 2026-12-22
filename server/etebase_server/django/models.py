@@ -577,7 +577,7 @@ class CalendarWakeRegistration(models.Model):
     # Every change up to this Stoken id is handled.
     checked_stoken = models.BigIntegerField()
     next_attempt_at = models.DateTimeField(default=timezone.now)
-    # Active: failed pushes in a row. Inactive: verification pushes since the last PUT.
+    # Active: rejected pushes in a row. Inactive: verification pushes tried since the last PUT.
     attempts = models.PositiveSmallIntegerField(default=0)
     last_error = models.CharField(max_length=16, blank=True, default="")
     expires_at = models.DateTimeField(db_index=True)

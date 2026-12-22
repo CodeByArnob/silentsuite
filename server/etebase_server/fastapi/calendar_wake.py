@@ -265,7 +265,10 @@ def _encrypt(content, p256dh, auth_secret, private_key=None, salt=None):
 
 
 def _sendable(now):
-    return _live(now).filter(Q(session__expiry__isnull=True) | Q(session__expiry__gt=now))
+    return _live(now).filter(
+        Q(session__expiry__isnull=True) | Q(session__expiry__gt=now),
+        Q(active=True) | Q(attempts__lt=VERIFY_ATTEMPTS),
+    )
 
 
 def _with_changes(rows, lowest, newest):
@@ -337,6 +340,10 @@ def _claim(pk):
                 return None
             budget.verify_count += 1
             budget.save(update_fields=["verify_window_started", "verify_count"])
+            # Counted before sending: a push may arrive even if its answer is lost or the process ends.
+            row.attempts += 1
+            CalendarWakeRegistration.objects.filter(pk=pk).update(attempts=row.attempts)
+    row.next_attempt_at = now + CLAIM
     return row, newest
 
 
@@ -350,33 +357,32 @@ def _outcome(status):
     return "rejected"
 
 
+def _backoff(attempts):
+    return timedelta(minutes=BACKOFF_MINUTES[min(attempts, len(BACKOFF_MINUTES)) - 1])
+
+
 def _record(row, newest, outcome):
-    # Conditional on the version: the registration may have been changed or confirmed meanwhile.
-    rows = CalendarWakeRegistration.objects.filter(pk=row.pk, version=row.version)
+    # Only if nothing changed since the claim: the phone may have confirmed or sent a new PUT.
+    rows = CalendarWakeRegistration.objects.filter(
+        pk=row.pk, version=row.version, next_attempt_at=row.next_attempt_at
+    )
     now = timezone.now()
     if outcome == "gone":
         rows.delete()
         return
-    if outcome in ("unreachable", "private_origin"):
-        # The push server's fault. The whole process pauses, so this does not count as an attempt.
-        rows.update(last_error=outcome, **({} if row.active else {"next_attempt_at": now + VERIFY_RETRY}))
-        return
-    attempts = row.attempts + 1
-    values = {"attempts": attempts, "last_error": "" if outcome == "sent" else outcome}
-    if outcome == "rejected":
-        values["next_attempt_at"] = now + timedelta(
-            minutes=BACKOFF_MINUTES[min(attempts, len(BACKOFF_MINUTES)) - 1]
-        )
-    if row.active:
-        if outcome == "sent":
-            values.update(attempts=0, checked_stoken=newest, next_attempt_at=now + WAKE_GAP)
-        elif attempts >= WAKE_ATTEMPTS:
+    values = {"last_error": "" if outcome == "sent" else outcome}
+    if not row.active:  # The attempt is already counted.
+        delay = {"sent": VERIFY_GAP, "rejected": _backoff(row.attempts)}.get(outcome, VERIFY_RETRY)
+        values["next_attempt_at"] = now + delay
+    elif outcome == "sent":
+        values.update(attempts=0, checked_stoken=newest, next_attempt_at=now + WAKE_GAP)
+    elif outcome == "rejected":
+        attempts = row.attempts + 1
+        values.update(attempts=attempts, next_attempt_at=now + _backoff(attempts))
+        if attempts >= WAKE_ATTEMPTS:
             # Give up on these changes. The phone's regular sync picks them up.
             values.update(attempts=0, checked_stoken=newest)
-    elif attempts >= VERIFY_ATTEMPTS:
-        values["next_attempt_at"] = row.expires_at  # Nothing more until the phone asks again.
-    elif outcome == "sent":
-        values["next_attempt_at"] = now + VERIFY_GAP
+    # Otherwise the push server itself failed. The process pauses, and the claim's minute stands.
     rows.update(**values)
 
 
@@ -438,7 +444,7 @@ class Checker:
     def check(self):
         """One pass. Return whether any registrations are left."""
         started = monotonic()
-        registered = _live(timezone.now()).exists()
+        registered = origin() is not None and _live(timezone.now()).exists()
         if not registered or self._cleaned is None or started - self._cleaned >= CLEANUP_SECONDS:
             cleanup()
             self._cleaned = started
@@ -491,20 +497,14 @@ class Checker:
 checker = Checker()
 
 
-def _forget_all():
-    try:
-        django_db_cleanup_decorator(cleanup)()
-    except Exception:
-        logger.error("calendar_wake=cleanup_failed")
-
-
 def start():
-    """Called at server start, on the event loop: start a thread and do nothing else here."""
-    if origin() is not None:
+    """Called at server start, on the event loop: start the thread and do nothing else here.
+
+    Also when the operator has turned the feature off. The thread then deletes what phones
+    registered before, trying again until that works, and ends.
+    """
+    if not hosted.enabled() and not settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED:
         checker.notify()
-    elif not hosted.enabled() and not settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED:
-        # The operator turned the feature off. Forget the addresses phones registered before.
-        Thread(target=_forget_all, name="calendar-wake-cleanup", daemon=True).start()
 
 
 def stop():

@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import base64
-import json
+import logging
 import os
 import secrets
+import socket
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier, Event
+from http.client import HTTPConnection
+from json import dumps, loads
+from threading import Barrier, Event, Thread, local
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import http_ece
 import pytest
+import uvicorn
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from django.db import OperationalError, connection, connections
@@ -23,7 +29,9 @@ from django.utils import timezone
 from etebase_server.django import models
 from etebase_server.django.token_auth.models import AuthToken
 
+from ..outbound_caldav import test_persistence as caldav
 from . import calendar_wake as wake
+from .conftest import AUTH_PREFIX, build_signed_response, decode_response, login_challenge, msgpack_post, perform_login
 from .mfa_service import revoke_other_sessions
 from .test_list_limits import _add_collection, _add_member, _uid
 from .test_login_email_change import make_app_client
@@ -33,6 +41,7 @@ ORIGIN = "https://push.example.org"
 PREFIX = "/api/v1/calendar-wake/"
 NONE = {"id": None, "active": False, "expiresAt": None, "lastError": None}
 Row = models.CalendarWakeRegistration
+sharing = caldav.sharing
 
 
 def _b64(value: bytes) -> str:
@@ -108,7 +117,7 @@ class Phone:
     def read(self, sent):
         endpoint, body = sent
         assert endpoint == self.endpoint
-        return json.loads(
+        return loads(
             http_ece.decrypt(body, private_key=self.private, auth_secret=self.auth, version="aes128gcm")
         )
 
@@ -225,6 +234,9 @@ def test_register_verify_and_wake(phone, push, user):
     message = phone.read(woken)
     assert message == {"v": 1, "k": "wake  ", "r": phone.id, "c": message["c"]}
     assert len(woken[1]) == len(verify[1])
+    for _, body in (verify, woken):
+        # The record size in the header. The phone's push library accepts at most 4096.
+        assert int.from_bytes(body[16:20], "big") == 4096
 
     make_due()
     change(notes)
@@ -247,6 +259,25 @@ def test_second_and_shared_calendars(phone, push, user, user_factory):
         change(collection)
         check()
         assert len(push.take()) == expected
+
+
+def test_caldav_write_sends_a_wake(phone, push, user, sharing):
+    calendar = _add_collection(user)
+    phone.activate(push, calendar)
+    headers = caldav.token(user)
+    grant = caldav.add_grant(sharing, (user, calendar, headers))["grant"]
+    grant = caldav.publish(sharing, grant, headers, full=[])
+    staged = caldav.do_stage(grant, caldav.ics(), create=True)
+    check()
+    assert not push.take()  # Nothing is in the calendar yet.
+    committed = sharing.post(
+        caldav.commit_path(grant, staged),
+        headers=headers,
+        json=caldav.guard(grant) | {"item": caldav.wire(_uid("item"))},
+    )
+    assert committed.json() == {"committed": True}
+    check()
+    assert len(push.take()) == 1
 
 
 def test_burst_sends_an_early_and_a_final_wake(phone, push, user):
@@ -337,6 +368,48 @@ def test_registration_follows_its_session(client, push, user):
     change(calendar)
     check()
     assert [endpoint for endpoint, _ in push.take()] == [kept.endpoint]
+
+
+def test_refresh_and_password_change_keep_only_the_caller(client, push, user, signing_key):
+    calendar = _add_collection(user)
+
+    def signed_in():
+        login = decode_response(
+            perform_login(client, username=user.username, signing_key=signing_key, refreshable=True)
+        )
+        phone = Phone(client, user, AuthToken.objects.get(key=login["token"]))
+        phone.activate(push, calendar)
+        return phone, login["refreshToken"]
+
+    (caller, refresh), (other, _) = signed_in(), signed_in()
+    old_key = caller.session.key
+    renewed = msgpack_post(
+        client, f"{AUTH_PREFIX}/refresh_session/", None, headers={"Authorization": f"Refresh {refresh}"}
+    )
+    assert renewed.status_code == 200
+    caller.session.refresh_from_db()
+    assert caller.session.key != old_key
+    change(calendar)
+    check()
+    assert len(push.take()) == 2
+
+    _, challenge = login_challenge(client, user.username)
+    body = build_signed_response(
+        username=user.username,
+        challenge_bytes=challenge["challenge"],
+        signing_key=signing_key,
+        action="changePassword",
+        extra={"loginPubkey": os.urandom(32), "encryptedContent": b"\x02" * 64},
+    )
+    changed = msgpack_post(
+        client, f"{AUTH_PREFIX}/change_password/", body, headers={"Authorization": f"Token {caller.session.key}"}
+    )
+    assert changed.status_code == 204
+    change(calendar)
+    make_due()
+    check()
+    assert [endpoint for endpoint, _ in push.take()] == [caller.endpoint]
+    assert other.call("GET").status_code == 401
 
 
 def test_expired_session_is_silent_until_renewed(phone, push, user):
@@ -460,7 +533,42 @@ def test_verification_pushes_are_limited_per_put(phone, push, user):
         make_due()
     check()
     assert len(push.take()) == 1
-    assert phone.row.next_attempt_at == phone.row.expires_at
+    make_due()
+    check()
+    assert not push.take()
+
+
+@pytest.mark.parametrize("answer", [
+    503, (429, 60), 403, wake.transport.PushUnavailable("unreachable"), RuntimeError("synthetic crash"),
+])
+def test_verification_pushes_without_a_good_answer_count_too(phone, push, user, answer):
+    # The push server may have delivered them all the same.
+    calendar = _add_collection(user)
+    phone.put(calendar)
+    push.answers.extend([answer] * (wake.VERIFY_ATTEMPTS + 2))
+    for _ in range(wake.VERIFY_ATTEMPTS + 2):
+        make_due()
+        try:
+            check()
+        except RuntimeError:
+            pass
+    assert len(push.take()) == wake.VERIFY_ATTEMPTS
+
+    push.answers.clear()
+    phone.put(calendar)
+    check()
+    assert phone.confirm(phone.read(push.take()[0])["c"]).status_code == 200
+
+
+def test_put_during_a_verification_push_asks_for_another(phone, push, user):
+    calendar = _add_collection(user)
+    phone.put(calendar)
+    Row.objects.update(attempts=wake.VERIFY_ATTEMPTS - 1)
+    push.during = lambda: phone.put(calendar)
+    check()
+    push.during = None
+    check()
+    assert len(push.take()) == 2
 
 
 def test_hourly_verification_limit_survives_new_registrations(client, push, user):
@@ -519,9 +627,51 @@ def test_cleanup_removes_only_unusable_rows(client, user, settings):
     assert models.CalendarWakeCollection.objects.get().collection_id == calendar.pk
     assert models.CalendarWakeUser.objects.get().pk == user.pk
 
+
+@pytest.mark.parametrize("failures", [0, 2])
+def test_turning_the_feature_off_deletes_registrations_once_the_database_works(
+    phone, push, user, settings, monkeypatch, caplog, failures
+):
+    calendar = _add_collection(user)
+    phone.activate(push, calendar)
+    change(calendar)
+    errors = [OperationalError(CANARY)] * failures
+    cleanup = wake.cleanup
+
+    def failing_at_first():
+        if errors:
+            raise errors.pop()
+        cleanup()
+
+    monkeypatch.setattr(wake, "cleanup", failing_at_first)
+    monkeypatch.setattr(wake, "ERROR_SECONDS", (0,))
+    monkeypatch.setattr(wake, "checker", wake.Checker())
     settings.ETEBASE_CALENDAR_WAKE_ORIGIN = ""
-    wake._forget_all()
+    wake.start()
+    thread = wake.checker._thread
+    if thread is not None:
+        thread.join(10)
+    assert wake.checker._thread is None and not errors
+    assert caplog.text.count("calendar_wake=database_error") == failures
+    assert CANARY not in caplog.text
     assert not Row.objects.exists()
+
+    settings.ETEBASE_CALENDAR_WAKE_ORIGIN = ORIGIN
+    assert phone.call("GET").json() == NONE
+    assert check() is False
+    assert not push.take()
+
+
+def test_hosted_server_never_starts_the_thread(settings, monkeypatch):
+    wake.start()
+    wake.checker.notify.assert_called_once_with()
+    wake.checker.notify.reset_mock()
+    settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = True
+    wake.start()
+    settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = False
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "https://plan.example.org")
+    wake.start()
+    wake.checker.notify.assert_not_called()
 
 
 def test_expired_registration_starts_over(phone, push, user):
@@ -825,7 +975,23 @@ def test_stop_ends_the_thread(monkeypatch):
     assert not checker._thread.is_alive()
 
 
-# PostgreSQL: separate connections
+def test_stop_ends_a_failing_thread(monkeypatch):
+    checker = wake.Checker()
+    looked = Event()
+
+    def check():
+        looked.set()
+        raise OperationalError
+
+    monkeypatch.setattr(checker, "check", check)
+    checker.notify()
+    assert looked.wait(10)
+    checker.stop()
+    checker._thread.join(5)  # Less than the first retry delay.
+    assert not checker._thread.is_alive()
+
+
+# PostgreSQL: separate connections. CI runs the tests above on PostgreSQL as well.
 
 
 def _parallel(*calls):
@@ -860,20 +1026,85 @@ def test_simultaneous_first_puts_make_one_registration(phone, user):
     assert Row.objects.count() == 1
 
 
+def _wait_until_blocking():
+    """Return once another connection waits for a lock held by this one."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                )
+                """
+            )
+            if cursor.fetchone()[0]:
+                return
+        time.sleep(0.01)
+    raise AssertionError("the next request never waited for this one")
+
+
+def _overlapping(monkeypatch, order, calls):
+    """Run the calls at once. They take the user's lock in `order`, each while the next one waits."""
+    held = [Event() for _ in order]
+    step = local()
+    lock = wake._lock_user
+
+    def named(name):
+        original = getattr(wake, name)
+
+        def run(*args):
+            step.index = order.index(name)
+            return original(*args)
+
+        return run
+
+    def lock_in_turn(user_id):
+        index = step.index
+        if index:
+            assert held[index - 1].wait(10)
+        lock(user_id)
+        held[index].set()
+        if index + 1 < len(order):
+            _wait_until_blocking()
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(len(order)) as pool:
+        for name in order:
+            patch.setattr(wake, name, named(name))
+        patch.setattr(wake, "_lock_user", lock_in_turn)
+        futures = [pool.submit(calls[name]) for name in order]
+        return [future.result(60).status_code for future in futures]
+
+
 @pytest.mark.postgres_only
-def test_never_active_after_a_delete_without_a_new_verification(phone, push, user):
+@pytest.mark.parametrize("order, statuses, registered_again", [
+    (("register", "confirm", "remove"), [200, 200, 204], False),
+    (("register", "remove", "confirm"), [200, 204, 404], False),
+    (("confirm", "register", "remove"), [200, 200, 204], False),
+    (("confirm", "remove", "register"), [200, 204, 200], True),
+    (("remove", "register", "confirm"), [204, 200, 403], True),
+    (("remove", "confirm", "register"), [204, 404, 200], True),
+])
+def test_every_order_of_overlapping_requests(phone, push, user, monkeypatch, order, statuses, registered_again):
     calendar = _add_collection(user)
-    for _ in range(10):
-        models.CalendarWakeUser.objects.all().delete()
-        phone.put(calendar)
-        check()
-        challenge = phone.read(push.take()[-1])["c"]
-        nonce = bytes(phone.row.nonce)
-        _parallel(lambda: phone.put(calendar), lambda: phone.confirm(challenge), phone.delete)
-        row = Row.objects.first()
-        # DELETE removed the first row. Only a late PUT can have made another one.
-        assert row is None or (bytes(row.nonce) != nonce and not row.active)
-        phone.delete()
+    phone.put(calendar)
+    check()
+    earlier = phone.read(push.take()[0])["c"]
+    nonce = bytes(phone.row.nonce)
+    calls = {
+        "register": lambda: phone.put(calendar),
+        "confirm": lambda: phone.confirm(earlier),
+        "remove": phone.delete,
+    }
+    assert _overlapping(monkeypatch, order, calls) == statuses
+    if not registered_again:
+        assert phone.call("GET").json() == NONE
+        return
+    # Never active after a removal without a new verification.
+    assert phone.row.active is False and bytes(phone.row.nonce) != nonce
+    assert phone.confirm(earlier).status_code == 403
+    check()
+    assert phone.confirm(phone.read(push.take()[0])["c"]).json()["active"] is True
 
 
 @pytest.mark.postgres_only
@@ -929,3 +1160,81 @@ def test_upgrade_and_an_older_image_afterwards(phone, push, user, settings):
     assert not push.take()
     for model in (Row, models.CalendarWakeCollection, models.CalendarWakeUser):
         assert not model.objects.exists()
+
+
+class HttpClient:
+    """The part of TestClient that Phone uses, over a real connection."""
+
+    def __init__(self, port):
+        self.port = port
+
+    def request(self, method, path, json=None, headers=None):
+        content = None if json is None else dumps(json)
+        return self.send(method, path, content, {**headers, "Content-Type": "application/json"})
+
+    def send(self, method, path, content, headers):
+        sock = HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            sock.request(method, path, body=content, headers={**headers, "Host": "testserver"})
+            response = sock.getresponse()
+            text = response.read().decode()
+        finally:
+            sock.close()
+        return SimpleNamespace(status_code=response.status, text=text, json=lambda: loads(text))
+
+
+def _wait_for_push(push):
+    deadline = time.monotonic() + 15
+    while not push.sent and time.monotonic() < deadline:
+        time.sleep(0.02)
+    [sent] = push.take()
+    return sent
+
+
+@pytest.mark.postgres_only  # Several threads use the database at once.
+def test_running_server(client, push, user, monkeypatch, caplog):
+    """The startup hook, routes and thread in uvicorn, configured as in the image: no access log."""
+    monkeypatch.setattr(wake, "checker", wake.Checker())
+    monkeypatch.setattr(wake, "CHECK_SECONDS", 0.2)
+    monkeypatch.setattr(wake, "WAKE_GAP", timedelta(0))
+    caplog.set_level(logging.DEBUG, logger="uvicorn")
+    calendar = _add_collection(user)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        server = uvicorn.Server(uvicorn.Config(
+            client.app, access_log=False, log_config=None, log_level="debug", timeout_graceful_shutdown=3
+        ))
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert server.started
+            http = HttpClient(listener.getsockname()[1])
+            phone = Phone(http, user)
+            headers = {"Authorization": f"Token {phone.session.key}", "Content-Type": "application/json"}
+            path = f"{PREFIX}registration/{phone.id}/"
+            for response in (
+                phone.call("PUT", f"registration/{phone.id}/", {**phone.body(calendar), "endpoint": CANARY}),
+                phone.call("PUT", f"registration/{phone.id}/", {**phone.body(calendar), "p256dh": CANARY}),
+                phone.call("DELETE", f"registration/{CANARY}/"),
+                phone.confirm(CANARY),
+                http.send("PUT", path, '{"' + CANARY, headers),
+            ):
+                assert response.status_code == 422 and CANARY not in response.text
+
+            assert phone.put(calendar).status_code == 200
+            assert phone.confirm(phone.read(_wait_for_push(push))["c"]).status_code == 200
+            change(calendar)
+            assert phone.read(_wait_for_push(push))["k"] == "wake  "
+        finally:
+            server.should_exit = True
+            thread.join(15)
+            checker_thread = wake.checker._thread
+            if checker_thread is not None:
+                checker_thread.join(15)
+    assert not thread.is_alive()
+    assert checker_thread is None or not checker_thread.is_alive()
+    assert any(record.name.startswith("uvicorn") for record in caplog.records)
+    for private in (CANARY, phone.id, phone.endpoint, phone.session.key):
+        assert private not in caplog.text

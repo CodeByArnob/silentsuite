@@ -172,7 +172,8 @@ impl Listing {
             }
         };
         Some(Action::Apply {
-            may_reuse: reusable && !item.deleted,
+            // A dirty read-only contact must still be restored even at the listed revision.
+            may_reuse: reusable && !item.deleted && !local.pending,
         })
     }
 

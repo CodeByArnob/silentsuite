@@ -63,6 +63,9 @@ fn contact_echo_protection_depends_on_access_and_revision() {
         assert_eq!(normal.action(&LIVE, pending()), APPLY);
         assert_eq!(normal.action(&DELETED, echo()), APPLY);
         assert_eq!(replay.action(&LIVE, pending()), keep);
+        let retry = listing(kind, false, &["another"]);
+        assert_eq!(retry.action(&LIVE, echo()), keep);
+        assert_eq!(retry.action(&LIVE, pending()), keep);
         let deletion = if writable { None } else { APPLY };
         assert_eq!(replay.action(&DELETED, pending()), deletion);
     }

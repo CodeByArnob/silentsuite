@@ -102,9 +102,8 @@ public final class RustSyncPolicy {
         expect("retry other live, pending", writableRetrying, OTHER_BLOCKED | PENDING, KEEP_EDIT);
         expect("retry other deleted, pending", writableRetrying,
                 OTHER_BLOCKED | DELETED | PENDING, SKIP);
-        // Kotlin also requires !isDirty here. The core leaves that provider check to its caller.
         expect("read-only retry other live, pending", READ_ONLY_ADDRESS_BOOK,
-                OTHER_BLOCKED | PENDING, APPLY_MAY_REUSE);
+                OTHER_BLOCKED | PENDING, APPLY);
         expect("read-only retry other deleted, pending", READ_ONLY_ADDRESS_BOOK,
                 OTHER_BLOCKED | DELETED | PENDING, APPLY);
 

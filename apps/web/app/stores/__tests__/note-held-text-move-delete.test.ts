@@ -558,6 +558,23 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       })
     })
 
+    it('keeps the target-missing mark when text typed on that held edit is stored in its record by a page that knew no record', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      await deletedElsewhere(account, collection, item)
+      await useSyncStore.getState().replayOfflineQueue()
+      const [record] = await getAll(queueGuard())
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      const typedBase = { title: DRAFT_TITLE, content: DRAFT_BODY, revision: null }
+
+      const written = await writeHeldNoteRecord(item.uid, collection.uid, { title: DRAFT_TITLE, content: LATER_BODY }, typedBase, undefined, undefined, 'base-changed')
+
+      // The same record, updated in place: its note is gone, so it keeps reopening as refused text.
+      expect(written).toMatchObject({ id: record!.id, rev: (record!.rev as number) + 1 })
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+    })
+
     it('reopens an offline edit held as base-changed by main\'s replay', async () => {
       const { collection, item, base } = await shownNote()
       await offlineEdit(item, base)

@@ -6,8 +6,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiScrollable
-import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,10 +19,23 @@ class AgendaComparisonRuntimeTest {
             assertTrue(device.wait(Until.hasObject(By.text("Spring fair")), 10_000))
             // Includes test launch and accessibility polling. No cold-start inference.
             Log.i("AgendaComparison", "firstAccessibleMs=${SystemClock.elapsedRealtime() - start}")
-            val list = UiScrollable(UiSelector().scrollable(true))
-            assertTrue(list.scrollTextIntoView("Walk · moved to the river"))
-            assertTrue(list.scrollTextIntoView("Workshop 21"))
-            assertTrue(list.scrollTextIntoView("Spring fair"))
+            scrollTo(device, "Walk · moved to the river")
+            scrollTo(device, "Workshop 21")
+            scrollTo(device, "Spring fair", backwards = true)
         }
+    }
+
+    private fun scrollTo(device: UiDevice, title: String, backwards: Boolean = false) {
+        // Compose can omit the scroll event UiScrollable expects. Check the visible text after each swipe.
+        val bounds = requireNotNull(device.findObject(By.scrollable(true))).visibleBounds
+        val x = bounds.centerX()
+        val delta = bounds.height() / 4 * (if (backwards) -1 else 1)
+        val target = By.text(title)
+        repeat(30) {
+            if (device.hasObject(target)) return
+            assertTrue("Swipe toward $title", device.swipe(x, bounds.centerY() + delta, x, bounds.centerY() - delta, 48))
+            device.waitForIdle(500)
+        }
+        assertTrue("Expected agenda entry: $title", device.hasObject(target))
     }
 }

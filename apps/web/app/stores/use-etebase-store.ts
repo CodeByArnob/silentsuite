@@ -833,16 +833,22 @@ async function isHeldRefusedTextRecord(
   return await openHeldRefusedTextRecord(outstanding, itemUid, guard, accountEpoch) !== null
 }
 
-/** The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else. */
+/**
+ * The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else.
+ * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (the held-record
+ * writer's in-place fallback only).
+ */
 async function openHeldRefusedTextRecord(
   outstanding: QueueEntry[],
   itemUid: string,
   guard: OfflineQueueAccountGuard,
   accountEpoch: number,
+  { targetMissing = false }: { targetMissing?: boolean } = {},
 ): Promise<string | null> {
   const record = outstanding[0]
   if (outstanding.length !== 1 || !record || record.type !== 'sealed-update' || !record.sealed) return null
-  if (!isHeldTextReason(record.held) || typeof record.rev !== 'number' || record.itemUid !== itemUid) return null
+  const held = isHeldTextReason(record.held) || (targetMissing && record.held === 'target-missing')
+  if (!held || typeof record.rev !== 'number' || record.itemUid !== itemUid) return null
   const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
   if (opened.kind !== 'opened') return null
   return parseSealedNotePayload(opened.plaintext)?.v === 2 ? opened.plaintext : null
@@ -875,8 +881,11 @@ export interface ReopenedHeldNote {
   mtime: number
   /** Only the base's revision and digest are stored; its text is not. */
   base: { revision: string | null; digest: string }
-  /** Refused, or failed otherwise. */
-  reason: HeldTextReason
+  /**
+   * Refused, or failed otherwise; 'target-missing' when replay found its note or notebook gone
+   * (after a Retry, or for an offline edit): a page takes that text in as refused.
+   */
+  reason: HeldTextReason | 'target-missing'
   copy?: SealedNoteCopy
 }
 
@@ -960,15 +969,16 @@ export async function writeHeldNoteRecord(
     if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
     // The record moved on. The banner's Retry and replay holding it again change only how it is
     // held, so a record of this note that still opens to exactly what this page last wrote or
-    // opened is updated at its current revision. One that opens to anything else was written by
+    // opened is updated at its current revision, also when replay held it again as 'target-missing'
+    // (its note or notebook gone after a Retry). One that opens to anything else was written by
     // another tab of this browser since, with its own text or its own copy: it is never replaced
     // ('other-tab'). A record that is gone gets a new one below; one that still exists in any
     // other state, or cannot be compared, blocks the write.
     const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
     assertGuard()
     if (current) {
-      const opened = isHeldTextReason(current.held) && typeof current.rev === 'number'
-        ? await openHeldRefusedTextRecord([current], itemUid, guard, accountEpoch)
+      const opened = (isHeldTextReason(current.held) || current.held === 'target-missing') && typeof current.rev === 'number'
+        ? await openHeldRefusedTextRecord([current], itemUid, guard, accountEpoch, { targetMissing: true })
         : null
       assertGuard()
       if (opened === null) return 'blocked'
@@ -1072,7 +1082,8 @@ function settleKeptChangesReturn(accountEpoch: number): void {
 
 /**
  * Opens this account's held refused-text records (#1113 D1): sealed v2 note records
- * held as 'base-changed' or 'retry-exhausted'. Only records of the current account fingerprint are read,
+ * held as 'base-changed' or 'retry-exhausted', and those replay held as 'target-missing' (a
+ * Retry after the note or its notebook was deleted). Only records of the current account fingerprint are read,
  * and each opens only under its own `<fingerprint>|notes|<itemUid>` binding. Each is
  * decoded on its own; one that does not open or validate is left as it is. Resolves
  * 'not-ready' when the key is not available yet, so nothing can be known. Reads the
@@ -1098,7 +1109,8 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
   for (const entry of entries) {
     if (only && (entry.id !== only.id || (only.rev !== undefined && entry.rev !== only.rev))) continue
     if (entry.accountFingerprint !== guard.accountFingerprint) continue
-    if (entry.type !== 'sealed-update' || entry.collectionType !== 'notes' || !isHeldTextReason(entry.held)) continue
+    if (entry.type !== 'sealed-update' || entry.collectionType !== 'notes') continue
+    if (!isHeldTextReason(entry.held) && entry.held !== 'target-missing') continue
     const reason = entry.held
     if (!entry.sealed || typeof entry.rev !== 'number' || !entry.itemUid || !entry.collectionUid) continue
     const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${entry.itemUid}`, accountEpoch)

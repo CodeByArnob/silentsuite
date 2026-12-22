@@ -79,6 +79,8 @@ vi.mock('../MarkdownEditor', () => ({
 }))
 
 import NotesPage from '../page'
+import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetOwedReplayForTests, useSyncStore } from '@/app/stores/use-sync-store'
 import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
@@ -122,12 +124,14 @@ function ui() {
   return within(document.body)
 }
 
-function renderNotesPage() {
+function renderNotesPage({ withBanner = false } = {}) {
   const container = document.body.appendChild(document.createElement('div'))
   const root = harness.createRoot(container)
   act(() => {
     root.render(
       <NextIntlClientProvider locale="en" messages={messages}>
+        {/* The shared banner, as the app shell mounts it above every page. */}
+        {withBanner && <PendingSyncBanner />}
         <NotesPage />
       </NextIntlClientProvider>,
     )
@@ -257,7 +261,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
   })
 
   /** Notes A (open first) and B in one notebook, plus a second writable notebook to move to. */
-  async function twoNotesAndATarget() {
+  async function twoNotesAndATarget({ withBanner = false } = {}) {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
     const other = await account.getCollectionManager().getItemManager(collection).create({ name: OTHER_TITLE, mtime: 1 }, OTHER_BODY)
     other.encryptedItem.__markSaved()
@@ -287,7 +291,7 @@ describe('text typed before Move or Delete whose last save fails', () => {
         { id: other.uid, uid: other.uid, title: OTHER_TITLE, content: OTHER_BODY, notebookId: collection.uid, created_at: earlier, updated_at: earlier, revision: other.etag },
       ],
     } as any)
-    renderNotesPage()
+    renderNotesPage({ withBanner })
     fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
     await settle()
     await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(BASE_BODY), { timeout: 10_000 }))
@@ -393,4 +397,174 @@ describe('text typed before Move or Delete whose last save fails', () => {
     expect(await reopenableTexts()).toEqual([TYPED_BODY])
   })
 
+  describe('after a reload', () => {
+    /** The note ids the editor's real save was called for since the last reload. */
+    let sentAfterReload: string[]
+
+    /** Another device deletes the note: the server keeps a tombstone. */
+    async function deletedElsewhere(account: any, collection: any, item: any) {
+      const itemManager = account.getCollectionManager().getItemManager(collection)
+      const tombstone = item._clone()
+      await tombstone.delete()
+      await itemManager.transaction([tombstone])
+      const found = (await itemManager.list()).data.find((candidate: any) => candidate.uid === item.uid)
+      expect(found?.isDeleted).toBe(true)
+    }
+
+    /** The notebook's notes as a fresh read lists them, with the edits waiting in this browser's queue shown over them. */
+    async function listNotes(collection: any) {
+      await useEtebaseStore.getState().refreshCollection('notes', collection.uid)
+      const before = useEtebaseStore.getState().offlineReplayBlocked
+      useEtebaseStore.setState({ offlineReplayBlocked: false } as any)
+      const items = await useEtebaseStore.getState().fetchAllItems('notes', getAccountEpoch(), true)
+        .finally(() => useEtebaseStore.setState({ offlineReplayBlocked: before } as any))
+      const core = await import('@silentsuite/core')
+      return items.map((row) => ({ ...core.noteFromEtebaseItem(row.uid, row.content, row.meta, row.collectionUid), revision: row.revision }))
+    }
+
+    /**
+     * A reload: the page's own memory is gone, a fresh listing is shown and the page reopens held
+     * text from the queue. From then on the editor's saves are the real ones, observed.
+     */
+    async function reload(collection: any) {
+      while (mounted.length > 0) mounted.pop()!.unmount()
+      await settle()
+      await settleNoteTextForCount()
+      resetNoteLifecycle()
+      _resetOwedReplayForTests()
+      useNoteStore.setState({ notes: [] })
+      sentAfterReload = []
+      useNoteStore.setState({
+        updateNote: (async (id: string, patch: unknown, capture: unknown) => {
+          sentAfterReload.push(id)
+          return originalUpdateNote(id, patch as any, capture as any)
+        }) as any,
+      })
+      const rows = await listNotes(collection)
+      act(() => useNoteStore.getState().syncFromRemote(rows))
+      renderNotesPage({ withBanner: true })
+      await act(() => vi.waitFor(() => expect(useNoteStore.getState().heldTextReopen).toBe('done'), { timeout: 10_000 }))
+      await settle()
+    }
+
+    /** The text of every note the server lists, not deleted, in the notebook. */
+    async function liveTexts(account: any, collection: any) {
+      const listed = (await account.getCollectionManager().getItemManager(collection).list()).data
+      const texts: string[] = []
+      for (const candidate of listed) if (!candidate.isDeleted) texts.push(new TextDecoder().decode(await candidate.getContent()))
+      return texts
+    }
+
+    /** The note is listed in its notebook; opening it shows the typed text; Save as a copy saves that text as a new note. */
+    async function opensAndCopies(account: any, collection: any, item: any) {
+      expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+      fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+      await settle()
+      await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(TYPED_BODY), { timeout: 10_000 }))
+      expect(await liveTexts(account, collection)).not.toContain(TYPED_BODY)
+      const copyButton = () => within(ui().getByTestId('note-notice')).getByRole('button', { name: 'Save as a copy' }) as HTMLButtonElement
+      // Refused text shows its notice at once. Failed text saves once when it opens, and the notice
+      // comes when that save is refused: React renders it between checks, not inside one act.
+      await vi.waitFor(async () => {
+        await settle()
+        expect(copyButton().disabled).toBe(false)
+      }, { timeout: 15_000 })
+      fireEvent.click(copyButton())
+      await act(() => vi.waitFor(async () => expect(await liveTexts(account, collection)).toContain(TYPED_BODY), { timeout: 15_000 }))
+    }
+
+    /** Row 4's flow: Delete, then typing, then note B opens, and the delete lands while A's closing save runs. */
+    async function deleteLandsWhileClosingSaveRuns(item: any) {
+      const hold = server.holdNext((method, path) => method === 'post' && /item\/(transaction|batch)$/.test(path))
+      fireEvent.click(ui().getByRole('button', { name: 'Note actions' }))
+      fireEvent.click(within(ui().getByRole('menu', { name: 'Note actions' })).getByRole('menuitem', { name: 'Delete note…' }))
+      fireEvent.click(within(ui().getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
+      await act(() => vi.waitFor(() => expect(deletes.length).toBe(1), { timeout: 10_000 }))
+      await act(async () => { await hold.arrived })
+      fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+      await openOtherNote()
+      await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+      expect([saves[0]!.noteId, saves[0]!.content, saves[0]!.settled]).toEqual([item.uid, TYPED_BODY, false])
+      await act(async () => { hold.release(false) })
+      await act(() => vi.waitFor(() => expect(deletes[0]!.done).toBe(true), { timeout: 15_000 }))
+      await settle()
+      expect(deletes[0]!.result).toBe(true)
+    }
+
+    /** A's closing save fails: its text is held in a record in A's notebook. */
+    async function closingSaveFails(collection: any, item: any) {
+      await act(async () => { saves[0]!.fail() })
+      await settle()
+      await settleNoteTextForCount()
+      expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'retry-exhausted']])
+    }
+
+    /** Row 2's flow: A's closing save fails, A is deleted on another device, and the banner's Retry holds the record again. */
+    async function retriedAfterDeletedElsewhere(account: any, collection: any, item: any) {
+      fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+      await openOtherNote()
+      await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+      await closingSaveFails(collection, item)
+      await deletedElsewhere(account, collection, item)
+      const row = () => ui().getByText(messages.SharedSync.heldRetryExhausted).closest('div')!
+      await act(() => vi.waitFor(() => expect(row()).toBeTruthy(), { timeout: 10_000 }))
+      fireEvent.click(within(row()).getByRole('button', { name: 'Retry' }))
+      await act(() => vi.waitFor(async () => expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'target-missing']]), { timeout: 15_000 }))
+      await settle()
+    }
+
+    it('reopens the text of a note deleted here while its closing save ran, on its row, and saves it as a copy', async () => {
+      const { account, collection, item } = await twoNotesAndATarget()
+      await deleteLandsWhileClosingSaveRuns(item)
+      await closingSaveFails(collection, item)
+
+      await reload(collection)
+
+      await opensAndCopies(account, collection, item)
+    })
+
+    it('reopens the text of a note deleted on another device while its closing save ran, on its row, and saves it as a copy', async () => {
+      const { account, collection, item } = await twoNotesAndATarget()
+      fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+      await openOtherNote()
+      await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+      await deletedElsewhere(account, collection, item)
+      // A sync lists the notebook without the note while its closing save runs: the row stays.
+      const rows = await listNotes(collection)
+      expect(rows.map((row) => row.id)).not.toContain(item.uid)
+      act(() => useNoteStore.getState().syncFromRemote(rows))
+      expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+      await closingSaveFails(collection, item)
+
+      await reload(collection)
+
+      await opensAndCopies(account, collection, item)
+    })
+
+    it('reopens text that Retry held again after the note was deleted on another device, sends no save to that note, and saves it as a copy', async () => {
+      const { account, collection, item } = await twoNotesAndATarget({ withBanner: true })
+      await retriedAfterDeletedElsewhere(account, collection, item)
+
+      await reload(collection)
+
+      await opensAndCopies(account, collection, item)
+      expect(sentAfterReload).not.toContain(item.uid)
+    })
+
+    it('Discard on the banner deletes that text\'s record; the text stays in this tab, and the next reload no longer lists the note', async () => {
+      const { account, collection, item } = await twoNotesAndATarget({ withBanner: true })
+      await retriedAfterDeletedElsewhere(account, collection, item)
+      await reload(collection)
+      expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+      const row = () => ui().getByText(messages.SharedSync.heldTargetMissing).closest('div')!
+      await act(() => vi.waitFor(() => expect(row()).toBeTruthy(), { timeout: 10_000 }))
+
+      fireEvent.click(within(row()).getByRole('button', { name: 'Discard' }))
+
+      await act(() => vi.waitFor(async () => expect(await recordOf(item.uid)).toEqual([]), { timeout: 10_000 }))
+      expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(TYPED_BODY)
+      await reload(collection)
+      expect(storedNote(item.uid)).toBeUndefined()
+    })
+  })
 })

@@ -264,10 +264,12 @@ export function PendingSyncBanner() {
     }
   }
 
+  // A held note's notebook this page already knows is deleted, or the loaded list no longer shows.
+  const notebookGone = (notice: QueueNotice): boolean => notice.collectionType === 'notes' && notice.collectionUid !== undefined
+    && (isNotebookKnownDeleted(notice.collectionUid) || (notesLoaded && !notebooks.some((notebook) => notebook.uid === notice.collectionUid)))
+
   const heldText = (notice: QueueNotice): string => {
-    const notebookGone = notice.collectionType === 'notes' && notice.collectionUid !== undefined
-      && (isNotebookKnownDeleted(notice.collectionUid) || (notesLoaded && !notebooks.some((notebook) => notebook.uid === notice.collectionUid)))
-    if (notice.held === 'retry-exhausted' && notebookGone) return HELD_TEXT['target-missing']
+    if (notice.held === 'retry-exhausted' && notebookGone(notice)) return HELD_TEXT['target-missing']
     // Note text held because this account can no longer edit its notebook (its owner made it
     // read-only) is kept as 'retry-exhausted' too: the row says so, from the notebook as listed.
     // Not a notebook the offline copy lists until the server's replaces it: it lists every one at level 0.
@@ -369,13 +371,17 @@ export function PendingSyncBanner() {
                 </button>
               ) : (
                 <>
-                  <button
-                    onClick={() => void handleRetryHeld(renderGuard, notice)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    {t('retry')}
-                  </button>
+                  {/* Replay cannot send a note to a notebook that is gone: a Retry would only leave
+                      the record waiting where nothing opens it. Discard stays. */}
+                  {!notebookGone(notice) && (
+                    <button
+                      onClick={() => void handleRetryHeld(renderGuard, notice)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t('retry')}
+                    </button>
+                  )}
                   <button
                     onClick={() => void handleDiscardHeld(renderGuard, notice)}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-800 transition-colors hover:bg-red-500/20 dark:text-red-400"

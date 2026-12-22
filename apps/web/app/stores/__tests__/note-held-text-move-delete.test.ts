@@ -1,13 +1,15 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-queue'
-import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { _resetForTests as resetOfflineQueue, casStub, getAll } from '@/app/lib/offline-queue'
+import { _resetForTests as resetDataCache, openQueuePayload } from '@/app/lib/data-cache'
 
 /**
- * Text typed into a note stays reachable when the note is moved, or deleted here or on another
- * device. Store level, with the real note store, Etebase store, queue and SDK; the reference
- * server is the transport.
+ * Text typed into a note stays reachable when the note is moved, deleted here or on another
+ * device, or its held record is retried after that delete. Store level, with the real note
+ * store, Etebase store, queue and SDK; the reference server is the transport. The banner's
+ * Retry is handleRetryHeld (PendingSyncBanner.tsx): it clears the record's held mark, calls
+ * heldEditRetried and runs a replay, and the tests here do exactly those steps.
  */
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
@@ -17,11 +19,13 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 }))
 
 import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
+import { heldEditRetried, useSyncStore } from '../use-sync-store'
 import {
   beginClosingNoteSave,
   endClosingNoteSave,
   getHeldNoteDraft,
   holdNoteDraft,
+  reopenHeldNoteText,
   resetNoteLifecycle,
   settleNoteTextForCount,
   useNoteStore,
@@ -31,11 +35,13 @@ import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
 import {
   EtebaseRequest,
+  FINGERPRINT,
   ReferenceServer,
   deleteDatabase,
   installNoteAccount,
   makeSavedNote,
   queueGuard,
+  respond,
 } from './web744-sdk-fixture'
 
 vi.setConfig({ testTimeout: 20_000 })
@@ -44,6 +50,7 @@ const BASE_TITLE = 'Base title held text'
 const BASE_BODY = 'BASE BODY R0 held text'
 const DRAFT_TITLE = 'PRIVATE TITLE held text'
 const DRAFT_BODY = 'PRIVATE BODY held text'
+const LATER_BODY = 'PRIVATE BODY typed after Retry'
 const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
 const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
 
@@ -122,6 +129,13 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
     return reopened === 'not-ready' ? reopened : reopened.map((held) => held.draft.content)
   }
 
+  /** The plaintext payload of the note's only queue record. */
+  async function recordPayload(itemUid: string) {
+    const [record] = (await getAll(queueGuard())).filter((entry) => entry.itemUid === itemUid)
+    const opened = await openQueuePayload(record!.sealed as any, `${FINGERPRINT}|notes|${itemUid}`)
+    return opened.kind === 'opened' ? JSON.parse(opened.plaintext) : opened.kind
+  }
+
   /** Another device deletes the note: the server keeps a tombstone. */
   async function deletedElsewhere(account: any, collection: any, item: any) {
     const itemManager = account.getCollectionManager().getItemManager(collection)
@@ -130,6 +144,23 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
     await itemManager.transaction([tombstone])
     const found = (await itemManager.list()).data.find((candidate: any) => candidate.uid === item.uid)
     expect(found?.isDeleted).toBe(true)
+  }
+
+  /** The banner's Retry on the note's held record. */
+  async function retryHeld(itemUid: string) {
+    const [record] = (await getAll(queueGuard())).filter((entry) => entry.itemUid === itemUid)
+    const guard = queueGuard()
+    expect(await casStub(record!.id, record!.rev, { held: undefined, retryCount: 0 }, guard)).toBe(true)
+    heldEditRetried('notes', guard.accountEpoch)
+    await useSyncStore.getState().replayOfflineQueue()
+  }
+
+  /** A reload: the page's own memory is gone, the server row is listed again and held text reopens. */
+  async function reload(collection: any, item: any) {
+    await settleNoteTextForCount()
+    resetNoteLifecycle()
+    showServerRow(collection, item, BASE_BODY)
+    await reopenHeldNoteText()
   }
 
   /** Text whose save failed while the browser was online, held as the editor holds it. */
@@ -249,6 +280,69 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
 
       expect(await queueSummary()).toEqual([])
       expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
+    })
+  })
+
+  describe('Retry after the note was deleted on the server', () => {
+    /** A save of the typed text fails with a server error (no refusal): the page holds it as retry-exhausted. */
+    async function failedSave(item: any, base: HeldNoteDraft['base']) {
+      let failWrite = true
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (failWrite && String(options?.method).toLowerCase() === 'post' && url.includes('item/transaction')) {
+          failWrite = false
+          return respond(500, { detail: 'Server error held text' })
+        }
+        return server.handle(url, options)
+      }
+      const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: DRAFT_BODY }, { base })
+      EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+      holdNoteDraft(item.uid, heldText(base))
+      await settleNoteTextForCount()
+      expect(saved).toBe(false)
+    }
+
+    it('keeps held text reopenable after Retry finds the note deleted on the server and the page reloads', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await failedSave(item, base)
+      // Precondition: the record is held retry-exhausted and opens with the typed text.
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      await deletedElsewhere(account, collection, item)
+
+      await retryHeld(item.uid)
+
+      // Precondition: the record is still in the queue, held again, now as target-missing.
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      await reload(collection, item)
+      const reopened = await openHeldNoteRecords()
+      expect(reopened).not.toBe('not-ready')
+      expect((reopened as any[]).map((held) => [held.draft.content, held.reason])).toEqual([[DRAFT_BODY, 'target-missing']])
+      // The page took it in as text that is not saved to its note on its own, with Save as a copy.
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+    })
+
+    it('after that Retry, stores text typed in the same tab in the same record, and Save as a copy saves it', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await failedSave(item, base)
+      await deletedElsewhere(account, collection, item)
+      await retryHeld(item.uid)
+      const [record] = await getAll(queueGuard())
+      expect(record?.held).toBe('target-missing')
+
+      // More typing in the same tab, whose save fails too: the page holds the newer text.
+      holdNoteDraft(item.uid, heldText(base, LATER_BODY))
+      await settleNoteTextForCount()
+
+      const after = await getAll(queueGuard())
+      expect(after.map((entry) => entry.id)).toEqual([record!.id])
+      expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+      const copied = await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, collection.uid)
+      expect(copied.kind).toBe('copied')
+      const copyId = (copied as { id: string }).id
+      expect(copyId).not.toBe(item.uid)
+      const listedItems = (await account.getCollectionManager().getItemManager(collection).list()).data
+      const copy = listedItems.find((candidate: any) => candidate.uid === copyId)
+      expect(new TextDecoder().decode(await copy.getContent())).toBe(LATER_BODY)
     })
   })
 })

@@ -145,6 +145,11 @@ describe('the first Preview after the warm-up', () => {
     fireEvent.click(screen.getByRole('button', { name: /Trip plans/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
     expect(screen.queryByText('tent')).toBeNull()
+    expect(document.querySelector('[data-note-preview="pending"]')).not.toBeNull()
+    // The code arrives (the gate is opened here too, so this test does not depend on the one before it).
+    await act(async () => {
+      storeMock.previewCode.open()
+    })
     expect(await screen.findByText('tent')).toBeVisible()
   })
 })

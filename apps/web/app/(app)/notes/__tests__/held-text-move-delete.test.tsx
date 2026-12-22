@@ -108,6 +108,7 @@ const OTHER_TITLE = 'Another note held text page'
 const OTHER_BODY = 'ANOTHER NOTE BODY held text page'
 const TYPED_BODY = 'TYPED TEXT NOT ON THE SERVER held text page'
 const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
+const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
 
 /**
  * Text typed into a note before Move or Delete, whose last save then fails, stays reachable. The
@@ -396,6 +397,55 @@ describe('text typed before Move or Delete whose last save fails', () => {
     await settle()
     await settleNoteTextForCount()
     expect(await reopenableTexts()).toEqual([TYPED_BODY])
+  })
+
+  it('says why Move and Delete are refused in the open editor of a note whose latest text failed to save', async () => {
+    const { collection, item, target } = await twoNotesAndATarget()
+    /** Fails each save of the open editor as it starts, until `done`: every save of the typed text fails. */
+    const failSavesUntil = (done: () => boolean) => act(() => vi.waitFor(() => {
+      for (const save of saves) if (!save.settled) save.fail()
+      expect(done()).toBe(true)
+    }, { timeout: 15_000 }))
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    moveTo(target.uid)
+    // Precondition: Move saves the typed text first (save 1) and waits for it.
+    await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+    expect(moves).toEqual([])
+    await failSavesUntil(() => moves.length === 1 && moves[0]!.done)
+    await settle()
+    // Precondition: every save sent was of the typed text, and failed; the editor is still open on
+    // the note, shows that text, and this tab keeps it as not saved.
+    expect(saves.map((save) => [save.noteId, save.content, save.settled])).toEqual(saves.map(() => [item.uid, TYPED_BODY, true]))
+    expect(bodyBox().value).toBe(TYPED_BODY)
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(TYPED_BODY)
+    // The move is refused before anything is sent, and the toast says why.
+    expect(moves[0]!.result).toBeNull()
+    expect(server.transactions).toEqual([])
+    expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith(MOVE_REFUSED_TOAST)
+
+    toastMock.showErrorToast.mockClear()
+    const savesBeforeDelete = saves.length
+    fireEvent.click(ui().getByRole('button', { name: 'Note actions' }))
+    fireEvent.click(within(ui().getByRole('menu', { name: 'Note actions' })).getByRole('menuitem', { name: 'Delete note…' }))
+    fireEvent.click(within(ui().getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
+    await act(() => vi.waitFor(() => expect(deletes.length).toBe(1), { timeout: 10_000 }))
+    await failSavesUntil(() => deletes[0]!.done)
+    await settle()
+    // Precondition: the delete's flush sent the typed text again, and that save failed too.
+    expect(saves.length).toBeGreaterThan(savesBeforeDelete)
+    expect(saves.map((save) => [save.noteId, save.content, save.settled])).toEqual(saves.map(() => [item.uid, TYPED_BODY, true]))
+    // The delete is refused before anything is sent; the note and its text stay, and the toast says why.
+    expect(deletes[0]!.result).toBe(false)
+    expect(server.transactions).toEqual([])
+    // The queue holds only the text's own record: no move or delete of the note. (Not
+    // settleNoteTextForCount: its flush of the open editor would send the text again.)
+    await act(() => vi.waitFor(async () => {
+      expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'retry-exhausted']])
+    }, { timeout: 10_000 }))
+    expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+    expect(bodyBox().value).toBe(TYPED_BODY)
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith(DELETE_REFUSED_TOAST)
   })
 
   describe('after a reload', () => {

@@ -2440,7 +2440,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         }
         const shown = get().notes.find((n) => n.id === id)
         if (!shown) return false
-        if (editor && !noteEditorMatches(editor, shown)) return false
+        if (editor && !noteEditorMatches(editor, shown)) {
+          // An open editor that keeps text not saved yet (held after a failed save, or a closing
+          // save still running) does not show the row: nothing is sent, and the toast says why.
+          if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) showErrorToast(NOTE_DELETE_TEXT_NOT_SAVED_TOAST)
+          return false
+        }
         const period = editor?.periodGen()
         const obligated = Boolean(getNoteObligation(id))
         let revision = shown.revision
@@ -2517,10 +2522,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (!isCurrentAccountEpoch(accountEpoch)) return null
         }
         const shown = get().notes.find((n) => n.id === id)
-        if (!shown || (editor && !noteEditorMatches(editor, shown))) return null
+        if (!shown) return null
         // A closed editor's save still running, or text held after a failed save, is not saved yet:
         // nothing is read or written. That save's text, or the held text, stays with this item.
+        // Checked before the open editor is: an editor that keeps held text does not show the row.
         if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) throw new NoteMoveTextNotSavedError()
+        if (editor && !noteEditorMatches(editor, shown)) return null
         const period = editor?.periodGen()
         const obligated = Boolean(getNoteObligation(id))
         let revision = shown.revision

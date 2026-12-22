@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { NoteMarkdownPreview, warmNoteMarkdownWorker } from '../NoteMarkdownPreview'
+import { NotePreviewPending, resetNotePreviewPendingForTests } from '../NotePreviewPending'
 import { WORKER_START_LIMIT_MS } from '../note-markdown-probe'
 import type { ProbeWorkerFactory } from '../note-markdown-probe-client'
 import { manualWorkers, ManualWorker } from './probe-test-workers'
@@ -94,6 +95,7 @@ describe('warmNoteMarkdownWorker (N471, AC2)', () => {
 
 describe('the busy box placeholder bars (N471, AC6)', () => {
   beforeEach(() => {
+    resetNotePreviewPendingForTests()
     vi.useFakeTimers()
     clearNotePreviewVerdict()
   })
@@ -197,5 +199,30 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     expect(bars(late.container)).toHaveLength(3)
     late.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('carries the wait over to the box that takes the loading box\'s place, and starts fresh for a later preview', () => {
+    // The loading box, then (in the same commit) the preview's own busy box.
+    const loading = renderWithIntl(<NotePreviewPending />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(loading.container)).toHaveLength(3)
+    const next = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    loading.unmount()
+    // Already past 300 ms of waiting: the bars are there from the first frame, not 300 ms later.
+    expect(bars(next.container)).toHaveLength(3)
+
+    // The answer comes, the box goes, and a Preview opened later waits its own 300 ms.
+    next.unmount()
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    const later = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    expect(bars(later.container)).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(later.container)).toHaveLength(3)
   })
 })

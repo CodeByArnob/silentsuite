@@ -515,6 +515,7 @@ async function compact(
         if (existing.type === 'sealed-update') {
           delete deletion.sealed
           delete deletion.rev
+          delete deletion.held
         }
         await updateEntry(deletion, guard)
         return existing.id

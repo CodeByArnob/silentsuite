@@ -1996,7 +1996,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               inline text lets the label wrap under the title on narrow phones. It takes focus
               only from code, as the last place left when a row or button is gone. */}
           <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[rgb(var(--foreground))]">
-            {t('title')}
+            {!isAndroidBundle && t('title')}
             {' '}
             <span
               data-testid="notes-experimental-label"

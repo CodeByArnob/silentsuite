@@ -1617,7 +1617,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>
+          {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>}
           {contactCountKnown && (
             <span className="text-sm tabular-nums text-[rgb(var(--muted))]" data-testid="contact-total">
               {t('contactCount', { count: contacts.length })}

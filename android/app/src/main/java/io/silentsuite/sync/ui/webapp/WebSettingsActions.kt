@@ -338,6 +338,13 @@ internal class WebSettingsActions(
                         }
                     }
                 }
+                Operation.syncAll -> {
+                    // The account-wide manual path applies Android modes and native Notes ownership.
+                    if (!sync().readable || !allowed()) return unavailable()
+                    requestSync(activity, account, forceCollectionRefresh = true)
+                    systemPage?.refresh()
+                    done()
+                }
                 WebSettingsProtocol.Operation.refreshAfterInvitation -> {
                     requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
                     done()

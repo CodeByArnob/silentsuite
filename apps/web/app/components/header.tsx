@@ -6,8 +6,8 @@ import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
-import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
-import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import Link from 'next/link'
+import { openSyncOverview } from './android-tabs'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { Crown, LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -34,8 +34,6 @@ const titleKeys: Record<string, 'calendar' | 'tasks' | 'notes' | 'contacts' | 's
 
 export function Header() {
   const pathname = usePathname()
-  const domain = androidPageDomain(pathname)
-  const presentation = useAndroidPresentation()
   const t = useTranslations('Navigation')
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
@@ -106,19 +104,6 @@ export function Header() {
     }
   }
 
-  const openSyncOverview = async () => {
-    setMenuOpen(false)
-    const client = connectAndroidSettings()
-    if (!client) return showErrorToast(android('controlUnavailable'))
-    try {
-      await client.request({ operation: 'openSyncOverview', args: {} })
-    } catch {
-      showErrorToast(android('controlUnavailable'))
-    } finally {
-      client.close()
-    }
-  }
-
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     const items = menuItemsRef.current.filter(Boolean) as HTMLElement[]
     const idx = items.indexOf(document.activeElement as HTMLElement)
@@ -143,12 +128,12 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className="relative z-40 [container-type:inline-size] flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
-      {/* Mobile: show app branding since sidebar is hidden */}
+    <header className={`relative z-40 [container-type:inline-size] flex h-12 shrink-0 items-center justify-between gap-2 ${isAndroidBundle ? "" : "border-b"} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4`}>
+
       <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
+        {!isAndroidBundle && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
-        </div>
+        </div>}
         <h1 className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">
           {title}
         </h1>
@@ -168,12 +153,12 @@ export function Header() {
             <span className="hidden [@container(min-width:38rem)]:inline">{chrome('upgradePremium')}</span>
           </DesktopBrowserLink>
         )}
-        {(!domain || presentation[domain]) && <SyncIndicator />}
+        <SyncIndicator />
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />
           <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
         </div>
-        <ThemeToggle />
+        {!isAndroidBundle && <ThemeToggle />}
 
         {/* User menu */}
         <div ref={menuRef} className="relative">
@@ -205,7 +190,7 @@ export function Header() {
               {isAndroidBundle ? <button
                 type="button"
                 ref={(el) => { menuItemsRef.current[0] = el }}
-                onClick={openSyncOverview}
+                onClick={() => { setMenuOpen(false); void openSyncOverview(android('controlUnavailable')) }}
                 role="menuitem"
                 tabIndex={-1}
                 className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus:outline-none"
@@ -223,8 +208,14 @@ export function Header() {
                 <Settings className="h-4 w-4" />
                 {chrome('accountSettings')}
               </DesktopBrowserLink>}
+              {isAndroidBundle && <Link href="/settings/" role="menuitem" tabIndex={-1}
+                ref={el => { menuItemsRef.current[1] = el }}
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-11 items-center gap-2 px-3 text-sm hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))]">
+                <Settings size={16} />{t('settings')}
+              </Link>}
               <button
-                ref={(el) => { menuItemsRef.current[1] = el }}
+                ref={(el) => { menuItemsRef.current[2] = el }}
                 onClick={() => {
                   setMenuOpen(false)
                   void handleLogout()

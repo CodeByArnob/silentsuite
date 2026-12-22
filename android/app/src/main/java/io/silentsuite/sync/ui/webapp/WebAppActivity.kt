@@ -310,6 +310,9 @@ class WebAppActivity : BaseActivity() {
             saveFormData = false
         }
         val channel = try {
+            WebSystemBars.listen(view, bundle) { dark ->
+                if (webView === view) webDarkTheme = dark
+            }
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 WebSettingsChannel(view, bundle, row, currentRow = {
                     resultIsStillBound(view, bundle, row, profile)
@@ -387,10 +390,12 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
                 channel?.pageCommitted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
                 channel?.pageFinished(url)
             }
 

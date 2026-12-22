@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { AndroidShortcuts } from '../android-tabs'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
@@ -106,13 +107,13 @@ describe('BottomNav', () => {
     expect(published()).toBe('')
   })
 
-  it('shows five Android tabs with Notes pointing to its experimental control', () => {
+  it('shows four Android tabs with Notes pointing to its experimental control', () => {
     nav.android = true
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     onTestFinished(() => { vi.unstubAllEnvs() })
     const mobileNav = renderNav('/contacts/')
     expect(within(mobileNav).getAllByRole('link').map((link) => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes'])
     expect(within(mobileNav).getByRole('link', { name: 'Contacts' })).toHaveAttribute('aria-current', 'page')
     expect(mobileNav).toHaveClass('md:hidden')
   })
@@ -126,8 +127,23 @@ describe('BottomNav', () => {
     renderWithIntl(<><BottomNav /><AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
     expect(nav.replace).not.toHaveBeenCalled()
   })
+})
+
+it('opens hidden Android destinations from Settings and restores their tabs', () => {
+  vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  nav.android = true
+  const view = renderWithIntl(<><AndroidShortcuts /><BottomNav /></>)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
+  view.unmount()
+  renderWithIntl(<><AndroidShortcuts /><BottomNav /></>)
+  const bar = within(screen.getByRole('navigation'))
+  expect(bar.queryByRole('link', { name: 'Tasks' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/tasks/')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
+  expect(bar.getByRole('link', { name: 'Tasks' })).toBeVisible()
 })

@@ -6,7 +6,8 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { androidNavItems, browserDataNavItems, isAndroidNavItemActive, settingsNavItem } from './navigation-items'
+import { useAndroidTabs } from './android-tabs'
+import { browserDataNavItems, isAndroidNavItemActive, settingsNavItem } from './navigation-items'
 
 const browserItems = [...browserDataNavItems, settingsNavItem]
 
@@ -32,7 +33,8 @@ export function BottomNav() {
     }
   }, [])
 
-  const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
+  const tabs = useAndroidTabs(notesEnabled)
+  const visibleItems = isAndroidBundle ? tabs.filter(tab => tab.visible) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
 
   return (
     <nav

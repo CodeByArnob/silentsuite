@@ -119,6 +119,8 @@
   "Navigation": {
     "mainNavigation": "Hauptnavigation",
     "mobileNavigation": "Mobile Navigation",
+    "webTheme": "App-Design",
+    "showTabs": "Wähle die Tabs für die untere Leiste. Tippe auf einen Namen, um ihn zu öffnen.",
     "calendar": "Kalender",
     "tasks": "Aufgaben",
     "contacts": "Kontakte",

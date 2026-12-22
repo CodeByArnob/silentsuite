@@ -119,6 +119,8 @@
   "Navigation": {
     "mainNavigation": "Main navigation",
     "mobileNavigation": "Mobile navigation",
+    "webTheme": "App theme",
+    "showTabs": "Select the tabs to show at the bottom. Tap a name to open it.",
     "calendar": "Calendar",
     "tasks": "Tasks",
     "contacts": "Contacts",

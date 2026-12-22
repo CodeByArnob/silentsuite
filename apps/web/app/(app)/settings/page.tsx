@@ -1,5 +1,6 @@
 'use client'
 
+import { AndroidShortcuts } from '@/app/components/android-tabs'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
@@ -30,6 +31,7 @@ export default function SettingsPage() {
     <div className={`max-w-2xl space-y-4${isDesktopBundle ? '' : ' lg:hidden'}`}>
       {/* The sidebar holds the checklist from md up; phones get it here. */}
       {!isAndroidBundle && !isIOSStore && <OnboardingChecklistAt width="below-md" />}
+      {isAndroidBundle && <AndroidShortcuts />}
       <SettingsNav variant="overview" pathname="/settings" />
     </div>
   )

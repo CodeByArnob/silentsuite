@@ -39,7 +39,7 @@ internal object WebSettingsProtocol {
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
-        refreshAfterInvitation, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
+        refreshAfterInvitation, syncAll, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
@@ -128,7 +128,7 @@ internal object WebSettingsProtocol {
         }
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
+            Operation.readPresentation, Operation.syncAll, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"

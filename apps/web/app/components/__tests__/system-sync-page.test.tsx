@@ -164,3 +164,25 @@ it.each([{ type: 'contacts' }, { unexpected: true }])('refuses a mismatched snap
   expect(await screen.findByText('Sync information is unavailable.')).toBeInTheDocument()
   expect(screen.queryByText('Family')).toBeNull()
 })
+
+it('fills free space with the fifth calendar and preserves zero counts and colors', async () => {
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 320, 48))
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe() { this.callback() }
+    disconnect() {}
+  })
+  try {
+    install(command => {
+      if (command.operation !== 'readSystemSync') throw new Error()
+      const offset = command.args.offset
+      return { ...sample, total: 5, offset, collections: Array.from({ length: offset ? 1 : 4 }, (_, i) =>
+        ({ name: 'Calendar ' + (offset + i), removed: false, readOnly: false, itemCount: offset ? 0 : 7, color: '#123456' })) }
+    })
+    renderWithIntl(<AndroidSystemSync type="calendar" />)
+    const last = await screen.findByText('Calendar 4')
+    expect(last.parentElement?.querySelector('svg')).toHaveStyle({ color: '#123456' })
+    expect(screen.getByText('0')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  } finally { rect.mockRestore() }
+})

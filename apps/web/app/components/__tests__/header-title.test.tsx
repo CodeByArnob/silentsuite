@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import en from '@/messages/en.json'
 import it_ from '@/messages/it.json'
 import { Header } from '../header'
@@ -124,10 +124,13 @@ describe('Header route title', () => {
   it.each([['/tasks/', 'Tasks'], ['/contacts/', 'Contacts']])('shows %s with the bundled header actions', (path, title) => {
     nav.android = true
     nav.pathname = path
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     renderHeader('en')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title)
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
     expect(screen.queryByRole('link', { name: 'Account settings' })).toBeNull()
   })
 })

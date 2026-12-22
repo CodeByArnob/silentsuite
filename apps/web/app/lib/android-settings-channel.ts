@@ -50,6 +50,7 @@ export interface AndroidSettingsArgs {
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
   refreshAfterInvitation: NoArgs
+  syncAll: NoArgs
   openSyncOverview: NoArgs
   openAccountPicker: NoArgs
   addAccount: NoArgs
@@ -139,6 +140,8 @@ export const androidSettingsReadResults = {
     provider: z.boolean(), permissionRequired: z.boolean(),
     collections: z.array(z.object({
       name: z.string().max(240), readOnly: z.boolean(), removed: z.boolean(),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      itemCount: z.number().int().nonnegative().max(2147483647).optional(),
     }).strict()).max(4),
     total: z.number().int().nonnegative().nullable(),
     offset: z.number().int().nonnegative(),

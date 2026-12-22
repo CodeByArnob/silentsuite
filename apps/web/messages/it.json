@@ -119,6 +119,8 @@
   "Navigation": {
     "mainNavigation": "Navigazione principale",
     "mobileNavigation": "Navigazione mobile",
+    "webTheme": "Tema dell’app",
+    "showTabs": "Scegli le schede da mostrare in basso. Tocca un nome per aprire la scheda.",
     "calendar": "Calendario",
     "tasks": "Attività",
     "contacts": "Contatti",

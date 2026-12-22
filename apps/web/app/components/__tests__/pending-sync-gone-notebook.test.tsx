@@ -3,9 +3,9 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '../../../messages/en.json'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// A held note record whose notebook the banner already reports gone offers no Retry: replay
-// cannot send it there, and a Retry would only leave the record waiting where nothing opens it.
-// Discard stays. A held note record whose notebook is listed keeps Retry.
+// A note record replay already held as 'target-missing', whose notebook the banner reports gone,
+// offers no Retry: a Retry would only hold it again. Discard stays. Any other held note record keeps
+// Retry, also with its notebook gone: replay then holds it as note text that reopens after a reload.
 
 const syncState = { pendingQueueCount: 0, failedQueueCount: 0, isOnline: true, replayOfflineQueue: vi.fn(), simulateSyncCycle: vi.fn() }
 const etebaseState = {
@@ -38,7 +38,7 @@ vi.mock('@/app/lib/offline-queue', () => ({
 
 import { PendingSyncBanner } from '../PendingSyncBanner'
 
-const { heldRetryExhausted, heldTargetMissing } = messages.SharedSync
+const { heldBaseChanged, heldRetryExhausted, heldTargetMissing } = messages.SharedSync
 
 function heldRecord(collectionType: 'notes' | 'contacts', held: string, collectionUid: string) {
   return {
@@ -69,15 +69,33 @@ describe('PendingSyncBanner, held note text whose notebook is gone', () => {
     etebaseState.collections.notes = [{ uid: 'listed', accessLevel: 2 }]
   })
 
-  it('offers only Discard on a held note row whose notebook the list no longer shows', async () => {
-    queue.records = [heldRecord('notes', 'retry-exhausted', 'gone')]
+  it('offers only Discard on a note row held as target-missing whose notebook the list no longer shows', async () => {
+    queue.records = [heldRecord('notes', 'target-missing', 'gone')]
     renderWithIntl(<PendingSyncBanner />)
 
     expect(await screen.findByText(heldTargetMissing)).toBeInTheDocument()
     expect(rowButtons(heldTargetMissing)).toEqual(['Discard'])
   })
 
-  it('offers only Discard on a held note row whose notebook is known deleted, while the list still shows it', async () => {
+  it('keeps Retry on a note row whose retries ran out, whose notebook the list no longer shows', async () => {
+    queue.records = [heldRecord('notes', 'retry-exhausted', 'gone')]
+    renderWithIntl(<PendingSyncBanner />)
+
+    // The row says the notebook is gone, and a Retry lets replay hold the text as note text.
+    expect(await screen.findByText(heldTargetMissing)).toBeInTheDocument()
+    expect(rowButtons(heldTargetMissing)).toEqual(['Retry', 'Discard'])
+  })
+
+  it('keeps Retry on a note row held as base-changed whose notebook is known deleted', async () => {
+    deletedNotebooks.add('listed')
+    queue.records = [heldRecord('notes', 'base-changed', 'listed')]
+    renderWithIntl(<PendingSyncBanner />)
+
+    expect(await screen.findByText(heldBaseChanged)).toBeInTheDocument()
+    expect(rowButtons(heldBaseChanged)).toEqual(['Retry', 'Discard'])
+  })
+
+  it('offers only Discard on a note row held as target-missing whose notebook is known deleted, while the list still shows it', async () => {
     deletedNotebooks.add('listed')
     queue.records = [heldRecord('notes', 'target-missing', 'listed')]
     renderWithIntl(<PendingSyncBanner />)

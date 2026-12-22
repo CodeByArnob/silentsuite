@@ -371,9 +371,11 @@ export function PendingSyncBanner() {
                 </button>
               ) : (
                 <>
-                  {/* Replay cannot send a note to a notebook that is gone: a Retry would only leave
-                      the record waiting where nothing opens it. Discard stays. */}
-                  {!notebookGone(notice) && (
+                  {/* A note row replay already held because its note or notebook is gone, with that
+                      notebook gone: a Retry would only hold it again. Discard stays. Any other row
+                      keeps Retry: replay then holds an offline edit whose notebook is gone, also one
+                      whose retries ran out, as note text that reopens after a reload. */}
+                  {!(notebookGone(notice) && notice.held === 'target-missing') && (
                     <button
                       onClick={() => void handleRetryHeld(renderGuard, notice)}
                       className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"

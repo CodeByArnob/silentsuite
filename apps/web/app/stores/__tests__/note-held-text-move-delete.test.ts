@@ -18,13 +18,20 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
 }))
 
-import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
+import {
+  openHeldNoteRecords,
+  useEtebaseStore,
+  writeHeldNoteRecord,
+  type ReopenedHeldNote,
+  type SealedNoteCopy,
+} from '../use-etebase-store'
 import { heldEditRetried, useSyncStore } from '../use-sync-store'
 import {
   beginClosingNoteSave,
   endClosingNoteSave,
   getHeldNoteDraft,
   holdNoteDraft,
+  noteIdsWithTextOnlyInPage,
   reopenHeldNoteText,
   resetNoteLifecycle,
   settleNoteTextForCount,
@@ -469,6 +476,86 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       await reload(collection, item)
       expect(await reopenableTexts()).toEqual([LATER_BODY])
       expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+    })
+
+    describe('after another tab of this browser converted the held edit', () => {
+      const OTHER_TAB_BODY = 'PRIVATE BODY typed in another tab'
+      const typedBase = { title: DRAFT_TITLE, content: DRAFT_BODY, revision: null }
+
+      /** The offline edit replay held as base-changed, converted into note text as another tab's page start does. */
+      async function convertedElsewhere() {
+        const shown = await shownNote()
+        await offlineEdit(shown.item, shown.base)
+        await changedElsewhere(shown.account, shown.collection, shown.item)
+        await useSyncStore.getState().replayOfflineQueue()
+        const opened = await openHeldNoteRecords()
+        if (opened === 'not-ready') throw new Error('held record not opened')
+        expect(opened.map((held) => held.draft.content)).toEqual([DRAFT_BODY])
+        expect(await recordPayload(shown.item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
+        const [record] = await getAll(queueGuard())
+        return { ...shown, converted: opened[0]!, record: record! }
+      }
+
+      /** Another tab that took the record in stores its own text, or its copy, in it. */
+      async function storedByOtherTab(converted: ReopenedHeldNote, content: string, copy?: SealedNoteCopy) {
+        const recordBase = { title: '', content: '', revision: converted.base.revision, digestOnly: converted.base.digest }
+        const draft = { title: DRAFT_TITLE, content }
+        const written = await writeHeldNoteRecord(converted.itemUid, converted.collectionUid, draft, recordBase, copy, converted.ref)
+        expect(written).toMatchObject({ id: converted.ref.id, rev: converted.ref.rev + 1 })
+      }
+
+      /** More typing in this tab's open editor, which never took that record in; it holds the text as the editor does (page.tsx). */
+      async function typedInThisTab(item: any, collection: any) {
+        // As the editor words a refusal: one with no reason could not be proved (page.tsx).
+        let refusal: HeldNoteDraft['failed'] | undefined
+        const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: LATER_BODY }, {
+          base: typedBase,
+          onRefused: (reason) => { refusal = reason ?? 'unproved' },
+        })
+        expect(saved).toBe(false)
+        expect(refusal).toBeDefined()
+        holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: LATER_BODY }, base: typedBase, failed: refusal!, notebookId: collection.uid })
+        await settleNoteTextForCount()
+      }
+
+      it('stores text typed in the same editor in the note\'s record, which reopens it after a reload', async () => {
+        const { collection, item, record } = await convertedElsewhere()
+
+        await typedInThisTab(item, collection)
+
+        // The note's one record, updated in place, holds the newer text: it is not only in this page.
+        expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual([record.id])
+        expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
+        expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+        expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(false)
+        await reload(collection, item)
+        expect(await reopenableTexts()).toEqual([LATER_BODY])
+        expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+      })
+
+      it('never replaces a record that holds another tab\'s text: the text stays only in this page', async () => {
+        const { collection, item, converted } = await convertedElsewhere()
+        await storedByOtherTab(converted, OTHER_TAB_BODY)
+
+        await typedInThisTab(item, collection)
+
+        expect((await recordPayload(item.uid)).body.content).toBe(OTHER_TAB_BODY)
+        expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+        expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(true)
+        expect(await reopenableTexts()).toEqual([OTHER_TAB_BODY])
+      })
+
+      it('never replaces a record that holds another tab\'s copy of the same text: the text stays only in this page', async () => {
+        const { collection, item, converted } = await convertedElsewhere()
+        await storedByOtherTab(converted, DRAFT_BODY, { uid: 'copy-uid', item: 'AAAA', revision: 'r1', sent: ['r1'] })
+
+        await typedInThisTab(item, collection)
+
+        expect(await recordPayload(item.uid)).toMatchObject({ body: { content: DRAFT_BODY }, copy: { uid: 'copy-uid' } })
+        expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+        expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(true)
+        expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+      })
     })
 
     it('reopens an offline edit held as base-changed by main\'s replay', async () => {

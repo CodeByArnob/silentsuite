@@ -1004,6 +1004,29 @@ export async function writeHeldNoteRecord(
       return { id: current.id, rev: (current.rev as number) + 1, payload: written }
     }
   }
+  // This page knows no record, and the text was typed on queued text (no server revision): the
+  // note's one record may be that queued text, held and then converted into note text by another tab
+  // of this browser (openHeldNoteRecords) before this page's save went on as it. A record of the
+  // note's own held text that opens to exactly that text, with no prepared copy, is updated in place
+  // at the revision read, as a save replaces the queued text it was typed on, so the newer text is
+  // not left only in this page; a 'target-missing' mark stays. One that opens to any other text, or
+  // carries a copy, was stored by another tab: it is never replaced, and the insert below takes none.
+  if (!known && base.digestOnly === undefined && base.revision === null) {
+    const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    const opened = await openHeldRefusedTextRecord(outstanding, itemUid, guard, accountEpoch, { targetMissing: true })
+    assertGuard()
+    const typedOn = opened === null ? null : parseSealedNotePayload(opened)
+    const record = outstanding[0]
+    const normTitle = (name: string) => core.noteFromEtebaseItem(itemUid, '', { name }).title
+    if (typedOn?.v === 2 && !typedOn.copy && record && typeof record.rev === 'number'
+      && normTitle(typedOn.body.meta.name) === normTitle(base.title) && typedOn.body.content === base.content) {
+      const held = record.held === 'target-missing' ? 'target-missing' : reason
+      const updated = await casStub(record.id, record.rev, { sealed, held }, guard, { newNoteText: true })
+      assertGuard()
+      if (updated) return { id: record.id, rev: record.rev + 1, payload: written }
+    }
+  }
   const inserted = await insertIfNoOutstanding(
     { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held: reason },
     guard,

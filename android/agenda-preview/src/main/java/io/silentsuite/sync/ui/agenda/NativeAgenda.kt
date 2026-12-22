@@ -19,7 +19,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -27,9 +27,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.silentsuite.sync.R
+import android.content.Context
+import android.view.View
 
-internal data class AgendaRow(
+data class AgendaRow(
     val id: String,
     val date: String,
     val time: String,
@@ -37,18 +38,25 @@ internal data class AgendaRow(
     val color: Int,
 )
 
+fun agendaView(
+    context: Context, rows: List<AgendaRow>,
+    background: Int, surface: Int, outline: Int, foreground: Int, secondary: Int
+): View = ComposeView(context).apply {
+    setContent {
+        NativeAgenda(rows, Color(background), Color(surface), Color(outline), Color(foreground), Color(secondary))
+    }
+}
+
 @Composable
-internal fun NativeAgenda(rows: List<AgendaRow>) {
-    val surface = colorResource(R.color.semantic_surface)
-    val outline = colorResource(R.color.semantic_outline)
-    val foreground = colorResource(R.color.semantic_on_surface)
-    val secondary = colorResource(R.color.semantic_on_surface_variant)
+private fun NativeAgenda(
+    rows: List<AgendaRow>, background: Color, surface: Color, outline: Color, foreground: Color, secondary: Color
+) {
     val card = RoundedCornerShape(8.dp)
     val titleStyle = TextStyle(color = foreground, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     val timeStyle = TextStyle(color = secondary, fontSize = 13.sp)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(colorResource(R.color.semantic_background)),
+        modifier = Modifier.fillMaxSize().background(background),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

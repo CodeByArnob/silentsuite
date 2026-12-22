@@ -178,14 +178,24 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('has no timer left once the bars are shown', () => {
-    const { factory } = manualWorkers()
-    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+  it('leaves no timer behind when the preview closes before the bars are due, or after they show', () => {
+    const early = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS - 100)
+    })
+    early.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    // Had the bars' timer outlived the box, it would fire on an unmounted component.
     act(() => {
       vi.advanceTimersByTime(BARS_AFTER_MS)
     })
-    expect(bars(view.container)).toHaveLength(3)
-    view.unmount()
+
+    const late = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(late.container)).toHaveLength(3)
+    late.unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
 })

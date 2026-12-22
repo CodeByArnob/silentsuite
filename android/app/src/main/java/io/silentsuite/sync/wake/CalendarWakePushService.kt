@@ -39,9 +39,9 @@ class CalendarWakePushService : PushService() {
                 endpoint.pubKeySet?.auth, endpoint.temporary)) {
                 WakeEndpoint.SAVED -> CalendarWakeJob.schedule(app)
                 WakeEndpoint.IGNORED -> Unit
-                WakeEndpoint.UNKNOWN -> CalendarWake.unregister(app, instance)
+                WakeEndpoint.UNKNOWN -> CalendarWake.removeRegistration(app, instance)
                 WakeEndpoint.WRONG_SERVER -> {
-                    CalendarWake.unregister(app, instance)
+                    CalendarWake.removeRegistration(app, instance)
                     CalendarWakeJob.schedule(app)
                 }
             }
@@ -58,7 +58,7 @@ class CalendarWakePushService : PushService() {
                     ?.let { CalendarWakeRequest.submit(app, it, delivery.account.creationId) }
                 WakeDelivery.Reconcile -> CalendarWakeJob.schedule(app)
                 WakeDelivery.Ignored -> Unit
-                WakeDelivery.Unknown -> CalendarWake.unregister(app, instance)
+                WakeDelivery.Unknown -> CalendarWake.removeRegistration(app, instance)
             }
         }
     }

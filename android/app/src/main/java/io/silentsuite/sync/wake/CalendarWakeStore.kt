@@ -114,7 +114,7 @@ internal class CalendarWakeStore(
         return saved && current
     }
 
-    private fun WakeRecord.discard(next: WakeEnrollment?, phase: WakePhase, problem: WakeProblem? = null): WakeRecord {
+    private fun WakeRecord.replaceEnrollment(next: WakeEnrollment?, phase: WakePhase, problem: WakeProblem? = null): WakeRecord {
         val reached = enrollment?.sent == true
         return copy(phase = phase, enrollment = next, problem = problem, waitForSync = false,
             cleanupUntil = if (reached) clock() + CLEANUP_MS else cleanupUntil,
@@ -144,7 +144,7 @@ internal class CalendarWakeStore(
         val current = backing.read()[creationId] ?: return@synchronized null
         val enrollment = current.enrollment
         if (enrollment == null && creationId !in unsavedOff) return@synchronized null
-        val saved = save(creationId, if (enrollment == null) current else current.discard(null, WakePhase.OFF))
+        val saved = save(creationId, if (enrollment == null) current else current.replaceEnrollment(null, WakePhase.OFF))
         if (!saved) {
             unsavedOff += creationId
             revision.value++
@@ -166,7 +166,7 @@ internal class CalendarWakeStore(
             val creationId = record.account.creationId
             if (temporary) return@synchronized WakeEndpoint.IGNORED
             if (!endpointAllowed(record.origin, url)) {
-                save(creationId, record.discard(null, WakePhase.OFF, WakeProblem.WRONG_PUSH_SERVER))
+                save(creationId, record.replaceEnrollment(null, WakePhase.OFF, WakeProblem.WRONG_PUSH_SERVER))
                 return@synchronized WakeEndpoint.WRONG_SERVER
             }
             if (p256dh == null || auth == null) {
@@ -178,7 +178,7 @@ internal class CalendarWakeStore(
                 same -> record.copy(problem = record.problem.takeIf { it != WakeProblem.NO_ANSWER })
                 enrollment.endpoint == null -> record.copy(problem = null,
                     enrollment = enrollment.copy(endpoint = url, p256dh = p256dh, auth = auth))
-                else -> record.discard(enrollment.renewed().copy(endpoint = url, p256dh = p256dh, auth = auth),
+                else -> record.replaceEnrollment(enrollment.renewed().copy(endpoint = url, p256dh = p256dh, auth = auth),
                     WakePhase.ENROLLING)
             }
             if (next == record || save(creationId, next)) WakeEndpoint.SAVED else WakeEndpoint.IGNORED
@@ -192,7 +192,7 @@ internal class CalendarWakeStore(
     /** The push app dropped the subscription. Do not silently ask it again. */
     fun unregistered(instance: String): Boolean = synchronized(lock) {
         val record = byInstance(instance) ?: return@synchronized false
-        save(record.account.creationId, record.discard(null, WakePhase.OFF, WakeProblem.NO_ANSWER))
+        save(record.account.creationId, record.replaceEnrollment(null, WakePhase.OFF, WakeProblem.NO_ANSWER))
     }
 
     fun deliver(instance: String, message: WakeMessage): WakeDelivery = synchronized(lock) {
@@ -216,7 +216,7 @@ internal class CalendarWakeStore(
         val calendars = normalize(names)
         update(creationId) { record ->
             val enrollment = record.enrollment ?: return@update record
-            val kept = if (calendars.isEmpty() && enrollment.sent) record.discard(enrollment.renewed(), WakePhase.ENROLLING)
+            val kept = if (calendars.isEmpty() && enrollment.sent) record.replaceEnrollment(enrollment.renewed(), WakePhase.ENROLLING)
                 else record
             kept.copy(calendars = calendars, waitForSync = false)
         }
@@ -266,14 +266,14 @@ internal class CalendarWakeStore(
         }
 
     fun replaceId(creationId: String, id: String) =
-        updateCurrent(creationId, id) { record, enrollment -> record.discard(enrollment.renewed(), WakePhase.ENROLLING) }
+        updateCurrent(creationId, id) { record, enrollment -> record.replaceEnrollment(enrollment.renewed(), WakePhase.ENROLLING) }
 
     /** The operator changed the push server, which needs new consent. Returns the instance to drop. */
     fun wrongServer(creationId: String, id: String): String? {
         var instance: String? = null
         val saved = updateCurrent(creationId, id) { record, enrollment ->
             instance = enrollment.instance
-            record.discard(null, WakePhase.OFF, WakeProblem.WRONG_PUSH_SERVER)
+            record.replaceEnrollment(null, WakePhase.OFF, WakeProblem.WRONG_PUSH_SERVER)
         }
         return instance.takeIf { saved }
     }

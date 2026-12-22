@@ -51,8 +51,9 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             }
 
             var providerOutcome = DirectProviderAggregate.NONE
-            val calendars = calendarsToSync(account, provider, inventory)
-            for (calendar in calendars) {
+            val calendarNames = mutableListOf<String>()
+            for (calendar in calendarsToSync(account, provider, inventory)) {
+                calendar.name?.let { calendarNames += it }
                 Logger.log.info("Synchronizing calendar #" + calendar.id)
                 CalendarSyncManager(context, account, settings, extras, authority, syncResult, calendar, principal).use {
                     val outcome = it.performSync()
@@ -67,7 +68,7 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             val creationId = AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID)
             // Checked after reading the generation, so a replaced row never gets this run's calendars.
             if (creationId != null && SystemSyncPolicy.runWanted())
-                CalendarWake.afterCalendarSync(context, account, creationId, calendars.mapNotNull { it.name })
+                CalendarWake.afterCalendarSync(context, account, creationId, calendarNames)
             Logger.log.info("Calendar sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE

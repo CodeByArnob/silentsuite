@@ -178,7 +178,11 @@ class CalendarWakeRuntimeTest {
         master(true)
         assertTrue(begin(account, extras))
 
-        assertEquals(Result.APPLIED, policy.setInterval(account, generation, AccountSettings.SYNC_INTERVAL_MANUALLY))
+        // Waiting while Android still runs another type's sync, such as Tasks after the account was added.
+        val manual = policy.setInterval(account, generation, AccountSettings.SYNC_INTERVAL_MANUALLY)
+        assertTrue("$manual", manual == Result.APPLIED || manual == Result.WAITING)
+        assertFalse("manual only, from the moment it is saved", begin(account, extras))
+        awaitSystemSync("manual only to settle") { policy.reconcile(account, generation) == Result.APPLIED }
         assertFalse("manual only", begin(account, extras))
         CalendarWake.store(context).turnOff(generation)
         assertFalse(begin(account, extras))
@@ -196,6 +200,8 @@ class CalendarWakeRuntimeTest {
             SystemClock.sleep(2_000)
             assertEquals("one calendar sync at a time", 1, runs.wakes.size)
             assertTrue(first.thread.isAlive)
+            // Another adapter of the new account may have listed the collections meanwhile, which this sync could reuse.
+            runs.forgetListing()
             runs.hold = null
             finish.countDown()
             runs.awaitEnded("the first sync", first)
@@ -224,8 +230,8 @@ class CalendarWakeRuntimeTest {
             settings.setSyncWiFiOnly(false)
             assertTrue(AccountSettings.writeNotesEnabled(manager, account, true))
             val others = runs.others.size
-            runs.forgetListing()
             assertTrue("without it the same request syncs", runs.reachedServer(wake(2)))
+            assertTrue("a wake right after a sync does not reuse its older list", runs.reachedServer(wake(3)))
             assertTrue(NotesSyncCoordinator.drainForTesting(10_000))
             assertEquals("only the wake ran", others, runs.others.size)
             assertEquals("a wake syncs calendars only", emptyList<String>(), runs.notes)

@@ -96,7 +96,7 @@ internal object CalendarWake {
     fun turnOff(context: Context, creationId: String): Boolean {
         val app = context.applicationContext
         val off = store(app).turnOff(creationId) ?: return true
-        off.instance?.let { instance -> onWorker("removal") { unregister(app, instance) } }
+        off.instance?.let { instance -> onWorker("removal") { removeRegistration(app, instance) } }
         CalendarWakeJob.schedule(app)
         return off.saved
     }
@@ -110,7 +110,7 @@ internal object CalendarWake {
     }
 
     /** On the worker. */
-    fun unregister(context: Context, instance: String) {
+    fun removeRegistration(context: Context, instance: String) {
         UnifiedPush.unregister(context, instance)
         applyComponentState(context)
     }
@@ -168,7 +168,7 @@ internal object CalendarWake {
                 if (account == null) {
                     // The server deletes the registration with the session.
                     store.remove(record.account.creationId)
-                    record.enrollment?.let { unregister(app, it.instance) }
+                    record.enrollment?.let { removeRegistration(app, it.instance) }
                 } else if (record.enrollment != null && record.enrollment.endpoint == null) {
                     register(app, record.enrollment.instance)
                 }

@@ -5,6 +5,7 @@ import android.accounts.Account
 import android.content.Context
 import android.os.Bundle
 import android.provider.CalendarContract
+import io.silentsuite.sync.syncadapter.CollectionListRefresh
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.dispatchSync
@@ -28,6 +29,9 @@ internal object CalendarWakeRequest {
                 val record = admitted(context, account, creationId) ?: return@synchronized false
                 val extras = Bundle().apply { putBoolean(EXTRA_CALENDAR_WAKE, record.followUp) }
                 putSyncMainIdentity(extras, SyncStatusStore(context).identity(account, creationId))
+                // A sync within seconds of another one reuses its list of collections, which may be older than
+                // the change behind this wake. The calendar would then look unchanged and be skipped.
+                CollectionListRefresh.forgetRecentListing(account.name, creationId)
                 policy.dispatch(account, CalendarContract.AUTHORITY, extras, userInitiated = false) {
                     dispatchSync(account, CalendarContract.AUTHORITY, extras)
                 }

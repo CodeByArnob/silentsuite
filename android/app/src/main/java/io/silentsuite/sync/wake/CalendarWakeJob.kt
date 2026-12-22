@@ -153,7 +153,7 @@ internal object CalendarWakeJob {
             val account = CalendarWake.account(context, record.account) ?: continue
             val creationId = record.account.creationId
             val reconciler = CalendarWakeReconciler(store) { instance ->
-                CalendarWake.onWorker("removal") { CalendarWake.unregister(context.applicationContext, instance) }
+                CalendarWake.onWorker("removal") { CalendarWake.removeRegistration(context.applicationContext, instance) }
             }
             val outcome = runCatching {
                 CalendarWakeHttp.open(context, account, creationId) { api ->

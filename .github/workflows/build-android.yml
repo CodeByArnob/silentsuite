@@ -420,6 +420,7 @@ jobs:
           expected = {
               "providerLoadsAndCreatesTlsContext",
               "unacceptedCertificateIsRejectedByCustomTrust",
+              "interruptedWaitForTheServiceThrowsInterruptedException",
               "acceptedCertificateConnectsDespiteHostnameMismatch",
               "trustedChainWithMatchingHostnameConnects",
               "trustedChainWithOtherHostnameIsRejectedWithoutAcceptance",

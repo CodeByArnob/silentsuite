@@ -23,8 +23,8 @@ android {
         minSdkVersion 29
         targetSdkVersion 36
 
-        versionCode 44
-        versionName "0.5.27-beta"
+        versionCode 45
+        versionName "0.5.28-beta.1"
 
         buildConfigField "boolean", "customCerts", "true"
     }

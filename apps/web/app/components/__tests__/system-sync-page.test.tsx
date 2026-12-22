@@ -36,7 +36,6 @@ it('keeps the previous success distinct from an error and a new request', async 
   let snapshot = sample
   const commands = install(command => {
     if (command.operation === 'readSystemSync') return snapshot
-    if (command.operation === 'syncSystemType') snapshot = { ...sample, label: 'REQUESTED' }
     return null
   })
   renderWithIntl(<AndroidSystemSync type="calendar" />)
@@ -45,14 +44,13 @@ it('keeps the previous success distinct from an error and a new request', async 
   expect(screen.getByText('Read only')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: /All synced types/ })).toHaveAttribute('href', '/settings/android/#system-sync')
   fireEvent.click(screen.getByRole('button', { name: 'Open calendar app' }))
-  const sync = screen.getByRole('button', { name: 'Sync now' })
-  await waitFor(() => expect(sync).toBeEnabled())
-  fireEvent.click(sync)
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Open calendar app' })).toBeEnabled())
+  snapshot = { ...sample, label: 'REQUESTED' }
+  fireEvent(window, new Event('systemsyncchange'))
   expect(await screen.findByText('Sync requested')).toBeInTheDocument()
-  expect(sync).toBeDisabled()
   expect(commands.filter(c => c.operation !== 'readSystemSync')).toMatchObject([
     { operation: 'openSystemApp', args: { type: 'calendar' } },
-    { operation: 'syncSystemType', args: { type: 'calendar' } },
   ])
 })
 
@@ -64,7 +62,7 @@ it('offers permission repair and refreshes the contacts tab on return', async ()
   } : null)
   renderWithIntl(<AndroidSystemSync type="contacts" />)
   const repair = await screen.findByRole('button', { name: 'Check permissions' })
-  expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   expect(screen.getByText('Manually')).toBeInTheDocument()
   fireEvent.click(repair)
   expect(commands[1]).toMatchObject({ operation: 'openIntegrationPermissions', args: { type: 'contacts' } })
@@ -154,6 +152,7 @@ it('distinguishes a missing task provider from missing collection data', async (
   renderWithIntl(<AndroidSystemSync type="tasks" />)
   expect(await screen.findByText('Install a compatible tasks app')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Open tasks app' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   expect(screen.getByText('Device auto-sync is off')).toBeInTheDocument()
   expect(screen.getByText('No collections yet.')).toBeInTheDocument()
 })

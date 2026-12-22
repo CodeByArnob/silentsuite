@@ -142,12 +142,19 @@ copy on this device**.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
+Open the menu at the top left to switch pages or open **Settings**. Under
+**Mobile navigation**, you can hide pages from the menu and still open them
+by tapping their names in Settings.
+
+Tap the sync icon at the top right or pull down at the top of a page to
+refresh the app and request a sync for all enabled Android integrations.
+
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
 
-- **In this app and sync to Android** keeps the tab and syncs to your Android apps.
-- **Only sync to Android** shows sync status and collections in the tab.
-  From there you can sync just that type, check permissions or open the
+- **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
+- **Only sync to Android** shows sync status and collections on the page.
+  From there you can check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android

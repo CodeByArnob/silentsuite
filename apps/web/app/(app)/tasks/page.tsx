@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -1387,7 +1387,7 @@ export default function TasksPage() {
             className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
             aria-label={t('manageTaskLists')}
           >
-            <Folder className="h-5 w-5" />
+            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
           </button>
           <button
             onClick={() => setShowDialog(true)}

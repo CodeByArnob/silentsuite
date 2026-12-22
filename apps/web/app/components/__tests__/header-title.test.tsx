@@ -7,7 +7,7 @@ import { Header } from '../header'
 
 const nav = vi.hoisted(() => ({ pathname: '/tasks', android: false, plan: null as 'free' | 'premium' | null }))
 
-vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname, useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
   get isAndroidBundle() { return nav.android },
@@ -91,10 +91,10 @@ describe('Header route title', () => {
     nav.android = true
     renderHeader('en')
     expect(screen.getByRole('banner')).toHaveClass('[container-type:inline-size]')
-    expect(screen.getByText('long.address@example.test')).toHaveClass('hidden', '[@container(min-width:38rem)]:inline')
+    expect(screen.queryByText('long.address@example.test')).toBeNull()
     expect(screen.getByText(en.SharedChrome.e2eEncrypted).parentElement).toHaveClass('hidden', '[@container(min-width:38rem)]:flex')
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-    expect(screen.getByRole('menu')).toHaveTextContent('long.address@example.test')
+    expect(screen.getByRole('dialog')).toHaveTextContent('long.address@example.test')
   })
 
   it('opens the native overview only in the Android header', async () => {
@@ -109,13 +109,13 @@ describe('Header route title', () => {
     try {
       renderHeader('en')
       fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: en.AndroidSettings.openSyncOverview }))
+      fireEvent.click(screen.getByRole('button', { name: en.AndroidSettings.openSyncOverview }))
       const request = JSON.parse(port.postMessage.mock.calls[0]![0])
       expect(request).toMatchObject({ operation: 'openSyncOverview', args: {} })
       port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify({ version: 1, id: request.id, ok: true, result: null }),
       }))
-      expect(screen.queryByRole('menu')).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
     } finally {
       vi.unstubAllGlobals()
     }
@@ -129,8 +129,8 @@ describe('Header route title', () => {
     renderHeader('en')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title)
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-    expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
     expect(screen.queryByRole('link', { name: 'Account settings' })).toBeNull()
   })
 })

@@ -7,7 +7,7 @@ import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, Ext
 import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
-type Action = 'syncSystemType' | 'openSystemApp' | 'openIntegrationPermissions'
+type Action = 'openSystemApp' | 'openIntegrationPermissions'
 
 export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const t = useTranslations('SystemSync')
@@ -59,7 +59,6 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
       setActionError(null)
       try {
         await client.request({ operation: action, args: { type } })
-        if (active && action === 'syncSystemType') refresh()
       } catch (error) {
         if (active && !(error instanceof AndroidSettingsError && error.code === 'cancelled')) setActionError(action)
       } finally {
@@ -92,7 +91,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   )
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
-    onOpen={() => controls.current?.run('openSystemApp')} onSync={() => controls.current?.run('syncSystemType')}
+    onOpen={() => controls.current?.run('openSystemApp')}
     onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
 
@@ -102,9 +101,9 @@ const secondary = button + ' border border-[rgb(var(--border))] hover:bg-[rgb(va
 const muted = 'text-sm text-[rgb(var(--muted))]'
 
 /** One read-only view for a type whose data is maintained by the device. */
-export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onSync, onRepair, onMore }: {
+export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepair, onMore }: {
   data: Snapshot; busy: boolean; error: string | null; settingsHref: string
-  onOpen: () => void; onSync: () => void; onRepair: () => void; onMore: () => void
+  onOpen: () => void; onRepair: () => void; onMore: () => void
 }) {
   const t = useTranslations('SystemSync')
   const settings = useTranslations('AndroidSettings')
@@ -123,7 +122,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onSync
     const fill = () => {
       const row = button.parentElement?.querySelector('li')?.getBoundingClientRect()
       if (!row?.height) return
-      const bottom = document.querySelector('.bottom-nav-safe')?.getBoundingClientRect().top || window.innerHeight
+      const bottom = window.innerHeight
       if (button.getBoundingClientRect().top + row.height <= bottom) onMore()
     }
     const observer = new ResizeObserver(fill)
@@ -148,14 +147,11 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onSync
           {!data.master && data.label !== 'SYNC_PAUSED' && <p className={muted}>{t('status.SYNC_PAUSED')}</p>}
           {data.master && !data.automatic && data.interval > 0 && <p className={muted}>{settings('automaticSyncOff')}</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
+        {(data.provider || repair) && <div className="flex flex-wrap gap-2">
           {data.provider && <button type="button" className={button + ' bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
             disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} /></button>}
           {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
-          <button type="button" className={secondary} disabled={busy || !data.canSync || active} onClick={onSync}>
-            <RefreshCw aria-hidden size={16} />{t('syncNow')}
-          </button>
-        </div>
+        </div>}
         {error && <p role="alert" className="text-sm">{error}</p>}
         <Link href={settingsHref} className="flex min-h-11 items-center gap-2 border-t border-[rgb(var(--border))] pt-3 text-sm">
           <span className="flex-1">{settings('syncInterval')}<span className={muted + ' block'}>{t('allTypes')}</span></span>

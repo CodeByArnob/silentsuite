@@ -41,6 +41,8 @@ import {
   isOfflineError,
   isQueueStorageFailure,
   readOutstanding,
+  queueTaskEdit,
+  taskEditBinding,
   reopenAfterSessionEnd,
   hasSessionEnded,
   replaceStub,
@@ -2732,6 +2734,21 @@ function pimUid(content: string): string | null {
   return match?.[1]?.trim() || null
 }
 
+async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
+  if (!entry.sealed || !entry.collectionUid || !entry.itemUid || !entry.expectedEtag) return undefined
+  const opened = await cacheOpenQueuePayload(entry.sealed,
+    taskEditBinding(guard.accountFingerprint, entry.itemUid), guard.accountEpoch)
+  if (opened.kind !== 'opened') return undefined
+  try {
+    const body = JSON.parse(opened.plaintext)
+    if (body?.v === 1 && body.collectionUid === entry.collectionUid && body.expectedEtag === entry.expectedEtag &&
+        typeof body.content === 'string') return body.content as string
+  } catch {
+    // An unreadable edit must never fall back to the display copy.
+  }
+  return undefined
+}
+
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
   if (!entry.sealed) return entry.content
   if (!entry.tempId || !entry.collectionUid) return undefined
@@ -2776,6 +2793,10 @@ async function withQueuedEdits(
       // A refresh may already include a create whose upload response was lost.
       const eventUid = content && pimUid(content)
       if (eventUid && items.some(item => item.collectionUid === collectionUid && pimUid(item.content) === eventUid)) continue
+    } else if (entry.type === 'sealed-update' && type === 'tasks') {
+      if (entry.held) continue
+      content = await taskEditContent(entry, guard)
+      check()
     } else if (entry.type === 'sealed-update') {
       // Held text and prepared copies have their own recovery UI. Never
       // substitute the display cache for a missing or unreadable seal.
@@ -4045,6 +4066,7 @@ interface EtebaseActions {
     options?: {
       suppressErrorToast?: boolean
       persistEncryptedOfflineContent?: boolean
+      taskBase?: string
       meta?: ItemMeta
       /**
        * Owning collection for an item that is not in memory, such as one known
@@ -5629,6 +5651,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
 
+    // Keep an edit that lost its list available for Retry or Discard.
+    // Incomplete discovery alone does not establish a loss of access.
+    if (entry.type === 'sealed-update' && entry.collectionType === 'tasks' &&
+        !canWriteCollection(resolveCollection(collections, 'tasks', entry.collectionUid))) {
+      if (get().domainLoadState.tasks === 'loaded') await checkpoint({ status: 'failed' })
+      throw new ReplayNotConfirmedError('Task list is unavailable')
+    }
+
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
       assertOfflineQueueAccountGuard(guard, get())
@@ -5761,7 +5791,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!entry.itemUid) throw new ReplayNotConfirmedError('Replay requires an item UID')
       if (!entry.collectionUid) throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
       const cached = itemCache.get(entry.itemUid)
-      if (cached && !resumed) {
+      if (cached && !resumed && !(entry.collectionType === 'tasks' && entry.expectedEtag)) {
         if (itemCollectionMap.get(entry.itemUid) !== entry.collectionUid) {
           throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
         }
@@ -5777,7 +5807,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     const requireItem = async () => {
       const item = await findItem()
-      if (!item) throw new ReplayNotConfirmedError('Replay item is unavailable')
+      if (!item) {
+        // Only a complete owner listing proves absence. A failed read
+        // throws above and leaves this edit pending for the next reconnect.
+        if (entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag) {
+          assertOfflineQueueAccountGuard(guard, get())
+          await checkpoint({ status: 'failed' })
+        }
+        throw new ReplayNotConfirmedError('Replay item is unavailable')
+      }
       return item
     }
 
@@ -5789,9 +5827,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
       if (result.kind === 'conflict') {
-        // Retrying the same event revision cannot resolve a competing edit.
+        // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
-        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+        if ((entry.type === 'update' && entry.collectionType === 'calendar') ||
+            (entry.type === 'sealed-update' && entry.collectionType === 'tasks' && entry.expectedEtag)) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -5869,6 +5908,24 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         return { remoteMutationConfirmed: true }
       }
       case 'sealed-update': {
+        if (entry.collectionType === 'tasks') {
+          const content = await taskEditContent(entry, guard)
+          assertOfflineQueueAccountGuard(guard, get())
+          if (content === undefined) throw new ReplayNotConfirmedError('Task edit is unavailable')
+          const collection = requireCollection(entry.collectionUid, 'owner')
+          const item = await requireItem()
+          assertOfflineQueueAccountGuard(guard, get())
+          // A lost response or a failed snapshot retirement can leave an
+          // already applied edit queued. Only the exact body proves success.
+          const raw = await item.getContent()
+          if ((typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) === content) {
+            publishConfirmedReplayItem(item, item.uid, collection.uid)
+            return { remoteMutationConfirmed: true }
+          }
+          await update(collection, item, content)
+          assertOfflineQueueAccountGuard(guard, get())
+          return { remoteMutationConfirmed: true }
+        }
         // #744 sealed replay (§12): write the accepted text only while the
         // server still holds the editing base it was typed on; otherwise hold.
         let rev = entry.rev
@@ -6572,9 +6629,71 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return queueOfflineUpdate(type, itemUid, knownCollectionUid, content, options?.meta, options, offlineQueueGuard, accountEpoch, get)
     }
 
+    const taskGeneration = type === 'tasks' && get().offlineCopy?.generation
     try {
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
+      if (type === 'tasks' && taskGeneration) {
+        const revision = core.savedRevisionOf(item)
+        // Discovery pauses replay. Previously discovered lists retain their
+        // access level, while a cold offline copy opens task lists read-only.
+        const current = () => get().offlineCopy?.generation === taskGeneration && offlineGeneration() === taskGeneration &&
+          get().itemCache.get(itemUid) === item && get().itemCollectionMap.get(itemUid) === collection.uid &&
+          canWriteCollection(resolveCollection(get().collections, type, collection.uid))
+        if (!revision || !current()) return false
+        const beforeDispatch = () => {
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!current()) throw new AccountBoundaryChangedError()
+        }
+        const key = { collectionType: type, itemUid } as const
+        const pending = (await readOutstanding(key, offlineQueueGuard)).length > 0
+        const queue = async (): Promise<'queued' | false> => {
+          const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
+            if (pending !== !!prior) return null
+            beforeDispatch()
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+            if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
+            beforeDispatch()
+            return cacheSealQueuePayload(JSON.stringify({ v: 1, collectionUid: collection.uid, expectedEtag: revision, content }),
+              taskEditBinding(offlineQueueGuard.accountFingerprint, itemUid), accountEpoch)
+          }, current)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          return saved ? 'queued' : false
+        }
+        if (pending) return await queue()
+        if (options?.taskBase) {
+          // A poll can advance the SDK cache before the task list repaints.
+          // Compare the same model the list parsed. Imported tasks without
+          // timestamps acquire local dates each time they are parsed.
+          const raw = await item.getContent()
+          const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+          const base = core.deserializeTask(options.taskBase)
+          const remote = core.deserializeTask(source)
+          if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
+          if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
+          // A just-saved body can be byte-identical even when parsing
+          // normalizes categories or completion before the next repaint.
+          if (source !== options.taskBase && core.serializeTask(remote) !== options.taskBase) return false
+        }
+        beforeDispatch()
+        try {
+          const result = await core.updateItemIfUnchanged(account, collection, item, content, options?.meta, {
+            etagOverride: revision, beforeDispatch,
+          })
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (result.kind === 'conflict') {
+            if (!options?.suppressErrorToast) showErrorToast('This task changed. Sync and try again.')
+            return false
+          }
+          if (current()) set({ itemCache: new Map(get().itemCache).set(itemUid, result.item) })
+          return 'remote'
+        } catch (error) {
+          if (!isOfflineError(error)) throw error
+          beforeDispatch()
+          return await queue()
+        }
+      }
       // The SDK changes its argument before dispatch. Keep the saved cache
       // intact for a refused bundled task edit or a discarded calendar update.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
@@ -6606,7 +6725,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return 'remote'
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
-      if (isOfflineError(err)) {
+      if (!taskGeneration && isOfflineError(err)) {
         // The SDK mutates the working copy before sending. Replay at its saved
         // revision so a later server edit cannot be overwritten on reconnect.
         const queued = type === 'calendar' ? { ...options, admissionRevision: item.encryptedItem?.lastEtag } : options
@@ -7426,7 +7545,7 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
     // counted as omitted, so this run never replaces that type's reminder schedule (B7).
     // A copy item that fails to decrypt counts as omitted too (B7).
-    // A queued calendar or task edit keeps its text only in the encrypted display cache, so the
+    // Calendar edits and older task edits can depend on the encrypted display cache, so the
     // overlay needs that envelope's stored key. A cold document opens it read-only (no key is
     // created); an edit whose text is still missing or unreadable counts as omitted (B7).
     if (!envelopeOpened) envelopeOpened = await cacheOpenStoredEnvelope(accountFingerprint, accountEpoch)

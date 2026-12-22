@@ -241,4 +241,18 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     })
     expect(bars(next.container)).toHaveLength(3)
   })
+
+  it('carries the wait over when the old box is cleaned up before the new one mounts, as React does in one commit', () => {
+    const loading = renderWithIntl(<NotePreviewPending />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS - 100)
+    })
+    loading.unmount()
+    const next = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    expect(bars(next.container)).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(bars(next.container)).toHaveLength(3)
+  })
 })

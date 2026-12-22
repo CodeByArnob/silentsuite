@@ -2047,6 +2047,20 @@ class NoteMetaUnreadableError extends NoteMoveRefusedError {
   }
 }
 
+/**
+ * The note's latest text is not saved: the save of an editor that closed still runs, or the text
+ * is held after a failed save. A move would delete the item that text is saved or held against.
+ */
+class NoteMoveTextNotSavedError extends NoteMoveRefusedError {
+  constructor() {
+    super(
+      'NoteMoveTextNotSavedError',
+      'Note text is not saved yet',
+      'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.',
+    )
+  }
+}
+
 /** The cached source item is not saved at the revision the move removes. */
 class NoteMoveSourceChangedError extends NoteMoveRefusedError {
   constructor() {
@@ -2472,6 +2486,9 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         }
         const shown = get().notes.find((n) => n.id === id)
         if (!shown || (editor && !noteEditorMatches(editor, shown))) return null
+        // A closed editor's save still running, or text held after a failed save, is not saved yet:
+        // nothing is read or written. That save's text, or the held text, stays with this item.
+        if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) throw new NoteMoveTextNotSavedError()
         const period = editor?.periodGen()
         const obligated = Boolean(getNoteObligation(id))
         let revision = shown.revision

@@ -1,0 +1,343 @@
+// @vitest-environment node
+import { act, fireEvent, within } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import type { ReactNode } from 'react'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import messages from '@/messages/en.json'
+
+/**
+ * Node's realm for bytes, encoders and crypto, as the pinned SDK and libsodium
+ * require; a real jsdom supplies only the DOM names Node lacks. The shared setup
+ * file loads react-dom before this file runs, and react-dom decides at load
+ * whether a DOM exists, so a fresh react-dom client is loaded once the DOM is up.
+ * The same harness as web744-note-editor.test.tsx and failed-online-save.test.tsx.
+ */
+const harness = vi.hoisted(() => {
+  const nodeProcess = (globalThis as any).process
+  const { createRequire } = nodeProcess.getBuiltinModule('node:module')
+  const path = nodeProcess.getBuiltinModule('node:path')
+  const requireWeb = createRequire(path.resolve(__dirname, '../../../../package.json'))
+  // IndexedDB belongs to Node's global, as in the node-environment store tests; with a
+  // window present the auto installer would put it on the window instead.
+  requireWeb('fake-indexeddb/auto')
+  const { JSDOM } = requireWeb('jsdom')
+  const jsdom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = jsdom.window
+  const replaced: [string, PropertyDescriptor | undefined][] = []
+  const install = (name: string, value: unknown) => {
+    replaced.push([name, Object.getOwnPropertyDescriptor(globalThis, name)])
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  install('window', window)
+  for (const name of Object.getOwnPropertyNames(window)) {
+    // DOM names only: never anything Node already provides.
+    if (name in globalThis) continue
+    const value = window[name]
+    install(name, typeof value === 'function' && !/^[A-Z]/.test(name) ? value.bind(window) : value)
+  }
+  // The browser says it is online throughout: only the server cannot be reached.
+  const navigatorOnLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')
+  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+  for (const id of Object.keys(requireWeb.cache)) {
+    if (/[\\/]react-dom[\\/](client\.js|cjs[\\/]react-dom-client\.)/.test(id)) delete requireWeb.cache[id]
+  }
+  const client = requireWeb('react-dom/client')
+  return {
+    window,
+    createRoot: client.createRoot as (container: Element) => { render: (node: ReactNode) => void; unmount: () => void },
+    restore() {
+      for (const [name, descriptor] of replaced.reverse()) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else delete (globalThis as any)[name]
+      }
+      if (navigatorOnLine) Object.defineProperty(globalThis.navigator, 'onLine', navigatorOnLine)
+      else delete (globalThis.navigator as any).onLine
+      window.close()
+    },
+  }
+})
+
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => toastMock)
+vi.mock('@/app/stores/use-label-suggestions-store', () => ({
+  useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn(), reset: vi.fn() }) },
+}))
+// Only external UI widgets are replaced; the editor, stores, core and SDK are real.
+vi.mock('@/app/components/PullToRefresh', () => ({
+  PullToRefresh: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+vi.mock('@/app/components/MobileCollectionSheet', () => ({
+  MobileCollectionSheet: () => null,
+}))
+vi.mock('react-markdown', () => ({
+  default: ({ children }: { children: string }) => <div>{children}</div>,
+}))
+vi.mock('../MarkdownEditor', () => ({
+  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (value: string) => void; ariaLabel: string; readOnly?: boolean }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
+  ),
+}))
+
+import NotesPage from '../page'
+import { _resetOwedReplayForTests, useSyncStore } from '@/app/stores/use-sync-store'
+import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-queue'
+import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { _resetDeletedNotebooksForTests, openHeldNoteRecords, useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { getHeldNoteDraft, resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '@/app/stores/use-note-store'
+import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useSidebarStore } from '@/app/stores/use-sidebar-store'
+import { useExperimentalStore } from '@/app/stores/use-experimental-store'
+import {
+  EtebaseRequest,
+  FINGERPRINT,
+  ReferenceServer,
+  deleteDatabase,
+  installNoteAccount,
+  makeSavedNote,
+  queueGuard,
+} from '@/app/stores/__tests__/web744-sdk-fixture'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const BASE_TITLE = 'Base title held text page'
+const BASE_BODY = 'BASE BODY R0 held text page'
+const OTHER_TITLE = 'Another note held text page'
+const OTHER_BODY = 'ANOTHER NOTE BODY held text page'
+const TYPED_BODY = 'TYPED TEXT NOT ON THE SERVER held text page'
+const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
+
+/**
+ * Text typed into a note before Move, whose last save then fails, stays reachable. The page, the
+ * note store, the Etebase store, the queue and the SDK are real; the reference server is the
+ * transport. The one controlled delay: `updateNote` of the note store is wrapped, so each editor
+ * save is a deferred promise the test resolves false at the moment the case needs (a failed save at
+ * a chosen time). Everything else, including moveNote and the held-record write, is real.
+ */
+
+const mounted: { unmount: () => void }[] = []
+
+function ui() {
+  return within(document.body)
+}
+
+function renderNotesPage() {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = harness.createRoot(container)
+  act(() => {
+    root.render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <NotesPage />
+      </NextIntlClientProvider>,
+    )
+  })
+  let unmounted = false
+  const view = {
+    unmount: () => {
+      if (unmounted) return
+      unmounted = true
+      act(() => root.unmount())
+      container.remove()
+    },
+  }
+  mounted.push(view)
+  return view
+}
+
+/** Lets the real editor chain, SDK crypto and IndexedDB work finish. */
+async function settle() {
+  await act(async () => {
+    for (let i = 0; i < 30; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+}
+
+const titleBox = () => ui().getByRole('textbox', { name: 'Note title' }) as HTMLInputElement
+const bodyBox = () => ui().getByRole('textbox', { name: 'Note body' }) as HTMLTextAreaElement
+const notebookPicker = () => ui().getByRole('combobox', { name: 'Notebook' }) as HTMLSelectElement
+const storedNote = (uid: string): any => useNoteStore.getState().notes.find((note) => note.id === uid)
+
+/** Chooses the notebook and presses Move: choosing alone moves nothing. */
+function moveTo(notebookId: string) {
+  fireEvent.change(notebookPicker(), { target: { value: notebookId } })
+  fireEvent.click(ui().getByRole('button', { name: 'Move' }))
+}
+
+/** The held note texts the queue gives back after a reload: what a restarted page reopens. */
+async function reopenableTexts() {
+  const reopened = await openHeldNoteRecords()
+  return reopened === 'not-ready' ? reopened : reopened.map((held) => held.draft.content)
+}
+
+interface PendingSave {
+  noteId: string
+  content: string
+  settled: boolean
+  /** Resolves the editor's save as not saved (a failed save, no refusal). */
+  fail: () => void
+}
+
+describe('text typed before Move or Delete whose last save fails', () => {
+  const originalRequest = EtebaseRequest.default
+  const originalUpdateNote = useNoteStore.getState().updateNote
+  const originalMoveNote = useNoteStore.getState().moveNote
+  let server: ReferenceServer
+  let stopSync: () => void
+  let saves: PendingSave[]
+  let moves: { id: string; to: string; result?: string | null; done: boolean }[]
+
+  beforeEach(async () => {
+    await resetOfflineQueue()
+    await resetDataCache()
+    await deleteDatabase('silentsuite-offline-queue')
+    await deleteDatabase('silentsuite-data-cache')
+    resetNoteLifecycle()
+    toastMock.showErrorToast.mockReset()
+    _resetOwedReplayForTests()
+    server = new ReferenceServer()
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    useAuthStore.setState({ canWrite: () => true } as any)
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: [FINGERPRINT] } as any)
+    useSidebarStore.setState({ isExpanded: true } as any)
+    useSyncStore.setState({ isOnline: true })
+    stopSync = useSyncStore.getState().initializeSync()
+    saves = []
+    moves = []
+    // The controlled delay: every editor save waits for the test and then reports "not saved".
+    useNoteStore.setState({
+      updateNote: (async (id: string, draft: { title: string; content: string }) => {
+        const pending = { noteId: id, content: draft.content, settled: false } as PendingSave
+        saves.push(pending)
+        return new Promise<boolean>((resolve) => {
+          pending.fail = () => {
+            pending.settled = true
+            resolve(false)
+          }
+        })
+      }) as any,
+      // Real moveNote, only observed.
+      moveNote: (async (id: string, to: string) => {
+        const record: (typeof moves)[number] = { id, to, done: false }
+        moves.push(record)
+        const result = await originalMoveNote(id, to)
+        record.result = result
+        record.done = true
+        return result
+      }) as any,
+    })
+  })
+
+  afterEach(async () => {
+    for (const save of saves) if (!save.settled) save.fail()
+    while (mounted.length > 0) mounted.pop()!.unmount()
+    stopSync()
+    await settle()
+    useNoteStore.setState({ updateNote: originalUpdateNote, moveNote: originalMoveNote })
+    await _resetDeletedNotebooksForTests()
+    EtebaseRequest.default = originalRequest
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useNoteStore.setState({ notes: [] })
+    _resetOwedReplayForTests()
+  })
+
+  afterAll(() => {
+    harness.restore()
+  })
+
+  /** Notes A (open first) and B in one notebook, plus a second writable notebook to move to. */
+  async function twoNotesAndATarget() {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    const other = await account.getCollectionManager().getItemManager(collection).create({ name: OTHER_TITLE, mtime: 1 }, OTHER_BODY)
+    other.encryptedItem.__markSaved()
+    server.seed(collection, [item, other])
+    installNoteAccount(account, collection, item)
+    const target = await account.getCollectionManager().create('etebase.md.note', { name: 'Target held text', mtime: 1 }, '')
+    target.encryptedCollection.__markSaved()
+    server.seed(target, [])
+    useEtebaseStore.setState((state) => ({
+      itemCache: new Map([...state.itemCache, [other.uid, other]]),
+      itemTypeMap: new Map([...state.itemTypeMap, [other.uid, 'notes']]),
+      itemCollectionMap: new Map([...state.itemCollectionMap, [other.uid, collection.uid]]),
+      collections: { ...state.collections, notes: [...state.collections.notes, target] },
+    }) as any)
+    useNotebookStore.setState({
+      lists: [
+        { id: collection.uid, name: 'Notebook held text', color: '#fff', visible: true, accessLevel: 2 },
+        { id: target.uid, name: 'Target held text', color: '#fff', visible: true, accessLevel: 2 },
+      ],
+      activeListId: 'all',
+    } as any)
+    const at = new Date(1000)
+    const earlier = new Date(500)
+    useNoteStore.setState({
+      notes: [
+        { id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: item.etag },
+        { id: other.uid, uid: other.uid, title: OTHER_TITLE, content: OTHER_BODY, notebookId: collection.uid, created_at: earlier, updated_at: earlier, revision: other.etag },
+      ],
+    } as any)
+    renderNotesPage()
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+    await settle()
+    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(BASE_BODY), { timeout: 10_000 }))
+    return { account, collection, item, other, target }
+  }
+
+  async function openOtherNote() {
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(OTHER_TITLE) }))
+    await act(() => vi.waitFor(() => expect(titleBox().value).toBe(OTHER_TITLE), { timeout: 10_000 }))
+  }
+
+  /** The queue record of the note's text: its notebook and how it is held. */
+  async function recordOf(uid: string) {
+    return (await getAll(queueGuard())).filter((entry) => entry.itemUid === uid).map((entry) => [entry.type, entry.collectionUid, entry.held])
+  }
+
+  it('refuses Move once the editor closed while its save ran, and keeps the text of that last save when it fails', async () => {
+    const { collection, item, target } = await twoNotesAndATarget()
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    expect(bodyBox().value).toBe(TYPED_BODY)
+    moveTo(target.uid)
+    // Precondition: Move saves the draft first (save 1) and waits for it; no move yet.
+    await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+    expect([saves[0]!.noteId, saves[0]!.content]).toEqual([item.uid, TYPED_BODY])
+    expect(moves).toEqual([])
+    // Precondition: the list stays open during the save, and the user opens note B.
+    await openOtherNote()
+    // The closing flush of A's editor queued save 2 behind save 1: not started yet.
+    expect(saves.length).toBe(1)
+    // Save 1 fails.
+    await act(async () => { saves[0]!.fail() })
+    // Precondition: moveNote ran; save 2 (the closing save of the same text) is still pending.
+    await act(() => vi.waitFor(() => expect(moves.length === 1 && moves[0]!.done).toBe(true), { timeout: 15_000 }))
+    await settle()
+    expect(saves.length).toBe(2)
+    expect([saves[1]!.noteId, saves[1]!.content, saves[1]!.settled]).toEqual([item.uid, TYPED_BODY, false])
+    expect(titleBox().value).toBe(OTHER_TITLE)
+    // The move is refused, nothing moved, and the toast says why.
+    expect(moves[0]!.result).toBeNull()
+    expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+    expect(useNoteStore.getState().notes.map((note) => note.notebookId)).not.toContain(target.uid)
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith(MOVE_REFUSED_TOAST)
+    // Save 2 fails now.
+    await act(async () => { saves[1]!.fail() })
+    await settle()
+    await settleNoteTextForCount()
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(TYPED_BODY)
+    // A held queue record in the note's notebook has the text, so a reload reopens it.
+    expect(await recordOf(item.uid)).toEqual([['sealed-update', collection.uid, 'retry-exhausted']])
+    expect(await reopenableTexts()).toEqual([TYPED_BODY])
+  })
+
+  it('control: the same closing save failing with the row still listed leaves a held record', async () => {
+    const { item } = await twoNotesAndATarget()
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    await openOtherNote()
+    await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+    expect(storedNote(item.uid)).toBeDefined()
+    await act(async () => { saves[0]!.fail() })
+    await settle()
+    await settleNoteTextForCount()
+    expect(await reopenableTexts()).toEqual([TYPED_BODY])
+  })
+
+})

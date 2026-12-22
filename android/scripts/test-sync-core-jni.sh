@@ -34,3 +34,32 @@ build_android x86_64 x86_64-linux-android x86_64-linux-android21-clang
 
 (cd "$work" && zip -qr comparison.zip jni)
 python3 scripts/verify-native-16kb.py --require-lib "$lib" --require-android-ndk-major "$lib=28" "$work/comparison.zip"
+
+# Package the arm64 library and the classes checked above as a test-only APK for a phone
+# (sync-core/jni/policytest/README.md). The signing key is throwaway: it is deleted with $work.
+tools="${ANDROID_HOME:?}/build-tools/36.0.0"
+android_jar="$ANDROID_HOME/platforms/android-36/android.jar"
+policytest=sync-core/jni/policytest
+stage="$work/policytest"
+apk_dir="$RUNNER_TEMP/sync-policy-test-only"
+apk="$apk_dir/sync-policy-test-only-arm64.apk"
+mkdir -p "$stage/classes" "$stage/lib/arm64-v8a"
+mkdir "$apk_dir"
+
+javac -cp "$work:$android_jar" -d "$stage/classes" "$policytest/SyncPolicyInstrumentation.java"
+"$tools/d8" --min-api 29 --lib "$android_jar" --output "$stage" \
+    "$work/io/silentsuite/sync/syncadapter/RustSyncPolicy.class" \
+    "$stage/classes/io/silentsuite/sync/policytest/SyncPolicyInstrumentation.class"
+"$tools/aapt2" link --manifest "$policytest/AndroidManifest.xml" -I "$android_jar" -o "$stage/unaligned.apk"
+cp "$work/jni/arm64-v8a/$lib" "$stage/lib/arm64-v8a/"
+# extractNativeLibs=false: Android maps the library from the APK, so store it uncompressed and 16 KB aligned.
+(cd "$stage" && zip -qX unaligned.apk classes.dex && zip -qX0 unaligned.apk "lib/arm64-v8a/$lib")
+"$tools/zipalign" -P 16 4 "$stage/unaligned.apk" "$stage/aligned.apk"
+
+keytool -genkeypair -keystore "$stage/throwaway.p12" -storetype PKCS12 -storepass throwaway \
+    -alias throwaway -keyalg RSA -keysize 2048 -dname "CN=Sync policy test only"
+"$tools/apksigner" sign --ks "$stage/throwaway.p12" --ks-pass pass:throwaway \
+    --v4-signing-enabled false --out "$apk" "$stage/aligned.apk"
+"$tools/apksigner" verify "$apk"
+"$tools/zipalign" -c -P 16 4 "$apk"
+sha256sum "$apk"

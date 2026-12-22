@@ -41,6 +41,11 @@ export const useToastStore = create<ToastState & ToastActions>((set) => ({
   },
 }))
 
+/** Clear every toast: one account's messages are never shown to the next. */
+export function clearToasts() {
+  useToastStore.setState({ toasts: [] })
+}
+
 /** Show an error toast from anywhere (including non-React code like stores). */
 export function showErrorToast(message: string) {
   useToastStore.getState().addToast(message, 'error')

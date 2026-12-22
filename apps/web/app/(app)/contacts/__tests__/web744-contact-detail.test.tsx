@@ -55,7 +55,7 @@ const harness = vi.hoisted(() => {
   }
 })
 
-const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), showSuccessToast: vi.fn() }))
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), showSuccessToast: vi.fn(), clearToasts: vi.fn() }))
 const build = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),

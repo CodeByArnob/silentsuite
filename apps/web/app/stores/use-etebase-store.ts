@@ -1137,6 +1137,53 @@ export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteReco
 }
 
 /**
+ * Whether this browser keeps a held text record of the note that holds `text` without `copy` (#1113 D1),
+ * read afresh from the queue: true when a record of the note held as refused or failed text opens to
+ * exactly this title and body with no copy or another one (another UID, or this UID at another revision),
+ * or does not open to its own text (it may hold this one); false when the note has no such record, its
+ * record holds other text (another tab's held text or refused offline edit), or it holds this text with
+ * this copy, which a reload re-sends;
+ * 'unknown' when this account's queue cannot be read. The record is opened in this page only; nothing is sent.
+ */
+export async function heldRecordHoldsTextWithoutCopy(
+  itemUid: string,
+  text: { title: string; content: string },
+  copy: Pick<SealedNoteCopy, 'uid' | 'revision'> | undefined,
+): Promise<boolean | 'unknown'> {
+  const accountEpoch = getAccountEpoch()
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
+  if (!guard) return 'unknown'
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  let outstanding: QueueEntry[]
+  try {
+    outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+  } catch (err) {
+    if (isOfflineQueueBoundaryCancellation(err)) throw err
+    return 'unknown'
+  }
+  assertGuard()
+  if (!outstanding.some((entry) => isHeldTextReason(entry.held))) return false
+  // Read as v1 or v2: an offline edit whose replay was refused stays held 'base-changed' with its v1
+  // payload, which holds its own text and no copy, so it is compared like the page's own record.
+  const record = outstanding.length === 1 ? outstanding[0] : undefined
+  let payload: SealedNotePayload | null = null
+  if (record && record.type === 'sealed-update' && record.sealed && isHeldTextReason(record.held)
+    && typeof record.rev === 'number' && record.itemUid === itemUid) {
+    try {
+      const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+      payload = opened.kind === 'opened' ? parseSealedNotePayload(opened.plaintext) : null
+    } catch (err) {
+      if (isOfflineQueueBoundaryCancellation(err)) throw err
+    }
+  }
+  assertGuard()
+  if (!payload) return true
+  if (payload.body.meta.name !== text.title || payload.body.content !== text.content) return false
+  return !copy || payload.copy?.uid !== copy.uid || payload.copy.revision !== copy.revision
+}
+
+/**
  * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
  * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
  * storing the same text again move its revision on without changing its text. When it still opens to exactly

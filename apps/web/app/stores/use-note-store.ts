@@ -10,6 +10,7 @@ import {
   hasWaitingNoteCustody,
   heldNoteTextKeptState,
   heldNoteTextStillKept,
+  heldRecordHoldsTextWithoutCopy,
   isNotebookKnownDeleted,
   isOwnNoteCopyItem,
   loadNoteCopyItem,
@@ -1615,7 +1616,22 @@ async function runNoteCopy(
     // had one: a retry here re-sends this same item, and no reload can reopen the text.
     const where = await storeHeldText(id)
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
-    if (where === 'stored' ? !attempt.stored : where !== 'other-tab' && hadRecord) return failed('unconfirmed')
+    if (where === 'stored' && !attempt.stored) return failed('unconfirmed')
+    if (where === 'page-only' || where === 'blocked') {
+      // The write that carries the copy failed. A record this page knows of, before or after
+      // that write, keeps the text without the copy. So may one it never learned of: the
+      // record write the copy began holding this text with may have ended only after the
+      // belief was read, or its read-back may have failed, and a write that cannot seal
+      // forgets the record it replaces. The queue is read afresh for those: only a record
+      // holding this text without this copy keeps the copy back, not one holding another
+      // tab's text, nor one this write stored with the copy before its read-back failed.
+      // When the queue cannot be read, the page's belief decides, so text is still copied
+      // while browser storage is not available at all.
+      if (hadRecord || getHeldNoteRecord(id) !== undefined) return failed('unconfirmed')
+      const onDisk = await heldRecordHoldsTextWithoutCopy(id, held.draft, attempt.stored)
+      if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
+      if (onDisk === true) return failed('unconfirmed')
+    }
     if (!notesAccess()) return { kind: 'stale' }
     // Counts as sent from here on, unless the upload reports that nothing it sent landed:
     // nothing left this page, or the server refused the copy.

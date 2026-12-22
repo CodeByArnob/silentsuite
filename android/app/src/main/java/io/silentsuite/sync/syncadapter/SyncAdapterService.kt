@@ -32,6 +32,7 @@ import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.utils.NotificationUtils
+import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import java.util.*
 import java.util.logging.Level
@@ -287,7 +288,9 @@ abstract class SyncAdapterService : Service() {
             // Notes has no sync authority, so a finished adapter sync is its periodic trigger. The
             // coordinator collapses adapters finishing together into one run, and a manual sync
             // dispatches Notes itself, so only uncorrelated (system-scheduled) syncs piggyback.
-            if (SystemSyncPolicy.runWanted() && syncRequestId(extras) == null && accountCreationId != null) {
+            // A calendar wake syncs calendars only.
+            if (SystemSyncPolicy.runWanted() && syncRequestId(extras) == null && accountCreationId != null &&
+                !extras.containsKey(EXTRA_CALENDAR_WAKE)) {
                 NotesSyncCoordinator.piggybackAfterAdapterSync(context, account, accountCreationId)
             }
         }

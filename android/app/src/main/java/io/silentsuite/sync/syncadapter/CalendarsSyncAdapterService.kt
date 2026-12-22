@@ -8,6 +8,7 @@
 package io.silentsuite.sync.syncadapter
 
 import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.*
 import android.os.Bundle
 import android.provider.CalendarContract
@@ -18,6 +19,7 @@ import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.wake.CalendarWake
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.*
 
@@ -49,7 +51,8 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             }
 
             var providerOutcome = DirectProviderAggregate.NONE
-            for (calendar in calendarsToSync(account, provider, inventory)) {
+            val calendars = calendarsToSync(account, provider, inventory)
+            for (calendar in calendars) {
                 Logger.log.info("Synchronizing calendar #" + calendar.id)
                 CalendarSyncManager(context, account, settings, extras, authority, syncResult, calendar, principal).use {
                     val outcome = it.performSync()
@@ -61,6 +64,10 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
 
             val hosted = HostedCalendarSync.sync(context, account, provider, settings, principal)
             providerOutcome = aggregateDirectProviderOutcome(providerOutcome, hosted)
+            val creationId = AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID)
+            // Checked after reading the generation, so a replaced row never gets this run's calendars.
+            if (creationId != null && SystemSyncPolicy.runWanted())
+                CalendarWake.afterCalendarSync(context, account, creationId, calendars.mapNotNull { it.name })
             Logger.log.info("Calendar sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE

@@ -240,7 +240,7 @@ describe('NoteBar with the on-screen keyboard open', () => {
     const { host } = mount()
     const row = host.parentElement!
     expect(row).toHaveAttribute('data-testid', 'note-title-row')
-    expect(row).toHaveClass('min-h-11', 'grid', 'content-center')
+    expect(row).toHaveClass('min-h-11', 'grid', 'grid-cols-[minmax(0,1fr)]', 'content-center')
   })
 
   it('draws Preview into the host it is given, at the right end of the bar, on the title\'s line', () => {

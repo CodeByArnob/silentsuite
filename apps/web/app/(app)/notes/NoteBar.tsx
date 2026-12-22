@@ -173,7 +173,8 @@ export function NoteBar({ onePane, titleHost }: { onePane: OnePaneBar; titleHost
       className={`relative shrink-0 border-b border-[rgb(var(--border))] pb-2 ${onePane.bar} ${onePane.inset} ${onePane.previewInset}`}
     >
       <div className={`absolute bottom-2 left-0 flex items-center ${onePane.backTop} ${onePane.backSlot}`}>{onePane.back}</div>
-      <div ref={slotRef} data-testid="note-title-row" className={`grid content-center ${onePane.titleRow}`} />
+      {/* minmax(0,1fr): a bare grid column sizes to its content, and a long title of the closing view (one nowrap line) would widen the bar instead of ending in an ellipsis. */}
+      <div ref={slotRef} data-testid="note-title-row" className={`grid grid-cols-[minmax(0,1fr)] content-center ${onePane.titleRow}`} />
       <div ref={previewSlotRef} className={`absolute bottom-2 right-0 flex items-center ${onePane.backTop} ${onePane.previewSlot}`} />
     </div>
   )

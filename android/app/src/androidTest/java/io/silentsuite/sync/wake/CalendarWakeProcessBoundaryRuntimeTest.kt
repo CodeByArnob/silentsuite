@@ -6,6 +6,7 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Process
 import android.provider.CalendarContract
@@ -64,7 +65,10 @@ class CalendarWakeProcessBoundaryRuntimeTest {
             assertEquals(calendars, saved.calendars)
             assertEquals(WAKE_ORIGIN, saved.origin)
             // Only the app's own start can have done this: the previous process left the connector off.
-            awaitSystemSync("the app start to continue the registration") { calendarWakeConnectorEnabled(context) }
+            awaitSystemSync("the app start to continue the registration") {
+                calendarWakeConnectorStates(context).all { it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
+            }
+            assertTrue(calendarWakeConnectorEnabled(context))
 
             ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 1)
             ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, true)

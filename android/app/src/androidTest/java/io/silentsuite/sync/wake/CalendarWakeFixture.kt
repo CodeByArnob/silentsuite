@@ -278,6 +278,12 @@ internal class CalendarWakeFixture(private val context: Context, private val acc
     }
 }
 
+internal fun calendarWakeConnectorStates(context: Context): List<Int> =
+    listOf(MessagingReceiverImpl::class.java, RaiseToForegroundService::class.java).map {
+        context.packageManager.getComponentEnabledSetting(ComponentName(context, it))
+    }
+
+/** Only for a settled state: the app switches the two parts one after the other. */
 internal fun calendarWakeConnectorEnabled(context: Context): Boolean {
     context.packageManager.run {
         assertFalse("off in the installed manifest", getReceiverInfo(ComponentName(context, MessagingReceiverImpl::class.java),
@@ -285,9 +291,7 @@ internal fun calendarWakeConnectorEnabled(context: Context): Boolean {
         assertFalse("off in the installed manifest", getServiceInfo(ComponentName(context, RaiseToForegroundService::class.java),
             PackageManager.MATCH_DISABLED_COMPONENTS).enabled)
     }
-    val states = listOf(MessagingReceiverImpl::class.java, RaiseToForegroundService::class.java).map {
-        context.packageManager.getComponentEnabledSetting(ComponentName(context, it))
-    }
+    val states = calendarWakeConnectorStates(context)
     val enabled = states.map { it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }.distinct()
     assertEquals("both connector parts change together: $states", 1, enabled.size)
     return enabled.single()

@@ -109,8 +109,19 @@ describe('Header route title', () => {
     try {
       renderHeader('en')
       fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+      const read = JSON.parse(port.postMessage.mock.calls[0]![0])
+      expect(read.operation).toBe('readNavigation')
+      const result = {
+        calendar: { mode: 'webOnly' }, tasks: { mode: 'both', label: 'PERMISSION_NEEDED' },
+        contacts: { mode: 'androidOnly', label: 'SYNCED' },
+      }
+      port.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ version: 1, id: read.id, ok: true, result }),
+      }))
+      expect(await screen.findByText('External app · Synced')).toBeVisible()
+      expect(screen.getByRole('link', { name: 'Tasks' })).toHaveTextContent('External app · Permission required')
       fireEvent.click(screen.getByRole('button', { name: en.AndroidSettings.openSyncOverview }))
-      const request = JSON.parse(port.postMessage.mock.calls[0]![0])
+      const request = JSON.parse(port.postMessage.mock.calls[1]![0])
       expect(request).toMatchObject({ operation: 'openSyncOverview', args: {} })
       port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify({ version: 1, id: request.id, ok: true, result: null }),

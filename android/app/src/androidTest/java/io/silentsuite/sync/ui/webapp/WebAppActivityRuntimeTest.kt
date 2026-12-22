@@ -215,7 +215,9 @@ class WebAppActivityRuntimeTest {
                 return
             }
 
+            assertTrue(onMain { WebHome.canUpgrade(context, row) })
             assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
+            assertFalse(onMain { WebHome.canUpgrade(context, row) })
             assertNull(WebHome.choice(context, identity(sibling)))
             launchHomeEntry()
             val home = await("the launcher to open the opted-in web home") {
@@ -2119,6 +2121,11 @@ class WebAppActivityRuntimeTest {
                     settingsCommand(scenario, "readSystemSync", page).getJSONObject("result")
                         .takeIf { it.optInt("total") == 5 }
                 }
+                val navigation = settingsCommand(scenario, "readNavigation").getJSONObject("result")
+                val calendar = navigation.getJSONObject("calendar")
+                assertEquals("androidOnly", calendar.getString("mode"))
+                assertEquals(snapshot.getString("label"), calendar.getString("label"))
+                assertEquals(2, calendar.length())
                 assertEquals("calendar", snapshot.getString("type"))
                 assertTrue(snapshot.getLong("lastSuccessAt") > 0)
                 assertFalse(snapshot.toString().contains("hidden-"))

@@ -249,7 +249,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
-            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) && WebHome.open(this, selectedRow)) {
+            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) &&
+            WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
+                intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
             finish()
             return
         }

@@ -785,13 +785,17 @@ class _VCardOrgBehavior(vobject.vcard.OrgBehavior):
 
 
 def _strict_base64(text):
-    """Decode base64 without skipping foreign characters; None if there are any."""
+    """Decode base64 without skipping foreign characters; None if there are any.
+
+    Padding alone is no base64 either: it would replace the value with nothing.
+    """
     compact = "".join(text.split())
     data = compact.rstrip("=")
     padding = -len(data) % 4
     if (
         not re.fullmatch(r"[A-Za-z0-9+/]*", data)
         or padding == 3
+        or (compact and not data)
         or len(compact) - len(data) < padding
     ):
         return None
@@ -848,10 +852,15 @@ class _VCardPhotoBehavior(_VCardMediaBehavior, vobject.vcard.Photo):
     """PHOTO keeps vobject's unfolded output, which Apple's address book needs."""
 
 
+# No property a card knows may keep a calendar behavior: those cut text at a comma,
+# read any ENCODING=BASE64 as bytes they cannot write, and refuse a group prefix,
+# which fails the whole response. UID is text here, so both spellings of a comma
+# are the same identity and a client may send back either.
 # The registry is shared with calendars, so these are only found by this id.
 _VCARD_BEHAVIOR_ID = "silentsuite-vcard"
 for _behavior, _names in (
-    (_VCardTextBehavior, ("FN", "LABEL", "NOTE", "TITLE", "ROLE", "EMAIL")),
+    (_VCardTextBehavior, ("FN", "LABEL", "NOTE", "TITLE", "ROLE", "EMAIL", "UID", "PRODID")),
+    (_VCardNicknameBehavior, ("CATEGORIES",)),
     (_VCardOrgBehavior, ("ORG",)),
     (_VCardMediaBehavior, ("LOGO", "SOUND", "KEY")),
     (_VCardPhotoBehavior, ("PHOTO",)),
@@ -889,34 +898,44 @@ def _is_quoted_printable(param):
     )
 
 
+def _ends_in_escape(text):
+    """Whether the last backslash of a text is not itself escaped."""
+    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
+
+
 def _decode_quoted_printable(name, value, charset):
     """Undo the transfer encoding only; the result is still escaped vCard text.
 
     Returns the value as stored when it does not decode to text XML can carry.
     """
-    def decode(text):
-        decoded = codecs.decode(text.encode("utf-8"), "quoted-printable").decode(charset)
-        if _XML_INVALID_REGEX.search(decoded):
-            raise ValueError("not representable in XML")
-        return decoded
-
-    def decode_component(match):
-        # An encoded separator belongs to its component: Ex=3Bample is Ex\;ample.
-        return re.sub(
-            r"\\.|[;,\\]",
-            lambda part: part[0] if len(part[0]) > 1 else "\\" + part[0],
-            decode(match[0]),
-            flags=re.DOTALL,
-        )
-
+    structured = name.upper() in _STRUCTURED_PROPERTIES
     try:
-        if name.upper() in _STRUCTURED_PROPERTIES:
-            decoded = re.sub(r"(?:\\.|[^;,\\])+|\\$", decode_component, value)
-        else:
-            decoded = decode(value)
+        decoded = codecs.decode(value.encode("utf-8"), "quoted-printable").decode(charset)
+        if structured:
+            # An encoded separator belongs to its component: Ex=3Bample is Ex\;ample.
+            # Read on as one text instead of splitting it first: the byte can be half
+            # of a multi-byte character, and a backslash can be encoded while the
+            # separator it escapes is not.
+            decoder = codecs.getincrementaldecoder(charset)()
+            decoded = ""
+            for index, piece in enumerate(re.split(r"(?i)(?<!=)(=3B|=2C)", value)):
+                text = decoder.decode(codecs.decode(piece.encode("utf-8"), "quoted-printable"))
+                if index % 2 and text in (";", ",") and not _ends_in_escape(decoded):
+                    text = "\\" + text
+                decoded += text
+            decoded += decoder.decode(b"", True)
+            if _ends_in_escape(decoded):
+                decoded += "\\"
     except (LookupError, ValueError):
         return value
-    return _LINE_BREAK_REGEX.sub(r"\\n", decoded)
+    if _XML_INVALID_REGEX.search(decoded):
+        return value
+    # A lone backslash before a line break is text; it must not escape the new \n.
+    return re.sub(
+        r"(\\[^\r\n])|(\\?)(?:\r\n|\r|\n)",
+        lambda match: match[1] or match[2] * 2 + r"\n",
+        decoded,
+    )
 
 
 def _prepare_card_text(content):

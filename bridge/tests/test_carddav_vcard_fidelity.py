@@ -159,12 +159,20 @@ VERBATIM = [
     pytest.param("PHOTO;VALUE=uri:https://example.test/a,b.jpg", id="comma-photo-uri"),
     pytest.param("GENDER:O;synthetic text", id="semicolon-gender"),
     pytest.param("TEL;VALUE=uri:tel:+12025550124;ext=32", id="semicolon-tel-extension"),
+    pytest.param("UID:urn:example:a\\,b", id="escaped-uid"),
+    pytest.param("PRODID;ENCODING=BASE64:QQ==", id="base64-label-prodid"),
+    pytest.param("CATEGORIES;ENCODING=BASE64:QQ==", id="base64-label-categories"),
+    pytest.param("item1.CATEGORIES:One,Two", id="grouped-categories"),
 ]
 
 # (stored line, line a client must receive)
 CONVERTED = [
     pytest.param("NOTE:one, two", "NOTE:one\\, two", id="comma-note"),
     pytest.param("FN:Person, Synthetic", "FN:Person\\, Synthetic", id="comma-fn"),
+    pytest.param("UID:urn:example:a,b", "UID:urn:example:a\\,b", id="comma-uid"),
+    pytest.param(
+        "PRODID:-//Example, Inc.//EN", "PRODID:-//Example\\, Inc.//EN", id="comma-prodid"
+    ),
     pytest.param("ORG:Smith, Jones", "ORG:Smith\\, Jones", id="comma-org"),
     pytest.param(
         "ORG:Smith, Jones;Research, Lab",
@@ -269,6 +277,7 @@ MEDIA_VALUES = [
     pytest.param("TQ====", "TQ==", ";ENCODING=b;TYPE=X-TEST", id="extra-padding"),
     pytest.param("TQ", "TQ", ";TYPE=X-TEST", id="missing-padding"),
     pytest.param("%%%", "%%%", ";TYPE=X-TEST", id="no-base64"),
+    pytest.param("====", "====", ";TYPE=X-TEST", id="only-padding"),
     pytest.param("c3lu*dGhl", "c3lu*dGhl", ";ENCODING=b;TYPE=X-TEST", id="foreign-character"),
     pytest.param(FILE_URI, FILE_URI, ";TYPE=X-TEST;VALUE=uri", id="file-uri"),
 ]
@@ -306,6 +315,46 @@ QUOTED_PRINTABLE = [
         "N;CHARSET=SHIFT_JIS;ENCODING=QUOTED-PRINTABLE:=83=5C;Taro;;;",
         "N;CHARSET=SHIFT_JIS:ソ;Taro;;;",
         id="multibyte-with-backslash-byte",
+    ),
+    # Yamada: its first byte in this charset is ";", here unencoded and encoded.
+    pytest.param(
+        "N;CHARSET=ISO-2022-JP;ENCODING=QUOTED-PRINTABLE:=1B$B;3ED=1B(B;Taro;;;",
+        "N;CHARSET=ISO-2022-JP:山田;Taro;;;",
+        id="multibyte-with-separator-byte",
+    ),
+    pytest.param(
+        "N;CHARSET=ISO-2022-JP;ENCODING=QUOTED-PRINTABLE:=1B$B=3B3ED=1B(B;Taro;;;",
+        "N;CHARSET=ISO-2022-JP:山田;Taro;;;",
+        id="multibyte-with-encoded-separator-byte",
+    ),
+    # The backslash is encoded, the separator it escapes is not.
+    pytest.param(
+        "N;ENCODING=QUOTED-PRINTABLE:Smith=5C;Jones;Alex;;;Jr",
+        "N:Smith\\;Jones;Alex;;;Jr",
+        id="encoded-escape-before-separator",
+    ),
+    pytest.param(
+        "N;ENCODING=QUOTED-PRINTABLE:Smith=5C=3BJones;Alex;;;Jr",
+        "N:Smith\\;Jones;Alex;;;Jr",
+        id="encoded-escape-and-separator",
+    ),
+    pytest.param(
+        "N;ENCODING=QUOTED-PRINTABLE:Smith=5C=5C;Alex;Lee;Dr;Jr",
+        "N:Smith\\\\;Alex;Lee;Dr;Jr",
+        id="encoded-backslash-before-separator",
+    ),
+    pytest.param(
+        "N;ENCODING=QUOTED-PRINTABLE:Smith=5C=5C=3BJones;Alex;Lee;Dr;Jr",
+        "N:Smith\\\\\\;Jones;Alex;Lee;Dr;Jr",
+        id="encoded-backslash-and-separator",
+    ),
+    pytest.param(
+        "N;ENCODING=QUOTED-PRINTABLE:Smith;Alex;Lee;Dr;Jr=5C",
+        "N:Smith;Alex;Lee;Dr;Jr\\\\",
+        id="encoded-backslash-at-end",
+    ),
+    pytest.param(
+        "NOTE;ENCODING=QUOTED-PRINTABLE:a=5C=0Ab", "NOTE:a\\\\\\nb", id="backslash-before-break"
     ),
     pytest.param(
         "CATEGORIES;ENCODING=QUOTED-PRINTABLE:Team=2C West,Caf=C3=A9",
@@ -366,6 +415,51 @@ def test_recovered_card_keeps_its_photo_and_name(tmp_path, monkeypatch, lock, fn
     assert _lines(stored, "FN") == [f"FN:{served_fn}"]
     assert _lines(stored, "PHOTO") == served_photo
     assert _lines(stored, "NOTE") == ["NOTE;CHARSET=made-up:caf=E9"]
+
+
+def test_recovered_card_with_odd_labels_does_not_fail_the_book(tmp_path, monkeypatch):
+    """The unknown charset once left this card out, which hid what its other lines do."""
+    app, item = _book(
+        tmp_path,
+        monkeypatch,
+        "NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=made-up:caf=E9",
+        "PRODID;ENCODING=BASE64:QQ==",
+        "UID:urn:example:a,b",
+    )
+    assert _observe_read(app, item, "PRODID") == _intact("PRODID;ENCODING=BASE64:QQ==")
+    assert _observe_read(app, item, "UID") == _intact("UID:urn:example:a\\,b")
+
+    _status, served = _call(app, "GET", CARD)
+    assert _edit(app, served).startswith("2")
+
+    stored = item.content.decode()
+    assert _lines(stored, "PRODID") == ["PRODID;ENCODING=BASE64:QQ=="]
+    assert _lines(stored, "UID") == ["UID:urn:example:a\\,b"]
+
+
+@pytest.mark.parametrize("stored_uid", ["urn:example:a,b", "urn:example:a\\,b"])
+@pytest.mark.parametrize("sent_uid", ["urn:example:a,b", "urn:example:a\\,b"])
+def test_uid_with_a_comma_is_one_whole_identity(tmp_path, monkeypatch, stored_uid, sent_uid):
+    app, item = _book(tmp_path, monkeypatch, f"UID:{stored_uid}")
+
+    def put(href, uid):
+        body = _content("unused", f"UID:{uid}", "ROLE:Edited")
+        return _call(app, "PUT", href, body.encode())[0]
+
+    assert put("other.vcf", sent_uid).startswith("409"), "the same UID at another address"
+    assert put(CARD, "urn:example:a").startswith("409"), "a cut UID is another contact"
+    assert put("other.vcf", "urn:example:a,c").startswith("2"), "only the start is the same"
+    assert put(CARD, sent_uid).startswith("2")
+    assert _lines(item.content.decode(), "UID") == ["UID:urn:example:a\\,b"]
+
+
+def test_no_card_property_keeps_a_calendar_behavior():
+    """Those fail the whole response on a base64 label or a group prefix."""
+    for name, (_min, _max, behavior_id) in vobject.vcard.VCard3_0.knownChildren.items():
+        behavior = vobject.base.getBehavior(name, behavior_id)
+        if behavior is not None:
+            assert behavior.allowGroup, name
+            assert not issubclass(behavior, vobject.icalendar.TextBehavior), name
 
 
 @pytest.mark.parametrize("label", ["QUOTED-PRINTABLE", "Quoted-Printable"])

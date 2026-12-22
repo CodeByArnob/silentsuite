@@ -119,6 +119,7 @@ export function SyncIndicator() {
       start = event.touches[0]
     }
     function move(event: TouchEvent) {
+      if (document.body.classList.contains('is-drag-moving')) return cancel()
       const touch = event.touches[0]
       if (!start || !touch || event.touches.length !== 1 || event.defaultPrevented) return cancel()
       distance = touch.clientY - start.clientY

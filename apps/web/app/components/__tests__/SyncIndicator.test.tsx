@@ -218,6 +218,8 @@ describe('SyncIndicator', () => {
     pull(220, 180)
     pull(0, 80)
     pull(0, 180, true)
+    document.body.classList.add('is-drag-moving')
+    try { pull(0, 180) } finally { document.body.classList.remove('is-drag-moving') }
     expect(mockSyncState.simulateSyncCycle).not.toHaveBeenCalled()
   })
 

@@ -10,22 +10,22 @@ const BAR_WIDTHS = ['w-3/4', 'w-full', 'w-2/3']
 
 // The start of the wait now in progress. The box shown while the preview's code loads and the box shown while
 // its check runs are two components in turn, and the second takes the first one's place in the same commit;
-// it carries on from this start, so the bars neither vanish nor start another 300 ms. No timer is involved:
-// a box that mounts while another is mounted, or within SAME_WAIT_MS of the last one going away, is the same wait.
+// it carries on from this start, so the bars neither vanish nor start another 300 ms. React runs the old box's
+// cleanup and the new box's effect in one synchronous pass, so a box that mounts while another is mounted, or
+// before the microtask that follows the last one going away, is the same wait; any later box starts its own.
 let waitingSince = 0
 let mounted = 0
-let goneAt = -Infinity
-const SAME_WAIT_MS = 50
+let justGone = false
 
-function inSameWait(now: number): boolean {
-  return mounted > 0 || (now - goneAt >= 0 && now - goneAt <= SAME_WAIT_MS)
+function inSameWait(): boolean {
+  return mounted > 0 || justGone
 }
 
 /** Tests only: no wait in progress. */
 export function resetNotePreviewPendingForTests(): void {
   waitingSince = 0
   mounted = 0
-  goneAt = -Infinity
+  justGone = false
 }
 
 /**
@@ -43,13 +43,16 @@ export function NotePreviewPending() {
   })
   useEffect(() => {
     const now = Date.now()
-    if (!inSameWait(now)) waitingSince = now
+    if (!inSameWait()) waitingSince = now
     mounted += 1
     const timer = setTimeout(() => setBars(true), Math.max(0, PLACEHOLDER_DELAY_MS - (Date.now() - waitingSince)))
     return () => {
       clearTimeout(timer)
       mounted -= 1
-      goneAt = Date.now()
+      justGone = true
+      void Promise.resolve().then(() => {
+        justGone = false
+      })
     }
   }, [])
   return (

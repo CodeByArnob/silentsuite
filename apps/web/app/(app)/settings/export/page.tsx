@@ -370,7 +370,7 @@ export default function ExportPage() {
   }
 
   function reportUnreadableNotes(count: number) {
-    if (count > 0) showWarningToast(t('notesLeftOut', { count }))
+    if (count > 0) showWarningToast(t('notesLeftOut', { count }), { stay: true })
   }
 
   /**

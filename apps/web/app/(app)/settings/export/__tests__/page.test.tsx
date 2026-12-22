@@ -1270,6 +1270,8 @@ describe('ExportPage Notes export', () => {
       'silentsuite-notes/Work/Plan.md',
     ])
     expect(folders()).toEqual(['silentsuite-notes/Home', 'silentsuite-notes/Work'])
+    // Nothing was left out, so there is no warning.
+    expect(showWarningToast).not.toHaveBeenCalled()
   })
 
   it('leaves out notes it cannot read, says how many, exports the rest and logs no note text', async () => {
@@ -1291,6 +1293,7 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toEqual(['Secret notebook/Fine.md'])
     expect(showWarningToast).toHaveBeenCalledWith(
       "2 notes couldn't be read on this device and were left out of the export.",
+      { stay: true },
     )
     expect(showErrorToast).not.toHaveBeenCalled()
     expect(JSON.stringify(logged.flatMap((spy) => spy.mock.calls))).not.toMatch(/Secret|Fine|Gone|photo/)
@@ -1308,6 +1311,7 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toContain('silentsuite-notes/Work/Fine.md')
     expect(showWarningToast).toHaveBeenCalledWith(
       "1 note couldn't be read on this device and was left out of the export.",
+      { stay: true },
     )
   })
 
@@ -1483,6 +1487,7 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toEqual(['Work/From elsewhere.md', 'Work/Kept.md'])
     expect(showWarningToast).toHaveBeenCalledWith(
       "1 note couldn't be read on this device and was left out of the export.",
+      { stay: true },
     )
   })
 

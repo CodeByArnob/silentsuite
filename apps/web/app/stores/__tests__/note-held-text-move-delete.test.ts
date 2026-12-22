@@ -335,6 +335,8 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
 
       const after = await getAll(queueGuard())
       expect(after.map((entry) => entry.id)).toEqual([record!.id])
+      // Still held as its note gone, so a reload reopens it as refused text, not as a failed save.
+      expect(after.map((entry) => entry.held)).toEqual(['target-missing'])
       expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
       const copied = await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!, collection.uid)
       expect(copied.kind).toBe('copied')

@@ -990,8 +990,11 @@ export async function writeHeldNoteRecord(
       }
       assertGuard()
       if (holds !== known.payload) return 'other-tab'
-      // A write landing since the read moves the revision on, so this update fails.
-      if (!await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
+      // A write landing since the read moves the revision on, so this update fails. A record replay
+      // held as 'target-missing' keeps that mark: its note or notebook is gone, so after a reload its
+      // text reopens as refused text, not as failed text that would be saved to that note again.
+      const held = current.held === 'target-missing' ? 'target-missing' : reason
+      if (!await casStub(current.id, current.rev, { sealed, held }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
       return { id: current.id, rev: (current.rev as number) + 1, payload: written }
     }

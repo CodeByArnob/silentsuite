@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod restore;
+pub mod runner;
 pub mod upload;
 
 use std::collections::HashSet;
@@ -65,7 +67,8 @@ pub trait Destination {
     type Error;
 
     fn check_run(&mut self) -> Result<(), Self::Error>;
-    fn local(&mut self, item: &Item<'_>) -> Result<Local<'_>, Self::Error>;
+    /// May borrow an accepted upload revision from this item, or a revision from the provider.
+    fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error>;
     fn apply(
         &mut self,
         item: &Item<'_>,
@@ -95,7 +98,7 @@ pub enum Progress {
     More(Listing),
     Skipped,
     Complete,
-    Unresolved,
+    Unresolved(usize),
     Stalled,
 }
 
@@ -144,8 +147,8 @@ impl Listing {
         self.cursor.as_deref()
     }
 
-    // None skips both provider and cache, preserving the upload base and any failure.
-    fn action(&self, item: &Item<'_>, local: Local<'_>) -> Option<Action> {
+    /// None skips both provider and cache, preserving the upload base and any failure.
+    pub fn action(&self, item: &Item<'_>, local: Local<'_>) -> Option<Action> {
         let blocked = self.blocked.contains(item.uid);
         if local.pending_upload_etag == Some(item.etag) || (blocked && local.pending) {
             return None;
@@ -230,7 +233,7 @@ impl Listing {
             for uid in self.blocked.difference(&self.unresolved) {
                 dest.clear_failure(uid)?;
             }
-            return Ok(Progress::Unresolved);
+            return Ok(Progress::Unresolved(self.unresolved.len()));
         }
         dest.post_process()?;
         dest.check_run()?;

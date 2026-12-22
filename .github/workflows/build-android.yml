@@ -327,6 +327,9 @@ jobs:
       - name: Test the etebase-rs patch
         run: scripts/test-etebase-rs-patch.sh
 
+      - name: Check sync policy through JNI and cross-build Android libraries
+        run: scripts/test-sync-core-jni.sh
+
       - name: Verify Etebase 16 KB AAR
         run: |
           python3 scripts/verify-native-16kb.py \

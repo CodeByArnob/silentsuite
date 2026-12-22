@@ -36,7 +36,7 @@ pub trait Adapter: Sized {
     fn dirty(&mut self, limit: usize) -> Result<Vec<Self::Row>, Self::Error>;
     /// After holds, before payload capture. Calendars update the outgoing
     /// sequence and prepare invitations for eligible organizer edits here.
-    fn prepare_dirty(&mut self, rows: &mut [Self::Row]) -> Result<(), Self::Error>;
+    fn prepare_dirty(&mut self, row: &mut Self::Row) -> Result<(), Self::Error>;
     fn file_name(row: &Self::Row) -> Option<&str>;
 
     fn cached(&mut self, uid: &str) -> Result<Option<Self::Item>, Self::Error>;
@@ -97,12 +97,7 @@ impl<A: Adapter> UploadRun<A> {
             adapter.check_run()?;
             adapter.prepare_local()?;
             let deleted = adapter.deleted()?;
-            let mut dirty = adapter.dirty(MAX_PUSH + blocked.len() + run.deferred.len())?;
-            dirty.retain(|row| match A::file_name(row) {
-                Some(uid) => !blocked.contains(uid) && !run.deferred.contains(uid),
-                None => true,
-            });
-            adapter.prepare_dirty(&mut dirty)?;
+            let dirty = adapter.dirty(MAX_PUSH + blocked.len() + run.deferred.len())?;
             adapter.check_run()?;
             let mut chunk = Vec::with_capacity(MAX_PUSH);
             for (mut row, deleting) in deleted
@@ -110,10 +105,17 @@ impl<A: Adapter> UploadRun<A> {
                 .map(|r| (r, true))
                 .chain(dirty.into_iter().map(|r| (r, false)))
             {
-                if deleting && A::file_name(&row).is_some_and(|uid| blocked.contains(uid)) {
-                    continue;
+                if let Some(uid) = A::file_name(&row) {
+                    if blocked.contains(uid) || (!deleting && run.deferred.contains(uid)) {
+                        continue;
+                    }
                 }
                 adapter.check_run()?;
+                // Overfetch compensates for blocked rows. Prepare only rows
+                // reached in this batch so the next round cannot invite twice.
+                if !deleting {
+                    adapter.prepare_dirty(&mut row)?;
+                }
                 let mut item = Self::prepare(adapter, &mut row)?;
                 let after = if deleting {
                     adapter.tombstone(&row, &mut item)?;
@@ -306,9 +308,9 @@ pub(crate) mod tests {
                 .collect())
         }
 
-        fn prepare_dirty(&mut self, rows: &mut [Row]) -> TestResult<()> {
+        fn prepare_dirty(&mut self, row: &mut Row) -> TestResult<()> {
             self.check("invite")?;
-            self.prepared_ids.extend(rows.iter().map(|row| row.id));
+            self.prepared_ids.push(row.id);
             Ok(())
         }
 

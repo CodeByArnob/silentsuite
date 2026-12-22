@@ -1,6 +1,7 @@
 'use client'
 
-import { FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { androidDomainCanWrite } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,11 +13,13 @@ import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
+import { freePlanSettingsHref, noteReadOnlyReason, type NoteReadOnlyReason } from './note-read-only-reason'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
+import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Layers, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Layers, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -55,6 +58,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -67,6 +71,8 @@ import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { NoteBar, NoteRowSlot, useMatchMedia, type OnePaneBar } from './NoteBar'
+import { NotePreviewPending } from './NotePreviewPending'
+import { loadedNotePreview, scheduleNotePreviewWarmup } from './note-preview-warmup'
 import { NoteTitleField } from './NoteTitleField'
 import { useWebKitStorageCap } from './webkit-storage'
 import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
@@ -79,9 +85,12 @@ const MarkdownEditor = dynamic(
   { ssr: false },
 )
 
-// The Markdown renderer is only needed once someone opens a preview.
+// The Markdown renderer is only needed once someone opens a preview. Its code is fetched early, once per
+// page load (note-preview-warmup.ts), and `loading` keeps the page on screen with the busy box in place if it
+// is still on its way when Preview is pressed: without it, React hides the whole page until the code arrives.
 const NoteMarkdownPreview = dynamic(
   () => import('./NoteMarkdownPreview').then((mod) => mod.NoteMarkdownPreview),
+  { loading: () => <NotePreviewPending /> },
 )
 
 // Each save is a new encrypted revision on the server, so wait for a real pause.
@@ -174,7 +183,10 @@ const NEWER_MESSAGE_KEY = {
   unknown: 'newerVersionUnknown',
 } as const
 
-const NOTICE_BUTTON_CLASS = 'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const BORDERED_BUTTON_CLASS = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const NOTICE_BUTTON_CLASS = `touch-target ${BORDERED_BUTTON_CLASS}`
+// Move sits in the notebook row, so it is as tall as the select and Preview beside it.
+const MOVE_BUTTON_CLASS = `${NOTE_CONTROL} ${BORDERED_BUTTON_CLASS}`
 
 /**
  * Breakpoint at which the list and the editor sit side by side. A 320 px list
@@ -197,6 +209,8 @@ const LAYOUT = {
     // A sticky bar stops at the padding edge of the scroll area, 12px below its top, and the note scrolls through that strip.
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
+    // As tall as the controls on it (note-control.ts), so their bottoms clear the bar's underline.
+    titleRow: 'max-md:min-h-[44px]',
     inset: 'max-md:pl-[3.25rem]',
     previewInset: 'max-md:pr-[6.25rem] max-md:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'md:hidden',
@@ -215,6 +229,8 @@ const LAYOUT = {
     headingButtons: 'max-lg:hidden',
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
+    // 44px below 768px or with a coarse pointer, 40px between, the heights of the controls on it (note-control.ts).
+    titleRow: 'max-md:min-h-[44px] md:max-lg:min-h-10 [@media(pointer:coarse)]:max-lg:min-h-[44px]',
     inset: 'max-lg:pl-[3.25rem]',
     previewInset: 'max-lg:pr-[6.25rem] max-lg:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'lg:hidden',
@@ -378,10 +394,12 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
+function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
+  /** Why the note is read-only, when the page can tell for sure; null when it is editable or the reason is unknown. */
+  readOnlyReason: NoteReadOnlyReason | null
   /** Save as a copy can run: the note's own notebook takes it, or it is gone or read-only and another one can. */
   canCopy: boolean
   /** The note's notebook is no longer listed in this account (deleted elsewhere, or no longer shared). */
@@ -433,6 +451,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const [title, setTitle] = useState(held?.draft.title ?? note.title)
   const [content, setContent] = useState(held?.draft.content ?? note.content)
   const [preview, setPreview] = useState(false)
+  // Once per page load, when the browser is idle after a note opens: the preview's code and a worker's code.
+  useEffect(() => scheduleNotePreviewWarmup(), [])
+  // Chosen when Preview is turned on and kept while it is on: the warmed-up preview renders at once, the
+  // lazy one (still on its way) shows its loading placeholder first.
+  const PreviewBody = useMemo(() => (preview ? loadedNotePreview() ?? NoteMarkdownPreview : NoteMarkdownPreview), [preview])
   // A paste or drop the editor refused because it brought no text; the count makes a repeat read out again.
   const [refusedInput, setRefusedInput] = useState<{ kind: RefusedInput; count: number } | null>(null)
   const [saveState, setSaveState] = useState<SaveState>(
@@ -461,6 +484,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     }
   }, [])
   const editorHintId = useId()
+  const readOnlyReasonId = useId()
   // A move pressed from Move that did not happen returns focus to the picker once it is enabled again.
   const [refocusPicker, setRefocusPicker] = useState(false)
   // The state ("saved" or "queued") whose save ended a failed state: only that one is announced.
@@ -569,6 +593,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     // Captured now, before the chain: the text, the lineage it was typed on and any obligation.
     const lineage = lineageRef.current
     const obligation = getNoteObligation(note.id)
+    // Held text this save waits behind another to send is not sent once the page lets go of it or releases it.
+    const heldNow = getHeldNoteDraft(note.id)?.draft
+    const heldWhenCaptured = heldNow !== undefined && matches(heldNow)
     let refusedWith: NoteRefusal | undefined
     // The store sent nothing: this page let go of exactly this text (a Discard, or newer text another tab kept).
     let notSent = false
@@ -610,6 +637,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             base: lineageRef.current.base,
             failed: refusedWith ?? 'error',
             copy: earlierCopy === 'running' ? undefined : earlierCopy,
+            // Its record can still be written there if a delete or sync removes the row meanwhile.
+            notebookId: note.notebookId,
           })
         }
       }
@@ -659,6 +688,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
         const saved = await updateNote(note.id, draft, {
           base: lineage.base,
           obligation,
+          heldWhenCaptured,
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
           onQueued: () => { queued = true },
@@ -874,6 +904,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       draft: draftRef.current,
       base: lineageRef.current.base,
       failed: refusal ?? 'error',
+      notebookId: note.notebookId,
     }, picksCopyTarget ? chosenCopyTarget : undefined)
     onCopyStarted(running)
     void followCopy(running)
@@ -1086,6 +1117,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const wrapsPickerRow = pendingTarget !== null || showsReportLink
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
+  // The line says why the note is read-only, once. A refused or held text in a notebook that became
+  // read-only has its own notice, a notebook that is gone has its own, and a move or a copy shows its
+  // own status text meanwhile.
+  const readOnlyReasonShown = readOnlyReason !== null && !unsavedInReadOnlyNotebook && refusal !== 'read-only'
+    && copy !== 'read-only' && !notebookUnusable && !moving && !moveRunning && copy !== 'running'
 
   // A toggle keeps its label; aria-pressed and the pressed style carry the state. Below the breakpoint it
   // is drawn in the page's bar, as an icon, so it stays in reach while the note scrolls; it is one button
@@ -1115,7 +1151,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      className={`touch-target rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+      className={`${NOTE_CONTROL} rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'border-emerald-500/40 bg-emerald-500/10'
           : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
@@ -1212,7 +1248,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             disabled={pickerDisabled}
             aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
             title={moveNeedsConnection ? t('moveOffline') : undefined}
-            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-1 pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
+            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
           >
             {notebooks.map((notebook) => (
               <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
@@ -1225,7 +1261,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             type="button"
             onClick={confirmMove}
             disabled={pickerDisabled}
-            className={NOTICE_BUTTON_CLASS}
+            className={MOVE_BUTTON_CLASS}
           >
             {t('moveNote')}
           </button>
@@ -1272,6 +1308,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             }}
             placeholder={t('titlePlaceholder')}
             label={t('titleLabel')}
+            describedBy={readOnlyReasonShown ? readOnlyReasonId : undefined}
             readOnly={!canWrite || moving || moveRunning || copy === 'running'}
             // Coming back to the title (focus, or a tap while it keeps focus) ends an Enter the editor has not acted on yet, so the text does not take focus from it later.
             onReturn={() => setBodyFocusRequest(0)}
@@ -1287,6 +1324,29 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       <NoteContactLinkList noteId={note.id} disabled={actionsDisabled} />
       {linkOpen && !actionsDisabled && !linkAction.premium && (
         <NoteContactPicker noteId={note.id} restoreFocusTo={actionsFocus} onClose={() => setLinkOpen(false)} />
+      )}
+      {/* A state, not a warning: read when the title or text is focused, not announced. */}
+      {readOnlyReasonShown && (
+        <p id={readOnlyReasonId} data-testid="note-read-only-reason" className="flex items-start gap-1.5 text-xs text-[rgb(var(--muted))]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {readOnlyReason === 'shared-read-only' && t('notebookSharedReadOnly')}
+            {readOnlyReason === 'account' && t('noteReadOnlyAccount')}
+            {(readOnlyReason === 'free-notebook' || readOnlyReason === 'free-note') && t.rich(
+              readOnlyReason === 'free-notebook' ? 'noteReadOnlyFreeNotebook' : 'noteReadOnlyFreeNote',
+              {
+                settings: (chunks) => (
+                  <Link
+                    href={freePlanSettingsHref()}
+                    className="font-medium text-[rgb(var(--primary-text))] underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+              },
+            )}
+          </span>
+        </p>
       )}
       {/* Always rendered, so screen readers announce the notice when it appears. */}
       <div aria-live="polite" data-testid="note-notice">
@@ -1371,7 +1431,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <NoteMarkdownPreview content={content} />
+            <PreviewBody content={content} />
           </div>
         </div>
       )}
@@ -1393,7 +1453,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
           className={preview
             ? 'hidden'
             : `min-h-0 flex-1 overflow-hidden rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] focus-within:ring-2 focus-within:ring-[rgb(var(--focus-ring))] ${!canWrite ? 'opacity-60' : ''}`}
-          ariaDescribedBy={editorReadOnly ? undefined : editorHintId}
+          ariaDescribedBy={editorReadOnly ? (readOnlyReasonShown ? readOnlyReasonId : undefined) : editorHintId}
         />
         {/* Always rendered, so screen readers announce the notice when it appears; empty, it takes back the gap. */}
         <div aria-live="polite" data-testid="note-input-notice" className="empty:-mt-1">
@@ -1588,6 +1648,24 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const full = free && ownNotes(notes, usage).length >= FREE_NOTES
   const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
   const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
+  // The choice of the up to 10 Free notes arrives with the preferences, after the usage.
+  const preferencesLoaded = usePreferencesSyncStore((state) => state.isInitialized)
+  // Why the open note is read-only, from what this page knows; null while any of it is still unknown.
+  const selectedNotebook = selectedNote?.notebookId !== undefined ? notebookById.get(selectedNote.notebookId) : undefined
+  const readOnlyReason = selectedNote === null || canEditSelected ? null : noteReadOnlyReason({
+    notebookKnown: selectedNotebook !== undefined,
+    // A level 0 the offline copy listed is not the owner's choice (display-only-notebooks.ts): unknown, so no reason.
+    accessLevel: notebookListedFromCopy(selectedNote.notebookId) ? undefined : selectedNotebook?.accessLevel,
+    accountCanWrite: canWrite,
+    appCanWrite: androidDomainCanWrite('notes'),
+    editingPaused,
+    hostedFree: free,
+    freeUsageLoaded: usage !== null,
+    notebookPaused: collectionPaused(selectedNote.notebookId, usage),
+    notebookIncoming: usage?.incomingCollections.includes(selectedNote.notebookId ?? '') ?? false,
+    noteEditableOnFree: editableNotes(notes, selection).includes(selectedNote.id),
+    noteChoiceLoaded: (usage !== null && selection.notes !== null) || preferencesLoaded,
+  })
   const canStartNote = canWrite && isOnline && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
@@ -1951,7 +2029,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           setSelectedId(null)
         }}
         aria-label={t('backToNotes')}
-        className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+        className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >
         <ArrowLeft className="h-5 w-5" />
       </button>
@@ -1959,6 +2037,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     backSlot: layout.backButton,
     backTop: layout.backTop,
     bar: layout.bar,
+    titleRow: layout.titleRow,
     inset: layout.inset,
     previewInset: layout.previewInset,
     previewSlot: layout.previewSlot,
@@ -2016,7 +2095,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
           </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
-              Hidden below md with a variant, because touch-target also sets display
+              Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
           {!isSidebarExpanded && (
             <button
@@ -2024,7 +2103,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               onClick={() => setSidebarExpanded(true)}
               aria-label={collectionsT('manageNotebooks')}
               title={collectionsT('manageNotebooks')}
-              className="touch-target max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+              className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
               {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
             </button>
@@ -2157,6 +2236,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               key={`${selectedNote.id}:${heldTextReopenGen}:${heldTextReopenedNotes?.[selectedNote.id] ?? 0}`}
               note={selectedNote}
               canWrite={canEditSelected}
+              readOnlyReason={readOnlyReason}
               canCopy={canCopySelected}
               notebookGone={selectedNotebookGone}
               notebookReadOnly={selectedNotebookReadOnly}

@@ -46,6 +46,11 @@ export interface QueueEntry {
    * sends it twice.
    */
   keptId?: string
+  /**
+   * A move's source delete: the copy the move made. Replay sends the delete only while that copy is
+   * live. Older records omit it.
+   */
+  movedCopy?: { collectionUid: string; itemUid: string }
 }
 
 export function calendarCreateBinding(fingerprint: string, collectionUid: string, tempId: string) {
@@ -352,8 +357,9 @@ async function asQueueWriter<T>(
   guard: OfflineQueueAccountGuard,
   write: () => Promise<T>,
   record?: Pick<QueueEntry, 'type' | 'collectionType' | 'held' | 'itemUid' | 'sealed'>,
+  mode: 'shared' | 'exclusive' = 'shared',
 ): Promise<T> {
-  const release = await holdReplayLock('shared', REPLAY_LOCK_WAIT_MS)
+  const release = await holdReplayLock(mode, REPLAY_LOCK_WAIT_MS)
   if (!release) throw new OfflineQueueRefusedError('The offline queue did not answer in time.')
   try {
     if (await hasSessionEnded(guard.accountFingerprint)) {
@@ -405,7 +411,8 @@ function notifyListeners(guard?: OfflineQueueAccountGuard): void {
  * - update + delete (same itemUid) → replace update with delete
  * - update + move / move + update (same itemUid) → merge into move with latest content
  *   (unless the update returns to the source collection, then revert to update)
- * - move + delete (same itemUid) → replace move with source delete
+ * - move + delete (same itemUid) → replace move with source delete, keeping the copy a move recorded
+ * - update + a move's source delete (same itemUid and collection) → replace update with that delete
  *
  * Returns the id of a compacted entry if the new entry was absorbed, or null.
  */
@@ -492,8 +499,31 @@ async function compact(
         return moveRelated.id
       }
       if (moveRelated.type === 'move' && incoming.type === 'delete') {
-        await updateEntry({ ...moveRelated, type: 'delete', targetCollectionUid: undefined, content: undefined }, guard)
+        await updateEntry({
+          ...moveRelated,
+          type: 'delete',
+          targetCollectionUid: undefined,
+          content: undefined,
+          // A move queued offline holds no revision: a move's source delete then takes the move's, so it
+          // stays conditional.
+          ...(incoming.movedCopy
+            ? { movedCopy: incoming.movedCopy, expectedEtag: moveRelated.expectedEtag ?? incoming.expectedEtag }
+            : {}),
+        }, guard)
         return moveRelated.id
+      }
+    }
+
+    if (incoming.type === 'delete' && incoming.movedCopy) {
+      // A move's source delete replaces a waiting edit of the source. The edit's revision stays: it
+      // is the one the server holds, since the edit was never sent. An edit without one takes the move's.
+      const edit = pending.find((e) => (
+        e.type === 'update' && e.itemUid === incoming.itemUid
+        && e.collectionType === incoming.collectionType && e.collectionUid === incoming.collectionUid
+      ))
+      if (edit) {
+        await updateEntry({ ...edit, type: 'delete', content: undefined, expectedEtag: edit.expectedEtag ?? incoming.expectedEtag, movedCopy: incoming.movedCopy }, guard)
+        return edit.id
       }
     }
 
@@ -506,9 +536,17 @@ async function compact(
         await updateEntry({ ...existing, content: incoming.content }, guard)
         return existing.id
       }
-      if (existing.type === 'update' && incoming.type === 'delete') {
-        // Replace update with delete
-        await updateEntry({ ...existing, type: 'delete', content: undefined }, guard)
+      if ((existing.type === 'update' || (existing.type === 'sealed-update' && existing.collectionType === 'tasks')) &&
+          incoming.type === 'delete') {
+        const deletion: QueueEntry = { ...existing, type: 'delete', content: undefined }
+        // A delete keeps the server revision but no edit body. Otherwise a
+        // later sign-in tries to recover that obsolete body as a sealed delete.
+        if (existing.type === 'sealed-update') {
+          delete deletion.sealed
+          delete deletion.rev
+          delete deletion.held
+        }
+        await updateEntry(deletion, guard)
         return existing.id
       }
     }
@@ -559,6 +597,47 @@ async function enqueueInternal(
       resolve(record.id)
     }
   })
+}
+
+// Keep the encrypted edit with its queue entry. A cache schema change can
+// discard display rows while an edit is still waiting for a connection.
+// Use the shared sealed-update binding so a session end can rewrap the
+// edit for sign-in. Older tabs hold unfamiliar sealed updates for review.
+export function taskEditBinding(fingerprint: string, itemUid: string) {
+  return `${fingerprint}|tasks|${itemUid}`
+}
+
+const activeTaskUpdates = new Set<string>()
+
+export function queueTaskEdit(
+  itemUid: string, collectionUid: string, expectedEtag: string, guard: OfflineQueueAccountGuard,
+  prepare: (prior?: QueueEntry) => Promise<QueueEntry['sealed'] | null>,
+  current?: () => boolean,
+): Promise<boolean> {
+  // Another tab could acknowledge the edit while we replace its body.
+  // Leave existing work replayable, but never promise new custody without a lock.
+  if (!hasReplayLock()) return Promise.resolve(false)
+  return asQueueWriter(guard, async () => {
+    if (activeTaskUpdates.has(itemUid)) return false
+    activeTaskUpdates.add(itemUid)
+    try {
+      const entries = await readOutstanding({ collectionType: 'tasks', itemUid }, guard)
+      const prior = entries[0]
+      if (prior && (entries.length !== 1 || prior.status !== 'pending' || prior.type !== 'sealed-update' ||
+        prior.itemUid !== itemUid || prior.collectionUid !== collectionUid || prior.expectedEtag !== expectedEtag ||
+        prior.content !== undefined || !prior.sealed || !prior.rev || prior.held || prior.keptId)) return false
+      if (!prior && await isQueueFull(guard)) return false
+      const sealed = await prepare(prior)
+      if (!sealed) return false
+      assertGuard(guard)
+      if (prior) {
+        return await replaceStubNow({ collectionType: 'tasks', itemUid }, { id: prior.id, rev: prior.rev! }, sealed, guard, current)
+      }
+      return await insertIfNoOutstandingNow({ type: 'sealed-update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag, sealed, rev: 1 }, guard, current)
+    } finally {
+      activeTaskUpdates.delete(itemUid)
+    }
+  }, undefined, 'exclusive')
 }
 
 /** Account-scoped production enqueue. A valid owner is mandatory by type. */
@@ -635,7 +714,7 @@ async function insertIfNoOutstandingNow(
         if (admit && !admit()) return
         store.put(record)
         inserted = true
-        queueCommitGuard(store, tx, guard)
+        queueCommitGuard(store, tx, guard, entry.collectionType === 'tasks' ? admit : undefined)
       } catch (err) {
         abort(err)
       }
@@ -705,6 +784,7 @@ async function replaceStubNow(
   expected: { id: string; rev: number },
   sealed: { iv: number[]; ct: number[] },
   guard: OfflineQueueAccountGuard,
+  admit?: () => boolean,
 ): Promise<boolean> {
   const rev = expected.rev
   const db = await openDB()
@@ -721,11 +801,12 @@ async function replaceStubNow(
         const outstanding = (request.result as QueueEntry[]).filter((entry) => isOutstandingFor(entry, key, guard))
         const current = outstanding[0]
         if (outstanding.length !== 1 || !current?.sealed || current.id !== expected.id || current.rev !== rev) return
+        if (admit && (!admit() || current.status !== 'pending' || current.held)) return
         const next: QueueEntry = { ...current, sealed, rev: rev + 1, retryCount: 0, status: 'pending' }
         delete next.held
         store.put(next)
         replaced = true
-        queueCommitGuard(store, tx, guard)
+        queueCommitGuard(store, tx, guard, admit)
       } catch (err) {
         abort(err)
       }
@@ -746,7 +827,7 @@ async function replaceStubNow(
 export async function casStub(
   id: string,
   rev: number | undefined,
-  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | 'delete',
+  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | { status: 'failed'; retryCount: number } | 'delete',
   guard: OfflineQueueAccountGuard,
   /**
    * `newNoteText`: the change writes new note text (#1267). While this account's session-ended record
@@ -956,10 +1037,11 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       resolve()
     }
   })
-  if (guard && released?.type === 'update' && released.collectionType === 'calendar' &&
-      released.itemUid && released.collectionUid) {
-    const { restoreReleasedEvent } = await import('./sync-page-consumer')
-    await restoreReleasedEvent(released.itemUid, released.collectionUid, guard)
+  if (guard && released?.itemUid && released.collectionUid &&
+      ((released.collectionType === 'calendar' && released.type === 'update') ||
+        (released.collectionType === 'tasks' && released.type === 'sealed-update' && released.status === 'failed' && released.expectedEtag))) {
+    const { restoreReleasedRow } = await import('./sync-page-consumer')
+    await restoreReleasedRow(released.collectionType, released.itemUid, released.collectionUid, guard)
   }
 }
 
@@ -1263,13 +1345,17 @@ export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now(
 /** Whether this account's record is still queued; a session end may have kept it meanwhile (#1267). */
 const replayingCalendarCreates = new Set<string>()
 
-async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number): Promise<boolean> {
+async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number, task?: QueueEntry): Promise<boolean> {
   const db = await openDB()
   assertGuard(guard)
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id)
     request.onsuccess = () => {
       const current = request.result as QueueEntry | undefined
+      // A replay ahead of this tab may have failed, or a delete may have
+      // replaced the update under the same queue ID while this tab waited.
+      if (task && (!current || !isReplayEligible(current) || current.type !== task.type ||
+        current.expectedEtag !== task.expectedEtag || current.retryCount !== task.retryCount)) return resolve(false)
       resolve(current?.accountFingerprint === guard.accountFingerprint && (rev === undefined || current.rev === rev))
     }
     request.onerror = () => reject(request.error)
@@ -1446,18 +1532,25 @@ export async function replay(
     // Only one replay may look up a new event's UID and then create it. Web Locks
     // cover other tabs. The set also covers overlapping retries without Web Locks.
     const draft = entry.collectionType === 'calendar' && entry.type === 'create' && !!entry.sealed
-    const release = await holdReplayLock(draft ? 'exclusive' : 'shared', lockWaitMs)
+    // Two tabs may have read the same task before either acknowledged it.
+    const task = entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag && entry.itemUid
+    const release = await holdReplayLock(draft || task ? 'exclusive' : 'shared', lockWaitMs)
     if (!release) break
     if (draft && replayingCalendarCreates.has(entry.id)) {
       release()
       continue
     }
+    if (task && activeTaskUpdates.has(task)) {
+      release()
+      continue
+    }
+    if (task) activeTaskUpdates.add(task)
     if (draft) replayingCalendarCreates.add(entry.id)
     try {
       assertGuard(guard)
       let queued: boolean
       try {
-        queued = await isStillQueued(entry.id, guard, draft ? entry.rev : undefined)
+        queued = await isStillQueued(entry.id, guard, draft || task ? entry.rev : undefined, task ? entry : undefined)
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) throw err
         // Unknown whether it is still queued: nothing was sent, so no retry is spent.
@@ -1533,13 +1626,14 @@ export async function replay(
       }
       const retryCount = currentEntry.retryCount + 1
       if (currentEntry.sealed) {
-        // Sealed custody is held, never failed or dropped, once retries run out.
-        await casStub(
-          currentEntry.id,
-          currentEntry.rev,
-          retryCount >= MAX_RETRIES ? { retryCount, held: 'retry-exhausted' } : { retryCount },
-          guard,
-        )
+        // Task failures use Retry and Discard. Discard must restore the
+        // latest server row even after the last automatic retry.
+        if (task && retryCount >= MAX_RETRIES) {
+          await casStub(currentEntry.id, currentEntry.rev, { retryCount, status: 'failed' }, guard)
+        } else {
+          await casStub(currentEntry.id, currentEntry.rev,
+            retryCount >= MAX_RETRIES ? { retryCount, held: 'retry-exhausted' } : { retryCount }, guard)
+        }
       } else {
         const status = retryCount >= MAX_RETRIES ? 'failed' : 'pending'
         await updateEntry({ ...currentEntry, retryCount, status }, guard)
@@ -1553,6 +1647,7 @@ export async function replay(
       // If we've hit a network error, stop trying remaining entries
       if (!navigator.onLine) break
     } finally {
+      if (task) activeTaskUpdates.delete(task)
       if (draft) replayingCalendarCreates.delete(entry.id)
       release()
     }

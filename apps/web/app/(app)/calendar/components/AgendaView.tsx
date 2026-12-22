@@ -12,7 +12,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { resolveUserTimezone, shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
 import { dateToPlainDate } from '../lib/all-day'
-import { expandEventsForRange, expandGridEventsForRange, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
+import { expandEventsForRange, expandGridEventsForRange, floatingFromDisplay, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
 
 interface AgendaViewProps {
   events: CalendarEvent[]
@@ -48,11 +48,13 @@ function formatAgendaDate(
   locale: string,
   labels: { today: string; tomorrow: string },
 ): string {
-  if (isSameDay(date, currentDate)) return labels.today
+  const eventDay = allDay ? date : floatingFromDisplay(date, tz)
+  // The agenda range already uses currentDate as a local calendar date, including after navigation.
+  if (isSameDay(eventDay, currentDate)) return labels.today
 
   const tomorrow = new Date(currentDate)
   tomorrow.setDate(currentDate.getDate() + 1)
-  if (isSameDay(date, tomorrow)) return labels.tomorrow
+  if (isSameDay(eventDay, tomorrow)) return labels.tomorrow
 
   return date.toLocaleDateString(formatLocale(locale), {
     weekday: 'short',
@@ -161,7 +163,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
             key={event.id}
             type="button"
             onClick={() => onEventClick?.(event.masterId, event.instanceDate)}
-            className={`w-full text-left rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 transition-colors hover:border-[rgb(var(--primary))] focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+            className={`w-full text-left rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 transition-colors hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
               mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
             }`}
           >

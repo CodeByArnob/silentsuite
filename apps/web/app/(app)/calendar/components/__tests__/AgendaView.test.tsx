@@ -179,12 +179,46 @@ describe('AgendaView floating events in another display zone (review fix: WEB-05
   })
 })
 
-describe('AgendaView upcoming dates of all-day events in any browser zone', () => {
+describe('AgendaView upcoming dates in different browser and calendar zones', () => {
   const originalTz = process.env.TZ
   afterEach(() => {
     if (originalTz === undefined) delete process.env.TZ
     else process.env.TZ = originalTz
     prefs.defaultTimezone = 'UTC'
+  })
+
+  it.each([
+    ['2026-12-07T01:00:00Z', 'Today'],
+    ['2026-12-08T01:00:00Z', 'Tomorrow'],
+  ])('labels a timed event at %s as %s in the calendar zone', (start, label) => {
+    process.env.TZ = 'UTC'
+    prefs.defaultTimezone = 'America/Los_Angeles'
+    renderWithIntl(
+      <AgendaView
+        mode="upcoming"
+        currentDate={new Date('2026-12-06T12:00:00Z')}
+        events={[makeEvent('meeting', 'Team meeting', new Date(start), new Date(Date.parse(start) + 3600000))]}
+      />,
+    )
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('keeps the selected local midnight as the agenda day after navigation', () => {
+    process.env.TZ = 'Europe/Berlin'
+    prefs.defaultTimezone = 'America/Los_Angeles'
+    renderWithIntl(
+      <AgendaView
+        mode="upcoming"
+        currentDate={new Date(2026, 11, 9)}
+        events={[
+          makeEvent('day', 'Day off', new Date(2026, 11, 9), new Date(2026, 11, 10), { allDay: true }),
+          makeEvent('meeting', 'Meeting', new Date('2026-12-09T18:00:00Z'), new Date('2026-12-09T19:00:00Z')),
+          makeEvent('next', 'Follow-up', new Date('2026-12-10T18:00:00Z'), new Date('2026-12-10T19:00:00Z')),
+        ]}
+      />,
+    )
+    expect(screen.getAllByText('Today')).toHaveLength(2)
+    expect(screen.getByText('Tomorrow')).toBeInTheDocument()
   })
 
   // An all-day event is a local calendar date: the browser's own midnight, whatever the calendar's zone is.

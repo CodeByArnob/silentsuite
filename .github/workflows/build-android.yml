@@ -92,6 +92,9 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pytest PyYAML==6.0.3
 
+      - name: Test Android sync policy in Rust
+        run: cargo test --manifest-path sync-core/Cargo.toml --locked --offline
+
       - name: Run Android static Python contracts
         run: python -m pytest ../tests/test_android_*.py -q
 

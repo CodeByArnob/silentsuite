@@ -43,6 +43,7 @@ export function Header() {
   // Changes only on this device that a sign-out would delete, counted for this account.
   const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const menuItemsRef = useRef<(HTMLAnchorElement | HTMLButtonElement | null)[]>([])
 
   const titleKey = Object.entries(titleKeys).find(([path]) =>
@@ -121,6 +122,7 @@ export function Header() {
       items[items.length - 1]?.focus()
     } else if (e.key === 'Escape') {
       e.preventDefault()
+      triggerRef.current?.focus()
       setMenuOpen(false)
     }
   }
@@ -168,6 +170,9 @@ export function Header() {
         {/* User menu */}
         {isAndroidBundle ? (menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />) : <div ref={menuRef} className="relative">
           <button
+            ref={triggerRef}
+            // Keep a pointer click on the trigger from closing on blur and reopening on click.
+            onMouseDown={(event) => { if (menuOpen) event.preventDefault() }}
             onClick={() => setMenuOpen(!menuOpen)}
             className="flex items-center gap-1 rounded-md px-2 py-1.5 min-h-[44px] md:min-h-0 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
             aria-label={chrome('userMenu')}
@@ -186,6 +191,9 @@ export function Header() {
               role="menu"
               aria-label={chrome('userMenu')}
               onKeyDown={handleMenuKeyDown}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false)
+              }}
             >
               <div className="border-b border-[rgb(var(--border))] px-3 py-2">
                 <p className="truncate text-xs text-[rgb(var(--muted))]">

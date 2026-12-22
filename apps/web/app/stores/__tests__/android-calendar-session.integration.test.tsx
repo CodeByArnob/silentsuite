@@ -32,7 +32,7 @@ vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
 const router = vi.hoisted(() => ({ replace: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/calendar/' }))
 vi.mock('@/app/components/theme-toggle', () => ({ ThemeToggle: () => null }))
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 
 const sdk = vi.hoisted(() => ({
   logIn: vi.fn(),

@@ -387,6 +387,38 @@ describe('text typed before Move or Delete whose last save fails', () => {
     await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(TYPED_BODY), { timeout: 10_000 }))
   })
 
+  it('keeps a note deleted while its closing save runs when that save fails before the delete ends', async () => {
+    const { collection, item } = await twoNotesAndATarget()
+    const hold = server.holdNext((method, path) => method === 'post' && /item\/(transaction|batch)$/.test(path))
+    fireEvent.click(ui().getByRole('button', { name: 'Note actions' }))
+    fireEvent.click(within(ui().getByRole('menu', { name: 'Note actions' })).getByRole('menuitem', { name: 'Delete note…' }))
+    fireEvent.click(within(ui().getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
+    await act(() => vi.waitFor(() => expect(deletes.length).toBe(1), { timeout: 10_000 }))
+    await act(async () => { await hold.arrived })
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    await openOtherNote()
+    await act(() => vi.waitFor(() => expect(saves.length).toBe(1), { timeout: 10_000 }))
+    // Precondition: the delete is in flight and A's closing save runs.
+    expect(deletes[0]!.done).toBe(false)
+    expect([saves[0]!.noteId, saves[0]!.content, saves[0]!.settled]).toEqual([item.uid, TYPED_BODY, false])
+    // The closing save fails first: its text is kept.
+    await act(async () => { saves[0]!.fail() })
+    await settle()
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(TYPED_BODY)
+    expect(deletes[0]!.done).toBe(false)
+    // Then the server applies the delete.
+    await act(async () => { hold.release(false) })
+    await act(() => vi.waitFor(() => expect(deletes[0]!.done).toBe(true), { timeout: 15_000 }))
+    await settle()
+    expect(deletes[0]!.result).toBe(true)
+    // The row stays with the kept text, and opening it shows that text.
+    expect(storedNote(item.uid)?.notebookId).toBe(collection.uid)
+    await settleNoteTextForCount()
+    expect(await reopenableTexts()).toEqual([TYPED_BODY])
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(TYPED_BODY), { timeout: 10_000 }))
+  })
+
   it('control: the same closing save failing with the row still listed leaves a held record', async () => {
     const { item } = await twoNotesAndATarget()
     fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })

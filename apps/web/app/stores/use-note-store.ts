@@ -2461,6 +2461,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         // editor still runs, or the text is held after a failed save. That save's record, or the
         // held text's, stays possible.
         let refusedUnsaved = false
+        // Text held only after this point was held by a save that failed while the delete ran.
+        const heldBefore = getHeldNoteDraft(id) !== undefined
         const outcome = await useEtebaseStore.getState().deleteItem('notes', id, {
           collectionUid: shown.notebookId,
           conditional: true,
@@ -2488,8 +2490,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         if (outcome === 'remote') noteWriteAccepted(id, null, [revision, shown.revision])
         // Typing begun on the open editor while the delete was in flight stays shown, and can only be refused.
         // So does a note whose closed editor's last save still runs: if that save fails, its text is
-        // held on this row and in its notebook.
+        // held on this row and in its notebook. A save that already failed while the delete ran
+        // left its text held here: the row stays for it too.
         if (typedSince(id, editor, period) || isNoteSaveClosing(id)) return true
+        if (!heldBefore && getHeldNoteDraft(id) !== undefined) return true
         set((state) => ({ notes: state.notes.filter((n) => n.id !== id) }))
         return true
       } catch (err) {

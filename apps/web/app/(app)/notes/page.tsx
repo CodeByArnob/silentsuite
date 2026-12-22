@@ -201,6 +201,8 @@ const LAYOUT = {
     // A sticky bar stops at the padding edge of the scroll area, 12px below its top, and the note scrolls through that strip.
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
+    // As tall as the controls on it (note-control.ts), so their bottoms clear the bar's underline.
+    titleRow: 'max-md:min-h-[44px]',
     inset: 'max-md:pl-[3.25rem]',
     previewInset: 'max-md:pr-[6.25rem] max-md:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'md:hidden',
@@ -219,6 +221,8 @@ const LAYOUT = {
     headingButtons: 'max-lg:hidden',
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
+    // 44px below 768px or with a coarse pointer, 40px between, the heights of the controls on it (note-control.ts).
+    titleRow: 'max-md:min-h-[44px] md:max-lg:min-h-10 [@media(pointer:coarse)]:max-lg:min-h-[44px]',
     inset: 'max-lg:pl-[3.25rem]',
     previewInset: 'max-lg:pr-[6.25rem] max-lg:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'lg:hidden',
@@ -1963,6 +1967,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     backSlot: layout.backButton,
     backTop: layout.backTop,
     bar: layout.bar,
+    titleRow: layout.titleRow,
     inset: layout.inset,
     previewInset: layout.previewInset,
     previewSlot: layout.previewSlot,

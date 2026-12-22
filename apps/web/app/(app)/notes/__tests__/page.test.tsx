@@ -1361,6 +1361,8 @@ describe('NotesPage', () => {
       const slot = within(bar).getByRole('button', { name: 'Back to notes' }).parentElement!
       expect(slot).toHaveClass('max-md:top-3', 'bottom-2', 'items-center')
       expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+      // The title's row is as tall as the 44px buttons that are centered on it, so none hangs onto the underline.
+      expect(within(bar).getByTestId('note-title-row')).toHaveClass('max-md:min-h-[44px]')
     })
 
     it('draws Preview in the bar below the breakpoint, as one icon button that toggles the mode', () => {
@@ -1806,6 +1808,10 @@ describe('NotesPage', () => {
       const slot = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Back to notes' }).parentElement!
       expect(slot).toHaveClass('max-md:top-3', 'md:max-lg:top-4', 'bottom-2')
       expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+      // The title's row matches the buttons' height at each width (44px below 768px or with a coarse pointer, 40px between) and is untouched from lg up.
+      expect(within(screen.getByTestId('note-bar')).getByTestId('note-title-row')).toHaveClass(
+        'max-md:min-h-[44px]', 'md:max-lg:min-h-10', '[@media(pointer:coarse)]:max-lg:min-h-[44px]',
+      )
       expect(heading().parentElement!.parentElement!).toHaveClass('max-lg:sr-only')
     })
 

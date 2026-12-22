@@ -342,7 +342,7 @@ Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Stra
 2. Select **Note actions** ("..."), then **Delete note…**. The menu is at the right of the bar at the top on a phone and in the row with the notebook menu on a computer.
 3. Confirm with **Delete note**.
 
-The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list; no message says why.
+The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list; no message says why, unless text you typed in the note is kept after a save that was refused or failed: then a message says that its latest text is not saved yet.
 
 If you delete a note while the last save of text you typed in it is still running, for example right after you switched to another note, the note stays in the list until that save ends. If that save fails, its text is kept and the note stays listed with it, so you can open it and use **Save as a copy**. The same happens when a note is deleted on another device while such a save runs. Offline, the web app does not delete a note while that save runs or while its text is kept after a save that was refused or failed: a message says so, and nothing is deleted. The server keeps the note's earlier versions, encrypted; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
 

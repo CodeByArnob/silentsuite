@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'

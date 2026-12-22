@@ -126,6 +126,11 @@ export interface HeldNoteDraft {
   failed?: 'error' | NoteRefusal
   /** A Save as a copy of this text that is running, or why it failed. */
   copy?: 'running' | NoteCopyFailure
+  /**
+   * The note's notebook when the text was held. A note's item never changes notebook (a move makes
+   * a new item), so the text's record can still be written there after its row is gone.
+   */
+  notebookId?: string
 }
 
 export type NoteCopyResult =
@@ -664,7 +669,11 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
       }
       return 'page-only'
     }
-    const collectionUid = known?.collectionUid ?? useNoteStore.getState().notes.find((n) => n.id === id)?.notebookId
+    // The known record's notebook, else the row's, else the one carried with the text (a delete
+    // or sync that removed the row while the note's last save ran).
+    const collectionUid = known?.collectionUid
+      ?? useNoteStore.getState().notes.find((n) => n.id === id)?.notebookId
+      ?? held.notebookId
     if (!collectionUid) return 'page-only'
     // Text the server has not confirmed without refusing it (a save that failed, or text
     // carried to a copy) is held as not confirmed, so it is saved again once it reopens. So is
@@ -1719,6 +1728,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
         // Failed text saves again when its editor opens; refused text waits for an edit or a copy.
         failed: refusal ?? (record.reason === 'retry-exhausted' ? 'error' : 'unproved'),
         ...(record.copy ? { copy: 'unconfirmed' as const } : {}),
+        notebookId: record.collectionUid,
       },
       accountEpoch,
     })
@@ -1931,6 +1941,7 @@ function pageTextOf(id: string): HeldNoteDraft | undefined {
     // A refusal stays with text typed on after it; anything else is held as not confirmed.
     failed: held?.failed ?? 'error',
     copy: held?.copy === 'running' ? undefined : held?.copy,
+    notebookId: held?.notebookId,
   }
 }
 

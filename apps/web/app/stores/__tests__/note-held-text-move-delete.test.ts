@@ -20,6 +20,7 @@ import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
 import {
   beginClosingNoteSave,
   endClosingNoteSave,
+  getHeldNoteDraft,
   holdNoteDraft,
   resetNoteLifecycle,
   settleNoteTextForCount,
@@ -121,9 +122,19 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
     return reopened === 'not-ready' ? reopened : reopened.map((held) => held.draft.content)
   }
 
+  /** Another device deletes the note: the server keeps a tombstone. */
+  async function deletedElsewhere(account: any, collection: any, item: any) {
+    const itemManager = account.getCollectionManager().getItemManager(collection)
+    const tombstone = item._clone()
+    await tombstone.delete()
+    await itemManager.transaction([tombstone])
+    const found = (await itemManager.list()).data.find((candidate: any) => candidate.uid === item.uid)
+    expect(found?.isDeleted).toBe(true)
+  }
+
   /** Text whose save failed while the browser was online, held as the editor holds it. */
-  function heldText(base: HeldNoteDraft['base'], content = DRAFT_BODY): HeldNoteDraft {
-    return { draft: { title: DRAFT_TITLE, content }, base, failed: 'error' }
+  function heldText(base: HeldNoteDraft['base'], content = DRAFT_BODY, notebookId?: string): HeldNoteDraft {
+    return { draft: { title: DRAFT_TITLE, content }, base, failed: 'error', ...(notebookId ? { notebookId } : {}) }
   }
 
   describe('Move', () => {
@@ -170,7 +181,7 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       expect(toastMock.showErrorToast).toHaveBeenCalledWith(DELETE_REFUSED_TOAST)
       // That save fails now: its text goes into a record, as no queued delete refuses it.
       const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag as string }
-      holdNoteDraft(item.uid, heldText(base))
+      holdNoteDraft(item.uid, heldText(base, DRAFT_BODY, collection.uid))
       endClosingNoteSave(item.uid)
       await settleNoteTextForCount()
       expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
@@ -199,6 +210,45 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       useNoteStore.getState().syncFromRemote([])
 
       expect(listed()).toEqual([[item.uid, collection.uid]])
+    })
+
+    it('writes the held record in the note\'s notebook when its last save fails after a sync removed its row', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await deletedElsewhere(account, collection, item)
+      // Precondition: the server no longer lists the note, so a sync removes its row.
+      useNoteStore.getState().syncFromRemote([])
+      expect(listed()).toEqual([])
+
+      // The editor's last save of the typed text fails after that.
+      holdNoteDraft(item.uid, heldText(base, DRAFT_BODY, collection.uid))
+      await settleNoteTextForCount()
+
+      expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+    })
+  })
+
+  describe('held record writer', () => {
+    it('takes the notebook carried with the held text when the page knows no record and lists no row', async () => {
+      const { collection, item, base } = await shownNote()
+      useNoteStore.setState({ notes: [] })
+
+      holdNoteDraft(item.uid, heldText(base, DRAFT_BODY, collection.uid))
+      await settleNoteTextForCount()
+
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held retry-exhausted`])
+    })
+
+    it('writes nothing for held text with no record, no row and no notebook, and keeps it in this page', async () => {
+      const { item, base } = await shownNote()
+      useNoteStore.setState({ notes: [] })
+
+      holdNoteDraft(item.uid, heldText(base))
+      await settleNoteTextForCount()
+
+      expect(await queueSummary()).toEqual([])
+      expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
     })
   })
 })

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { X } from 'lucide-react'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { requestLinkedItem } from '@/app/hooks/use-linked-item-selection'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
@@ -73,6 +74,18 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
   const t = useTranslations('Navigation')
   const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
+  // Consume the search history entry before opening another page or its editor.
+  const selected = useRef<Match | null>(null)
+  function dismiss() {
+    dialog.current?.close()
+    close()
+  }
+  useAndroidOverlayBack(true, () => {
+    const row = selected.current
+    dismiss()
+    if (!row || !available[row.page] || !requestLinkedItem(row.page, row.id, fingerprint)) return
+    if (row.page !== current) router.push('/' + row.page + '/')
+  })
   const [all, setAll] = useState(false)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(30)
@@ -85,13 +98,13 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
     return () => node.close()
   }, [])
   return createPortal(
-    <dialog ref={dialog} onCancel={close} aria-label={t('searchItems')}
+    <dialog ref={dialog} onCancel={dismiss} aria-label={t('searchItems')}
       className="mx-auto mt-3 max-h-[85dvh] w-[95%] max-w-lg rounded-2xl bg-[rgb(var(--background))] p-3 text-[rgb(var(--foreground))] backdrop:bg-black/50">
       <div className="flex items-center gap-1">
         <input type="text" role="searchbox" inputMode="search" autoFocus autoComplete="off" value={query} aria-label={t('searchItems')} placeholder={t('searchItems')}
           onChange={event => { setQuery(event.target.value); setLimit(30) }}
           className="min-h-11 min-w-0 flex-1 rounded-lg bg-[rgb(var(--surface))] px-3 text-base placeholder:text-[rgb(var(--muted))]" />
-        <button type="button" aria-label={t('closeSearch')} className="grid h-11 w-11 place-items-center" onClick={close}><X size={20} /></button>
+        <button type="button" aria-label={t('closeSearch')} className="grid h-11 w-11 place-items-center" onClick={dismiss}><X size={20} /></button>
       </div>
       {allowAll && <>
         {current && <div className="mt-2 flex gap-2">
@@ -105,9 +118,9 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
       {rows.slice(0, limit).map(row => <button type="button" key={row.page + row.id}
         className="flex min-h-12 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-sm hover:bg-[rgb(var(--surface))]"
         onClick={() => {
-          if (!requestLinkedItem(row.page, row.id, fingerprint)) return
-          close()
-          if (row.page !== current) router.push('/' + row.page + '/')
+          if (selected.current) return
+          selected.current = row
+          window.history.back()
         }}>
         <bdi className="truncate">{row.title || t('searchUntitled')}</bdi>
         {scope === 'all' && <span className="text-xs text-[rgb(var(--muted))]">{t(row.page)}</span>}

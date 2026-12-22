@@ -5509,6 +5509,39 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         stoken = nextStoken(response)
       } while (true)
     }
+    // A move's source delete (`movedCopy`) is sent only while the copy the move made is live, so a
+    // copy deleted meanwhile leaves the source in place instead of losing both. A read that fails is
+    // thrown as the source's own reads are; a record that names no usable copy counts as a copy gone.
+    const movedCopyLive = async (): Promise<boolean> => {
+      const copy = entry.movedCopy
+      if (!copy || typeof copy.collectionUid !== 'string' || !copy.collectionUid
+        || typeof copy.itemUid !== 'string' || !copy.itemUid
+        // A move's copy is a new item: a record naming the item itself names no copy.
+        || copy.itemUid === entry.itemUid) return false
+      // A delete of the copy waiting in this browser's queue is sent after this one: sending this
+      // one would delete both.
+      const copyDeleteQueued = async () => {
+        assertOfflineQueueAccountGuard(guard, get())
+        const queued = await getQueuedMutations(guard)
+        assertOfflineQueueAccountGuard(guard, get())
+        return queued.some((other) => other.id !== entry.id && other.type === 'delete'
+          && other.collectionType === entry.collectionType && other.itemUid === copy.itemUid)
+      }
+      if (await copyDeleteQueued()) return false
+      let copyCollection: any
+      try {
+        copyCollection = await core.getCollection(account, copy.collectionUid)
+      } catch (err) {
+        // A collection this account can no longer read holds no copy for it.
+        if (sdkErrorNamed(err, 'NotFoundError')) return false
+        throw err
+      }
+      assertOfflineQueueAccountGuard(guard, get())
+      if (copyCollection.isDeleted) return false
+      if (!(await findRemoteItemByUid(copyCollection, copy.itemUid))) return false
+      // Checked again after the reads: another tab can queue a delete of the copy meanwhile.
+      return !(await copyDeleteQueued())
+    }
 
     const publishConfirmedReplayItem = (
       item: any,
@@ -5876,6 +5909,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
             return { remoteMutationConfirmed: true }
           }
+          // Checked last, so that only the delete request itself follows the read of the copy.
+          const copyLive = entry.movedCopy !== undefined && await movedCopyLive()
+          assertOfflineQueueAccountGuard(guard, get())
+          if (entry.movedCopy !== undefined && !copyLive) return { remoteMutationConfirmed: true }
           const result = await core.deleteItemIfUnchanged(account, owner, child, {
             etagOverride: entry.expectedEtag,
             beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
@@ -5917,6 +5954,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Already gone on the server (deleted elsewhere, or an earlier delete
         // whose response was lost): the wanted end state holds.
         if (!item) return { remoteMutationConfirmed: true }
+        // An offline move at an unknown revision: sent, as above, only while its copy is live.
+        if (entry.movedCopy !== undefined && !(await movedCopyLive())) return { remoteMutationConfirmed: true }
+        assertOfflineQueueAccountGuard(guard, get())
         await drop(collection, item)
         assertOfflineQueueAccountGuard(guard, get())
         return { remoteMutationConfirmed: true }
@@ -6677,6 +6717,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           // Online it is sent at once below, so the shared "Saved offline" toast would be wrong
           // for it; offline the toast is shown as before.
           const releaseOfflineToast = offline ? undefined : quietOfflineToastForDelete(type, itemUid)
+          // Replay sends the source delete only while this copy is live: a copy deleted meanwhile (as
+          // a duplicate, say) leaves the source in place instead of losing both.
+          const movedCopy = { collectionUid: targetCollection.uid, itemUid: created.uid }
           try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             if (sourceRevision !== undefined) {
@@ -6684,20 +6727,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               // stays: offline the copy is taken back as before (unless the caller keeps both);
               // after a server error the source may already be gone, so both stay.
               const admitted = options?.offlineAllowed !== false && await insertIfNoOutstanding(
-                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision },
+                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: sourceRevision, movedCopy },
                 offlineQueueGuard,
               )
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
               if (!admitted) return offline && !options?.keepBothOnNetworkError ? await takeBackCopy() : keptBoth()
             } else if (offline) {
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item), movedCopy }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             } else {
               // After a server error the source can show again until this delete is sent, so it is
               // removed only at the revision this move was asked at: a later edit to it stays.
               const revision = core.savedRevisionOf(item)
               if (!revision) return keptBoth()
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision }, offlineQueueGuard)
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision, movedCopy }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             }
           } catch (queueErr) {

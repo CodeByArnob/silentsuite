@@ -212,12 +212,12 @@ describe('Save as a copy when the record write that carries the copy fails', () 
   it('AC2: sends no copy when the copy-carrying write answers blocked and the text had no record yet', async () => {
     const { account, collection, item, base } = await savedNote()
     const onDisk: number[] = []
-    const { writes, state } = await watchRecordWrites({
-      1: async () => {
-        onDisk.push((await heldRecords(item.uid)).length)
-        return 'blocked'
-      },
-    }, { holdFirstUntilCopyStored: true })
+    // A blocked write is tried three times. Keep the same failure for all attempts.
+    const block: Override = async () => {
+      onDisk.push((await heldRecords(item.uid)).length)
+      return 'blocked'
+    }
+    const { writes, state } = await watchRecordWrites({ 1: block, 2: block, 3: block }, { holdFirstUntilCopyStored: true })
     const posts = countItemPosts(collection)
     expect(await heldRecords(item.uid)).toEqual([])
 
@@ -225,7 +225,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
 
     expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended, write.result === 'blocked'])).toEqual([[false, 'resolved', false], [true, 'resolved', true]])
     expect(state.firstWhenCopyStored).toBe('running')
-    expect(onDisk).toEqual([1])
+    expect(onDisk).toEqual([1, 1, 1])
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
   })
 
@@ -237,7 +237,6 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     const onDisk: number[] = []
     vi.spyOn(queue, 'readOutstanding').mockImplementation(async (...args: Parameters<typeof realRead>) => {
       if (readBack.armed && args[0].itemUid === item.uid) {
-        readBack.armed = false
         readBack.failed += 1
         throw new DOMException('Read copy record', 'UnknownError')
       }
@@ -245,7 +244,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     })
     const { writes } = await watchRecordWrites({
       0: async (run) => {
-        // The first write has no known record, so its only queue read is the read-back after the insert.
+        // Fail both reads after the insert, then allow the separate check before upload.
         readBack.armed = true
         try {
           return await run()
@@ -265,7 +264,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
 
     // Preconditions: the first write's read-back threw after the insert, so the record is on disk while the
     // page does not know it; the second write, finding that record, wrote nothing.
-    expect(readBack.failed).toBe(1)
+    expect(readBack.failed).toBe(2)
     expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended, write.result])).toEqual([[false, 'rejected', undefined], [true, 'resolved', null]])
     expect(onDisk).toEqual([1])
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
@@ -278,7 +277,6 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     const readBack = { armed: false, failed: 0 }
     vi.spyOn(queue, 'readOutstanding').mockImplementation(async (...args: Parameters<typeof realRead>) => {
       if (readBack.armed && args[0].itemUid === item.uid) {
-        readBack.armed = false
         readBack.failed += 1
         throw new DOMException('Read copy record', 'UnknownError')
       }
@@ -287,7 +285,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     const { writes } = await watchRecordWrites({
       0: async () => { throw quota() },
       1: async (run) => {
-        // No record is known, so the write's only queue read is the read-back after its insert.
+        // Fail both reads after the insert, then allow the separate check before upload.
         readBack.armed = true
         try {
           return await run()
@@ -303,7 +301,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
 
     // Preconditions: the first write stored nothing; the second stored the text with the copy, and its
     // read-back threw, so the page does not know the record.
-    expect(readBack.failed).toBe(1)
+    expect(readBack.failed).toBe(2)
     expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended])).toEqual([[false, 'rejected'], [true, 'rejected']])
     await expectCopied(result, posts, account, collection)
     // The record holds this text with the copy that went out, so a reload re-sends that same copy.
@@ -318,7 +316,7 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     expect(copies.map((copy: any) => copy.uid)).toEqual([payload.copy?.uid])
   })
 
-  it('AC4: sends no copy when the copy-carrying write cannot seal and the page forgets the record on disk', async () => {
+  it('AC4: sends no copy when the copy-carrying write cannot seal and the page keeps the record on disk', async () => {
     const { account, collection, item, base } = await savedNote()
     const cache = await import('@/app/lib/data-cache')
     const realSeal = cache.sealQueuePayload
@@ -332,27 +330,26 @@ describe('Save as a copy when the record write that carries the copy fails', () 
       }
       return realSeal(...args)
     })
-    const { writes, state } = await watchRecordWrites({
-      1: async (run) => {
-        onDisk.push((await heldRecords(item.uid)).length)
-        seal.failing = true
-        try {
-          return await run()
-        } finally {
-          seal.failing = false
-        }
-      },
-    }, { holdFirstUntilCopyStored: true })
+    const failSeal: Override = async (run) => {
+      onDisk.push((await heldRecords(item.uid)).length)
+      seal.failing = true
+      try {
+        return await run()
+      } finally {
+        seal.failing = false
+      }
+    }
+    const { writes, state } = await watchRecordWrites({ 1: failSeal, 2: failSeal, 3: failSeal }, { holdFirstUntilCopyStored: true })
     const posts = countItemPosts(collection)
     expect(await heldRecords(item.uid)).toEqual([])
 
     const result = await saveCopy(item.uid, base)
 
-    // Preconditions: the first write made the record; the second could not seal and wrote nothing (null).
-    expect(seal.failed).toBe(1)
-    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended, write.result === null])).toEqual([[false, 'resolved', false], [true, 'resolved', true]])
+    // Preconditions: the first write made the record; each attempt to seal the copy was blocked.
+    expect(seal.failed).toBe(3)
+    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended, write.result === 'blocked'])).toEqual([[false, 'resolved', false], [true, 'resolved', true]])
     expect(state.firstWhenCopyStored).toBe('running')
-    expect(onDisk).toEqual([1])
+    expect(onDisk).toEqual([1, 1, 1])
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
   })
 

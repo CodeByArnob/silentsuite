@@ -1,5 +1,6 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto'
+import { installLocks } from './web-locks-test-utils'
 import { createRequire } from 'node:module'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -775,7 +776,12 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
       const task = rows.get(collections[1].uid)![0]
       const text = core.serializeTask({ ...core.deserializeTask(await task.getContent(1)), title: 'Pending task' })
       const write = vi.spyOn(core, 'updateItemIfUnchanged').mockRejectedValueOnce(new TypeError('Network request failed'))
-      expect(await store.getState().updateItem('tasks', task.uid, text)).toBe('queued')
+      const restoreLocks = installLocks()
+      try {
+        expect(await store.getState().updateItem('tasks', task.uid, text)).toBe('queued')
+      } finally {
+        restoreLocks()
+      }
       store.getState().destroy()
       offline = true
       await open()

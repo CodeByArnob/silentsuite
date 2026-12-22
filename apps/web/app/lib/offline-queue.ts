@@ -572,6 +572,9 @@ export function queueTaskEdit(
   persist: (replacing: boolean) => Promise<boolean>,
   current?: () => boolean,
 ): Promise<boolean> {
+  // Another tab could acknowledge the pointer while we replace its body.
+  // Leave existing work replayable, but never promise new custody without a lock.
+  if (!hasReplayLock()) return Promise.resolve(false)
   return asQueueWriter(guard, async () => {
     if (activeTaskUpdates.has(itemUid)) return false
     activeTaskUpdates.add(itemUid)
@@ -987,10 +990,11 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       resolve()
     }
   })
-  if (guard && released?.type === 'update' && released.collectionType === 'calendar' &&
-      released.itemUid && released.collectionUid) {
-    const { restoreReleasedEvent } = await import('./sync-page-consumer')
-    await restoreReleasedEvent(released.itemUid, released.collectionUid, guard)
+  if (guard && released?.type === 'update' && released.itemUid && released.collectionUid &&
+      (released.collectionType === 'calendar' ||
+        (released.collectionType === 'tasks' && released.status === 'failed' && released.expectedEtag))) {
+    const { restoreReleasedRow } = await import('./sync-page-consumer')
+    await restoreReleasedRow(released.collectionType, released.itemUid, released.collectionUid, guard)
   }
 }
 

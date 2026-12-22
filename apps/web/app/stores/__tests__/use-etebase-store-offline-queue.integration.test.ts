@@ -1439,7 +1439,9 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     let batches: string[]
     let fault: 'none' | 'offline-before-apply' | 'response-lost'
 
+    let restoreLocks: () => void
     beforeEach(async () => {
+      restoreLocks = installLocks()
       const actualCore = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
       // This file mocks core createItem; these cases use the actual one, so the SDK sends the write.
       coreMock.createItem.mockImplementation(actualCore.createItem)
@@ -1470,6 +1472,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     })
 
     afterEach(async () => {
+      restoreLocks()
       EtebaseRequest.default = originalRequest
       vi.restoreAllMocks()
       await clearDataCache()
@@ -1517,6 +1520,85 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       return { task, serverTexts, peerEdit, marker, manager }
     }
 
+    it.each(['online', 'offline', 'read-only'] as const)('checks task access while discovery holds replay (%s)', async mode => {
+      const { task, serverTexts } = await existingTask()
+      useEtebaseStore.setState({ offlineReplayBlocked: true })
+      if (mode === 'read-only') useEtebaseStore.getState().collections.tasks[0].encryptedCollection.accessLevel = 0
+      if (mode === 'offline') fault = 'offline-before-apply'
+      const outcome = await useTaskStore.getState().updateTask(task.id, { title: 'During discovery' })
+      await useTaskStore.getState().toggleComplete(task.id)
+      if (mode === 'read-only') {
+        expect(outcome).toBe(false)
+        expect(batches).toEqual(['acknowledged'])
+        expect(await getAll()).toEqual([])
+        expect(useTaskStore.getState().tasks[0]).toMatchObject({ title: 'Original', completed: false })
+        return
+      }
+      expect(outcome).toBe(mode === 'online' ? 'remote' : 'queued')
+      if (mode === 'offline') {
+        fault = 'none'
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+        expect(await getAll()).toHaveLength(1)
+        useEtebaseStore.setState({ offlineReplayBlocked: false })
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      }
+      const saved = (await serverTexts())[0]!.text
+      expect(saved).toContain('SUMMARY:During discovery')
+      expect(saved).toContain('STATUS:COMPLETED')
+    })
+
+    it.each(['edit', 'delete'])('discard restores the polled task after a peer %s and an empty delta', async action => {
+      const { task, manager, peerEdit } = await existingTask()
+      const { createWebPageConsumer } = await import('@/app/lib/sync-page-consumer')
+      const core = await import('@silentsuite/core')
+      const consumer = createWebPageConsumer(core, useEtebaseStore.getState().account, getAccountEpoch())
+      const poll = async (rows: any[]) => {
+        const page = await consumer.begin('etebase.vtodo', task.listId!)!(rows, false, () => true)
+        page!.check()
+        page!.publish()
+      }
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      if (action === 'edit') await peerEdit()
+      else {
+        const peer = await manager.fetch(task.id)
+        peer.delete()
+        await manager.batch([peer])
+      }
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      useSyncStore.setState({ failedQueueCount: 1 })
+      try {
+        await poll([await manager.fetch(task.id)])
+        expect(useTaskStore.getState().tasks[0]?.title).toBe('Local')
+        await clearFailed(queueGuard())
+      } finally {
+        useSyncStore.setState({ failedQueueCount: 0 })
+      }
+      await poll([])
+      expect(await getAll()).toEqual([])
+      expect(useTaskStore.getState().tasks.map(row => row.title)).toEqual(action === 'edit' ? ['Peer edit'] : [])
+    })
+
+    it('refuses offline task custody without Web Locks but still saves online', async () => {
+      const { task } = await existingTask()
+      restoreLocks()
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Online' })).toBe('remote')
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Cannot keep' })).toBe(false)
+      expect(await getAll()).toEqual([])
+      expect(await getItemsByType('tasks')).toEqual([])
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Online')
+      expect(toastMock.showErrorToast).toHaveBeenCalledOnce()
+    })
+
+    it('accepts a second save on the exact bytes just written even if parsing normalizes them', async () => {
+      const { task } = await existingTask()
+      expect(await useTaskStore.getState().updateTask(task.id, { categories: [''], percent_complete: 100, completed: false })).toBe('remote')
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Second' })).toBe('remote')
+    })
+
     it.each(['account', 'disabled', 'other tab'] as const)('rejects an interrupted save after a boundary (%s)', async boundary => {
       const { task, marker } = await existingTask()
       const request = server.holdNext((_, path) => path.endsWith('item/transaction'))
@@ -1539,23 +1621,18 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     })
 
     it('excludes another tab from task replay until acknowledgement', async () => {
-      const restore = installLocks()
-      try {
-        const { task } = await existingTask()
-        fault = 'offline-before-apply'
-        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Exclusive' })).toBe('queued')
-        let granted = false
-        await replay(async () => {
-          const second = await holdReplayLock('shared', 20)
-          granted = !!second
-          second?.()
-          return { remoteMutationConfirmed: true }
-        }, queueGuard())
-        expect(granted).toBe(false)
-        expect(await getAll()).toEqual([])
-      } finally {
-        restore()
-      }
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Exclusive' })).toBe('queued')
+      let granted = false
+      await replay(async () => {
+        const second = await holdReplayLock('shared', 20)
+        granted = !!second
+        second?.()
+        return { remoteMutationConfirmed: true }
+      }, queueGuard())
+      expect(granted).toBe(false)
+      expect(await getAll()).toEqual([])
     })
 
     it('does not retry a task that failed while another replay waited for the lock', async () => {

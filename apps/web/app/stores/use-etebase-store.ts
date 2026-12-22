@@ -6436,8 +6436,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       assertCurrentAccountEpoch(accountEpoch)
       if (type === 'tasks' && taskGeneration) {
         const revision = core.savedRevisionOf(item)
+        // Discovery pauses replay. Previously discovered lists retain their
+        // access level, while a cold offline copy opens task lists read-only.
         const current = () => get().offlineCopy?.generation === taskGeneration && offlineGeneration() === taskGeneration &&
-          get().offlineReplayBlocked === false &&
           get().itemCache.get(itemUid) === item && get().itemCollectionMap.get(itemUid) === collection.uid &&
           canWriteCollection(resolveCollection(get().collections, type, collection.uid))
         if (!revision || !current()) return false
@@ -6474,7 +6475,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const remote = core.deserializeTask(source)
           if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
           if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
-          if (core.serializeTask(remote) !== options.taskBase) return false
+          // A just-saved body can be byte-identical even when parsing
+          // normalizes categories or completion before the next repaint.
+          if (source !== options.taskBase && core.serializeTask(remote) !== options.taskBase) return false
         }
         beforeDispatch()
         try {

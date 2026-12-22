@@ -1069,6 +1069,34 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(toastMock.showErrorToast.mock.calls).toEqual([[EVENT_RESTORED]])
     })
 
+    it('a single event move whose source delete answers 503 keeps both when another tab\'s edit of the event waits', async () => {
+      const { account, source, target, item, event } = await shownEvent()
+      // Another tab edits the event while the connection is lost; this tab still shows the old text.
+      const otherTabContent = serializeCalendarEvent({ ...event, title: 'Other tab title' })
+      server.offline = true
+      expect(await useEtebaseStore.getState().updateItem('calendar', item.uid, otherTabContent, { persistEncryptedOfflineContent: true })).toBe('queued')
+      server.offline = false
+      expect(queued(await getAll(queueGuard()))).toEqual([['update', source.uid, item.uid, item.etag]])
+      const sourceWrites = answerFirstWrite(source, 503, false)
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      // The source delete is not merged into the waiting edit: both stay, and the user is told.
+      expect(sourceWrites).toEqual(['not applied'])
+      expect(await liveTexts(account, target)).toEqual([expect.stringContaining('SUMMARY:Planning\r\n')])
+      expect(queued(await getAll(queueGuard()))).toEqual([['update', source.uid, item.uid, item.etag]])
+      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED])
+      expect(replayRuns).toEqual([])
+
+      await replayAll()
+
+      // The other tab's edit reaches the server; the copy holds what this tab showed.
+      expect(await serverState(account, source, item.uid)).toBe(otherTabContent)
+      expect(await liveTexts(account, target)).toEqual([expect.stringContaining('SUMMARY:Planning\r\n')])
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
     it('a single event move whose source delete answers 503 at an unknown revision keeps both and says so', async () => {
       const { account, source, target, item, content } = await shownEvent()
       // A cached item whose saved revision is not known: no revision to queue the delete at.

@@ -133,6 +133,7 @@ describe('Header route title', () => {
 
 describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => {
   async function openMenu() {
+    nav.android = false
     renderHeader('en')
     const button = screen.getByRole('button', { name })
     button.focus()

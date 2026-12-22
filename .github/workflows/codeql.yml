@@ -1,14 +1,19 @@
-name: CodeQL trial
+name: CodeQL
 
 on:
   pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: codeql-trial-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -16,6 +21,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       languages: ${{ steps.select.outputs.languages }}
+      upload: ${{ steps.select.outputs.upload }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,12 +33,27 @@ jobs:
         shell: bash
         run: |
           languages=(actions javascript-typescript python)
-          # Compare the PR merge commit with its base. Changes to this trial
-          # always exercise both builds, even on a workflow-only PR.
+          workflow=.github/workflows/codeql.yml
+          upload=always
+          # The PR introducing this workflow can run alongside default setup.
+          # Only publish PR results once the base already has this workflow.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base_workflow=$(git ls-tree --name-only HEAD^1 -- "$workflow")
+            if [[ -z "$base_workflow" ]]; then
+              upload=never
+            fi
+          fi
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+
+          # Limit mobile builds only on PRs. Workflow changes exercise both.
           include_if_changed() {
             local language=$1 status=0
             shift
-            git diff --quiet --no-renames HEAD^1 HEAD -- .github/workflows/codeql-trial.yml "$@" || status=$?
+            if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+              languages+=("$language")
+              return
+            fi
+            git diff --quiet --no-renames HEAD^1 HEAD -- "$workflow" "$@" || status=$?
             case "$status" in
               0) ;;
               1) languages+=("$language") ;;
@@ -48,6 +69,9 @@ jobs:
 
   analyze:
     needs: changes
+    permissions:
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -99,12 +123,11 @@ jobs:
           -destination 'generic/platform=iOS Simulator' -configuration Release
           CODE_SIGNING_ALLOWED=NO build
 
-      # Leave publication to the existing code scanning setup during the trial.
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         id: analyze
         with:
           category: /language:${{ matrix.language }}
-          upload: never
+          upload: ${{ needs.changes.outputs.upload }}
           upload-database: false
 
       - name: Check that CodeQL extracted app sources

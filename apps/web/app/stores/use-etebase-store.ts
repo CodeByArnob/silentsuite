@@ -1084,7 +1084,7 @@ function settleKeptChangesReturn(accountEpoch: number): void {
  * Opens this account's held refused-text records (#1113 D1): sealed v2 note records
  * held as 'base-changed' or 'retry-exhausted', and those replay held as 'target-missing' (a
  * Retry after the note or its notebook was deleted). An offline edit (v1) held as 'target-missing'
- * or 'base-changed' is first converted to v2 note text, as replay now holds such edits.
+ * (by main's replay) or 'base-changed' (by any replay) is first converted to v2 note text.
  * Only records of the current account fingerprint are read,
  * and each opens only under its own `<fingerprint>|notes|<itemUid>` binding. Each is
  * decoded on its own; one that does not open or validate is left as it is. Resolves
@@ -1124,9 +1124,11 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     let plaintext = opened.plaintext
     let rev = entry.rev
     if (payload.v === 1) {
-      // An offline edit replay held because its note or notebook was gone, or the note changed
-      // elsewhere, before replay held such edits as note text: converted as replay converts them
-      // (holdNoteEdit), at its revision. A record that moved on, or does not seal, is left as it is.
+      // An offline edit replay held because the note changed elsewhere (replay keeps it an offline
+      // edit, so the same editor's next save still goes into it), or because its note or notebook
+      // was gone before replay held such edits as note text: converted as replay converts the
+      // latter (holdNoteEdit), at its revision. A record that moved on, or does not seal, is left
+      // as it is.
       if (reason !== 'target-missing' && reason !== 'base-changed') continue
       const text: SealedNotePayload = { v: 2, kind: 'note', body: payload.body, base: payload.base, prior: payload.prior }
       plaintext = JSON.stringify(text)
@@ -5696,13 +5698,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!resealed) throw new ReplayNotConfirmedError('Sealed custody changed during replay')
           rev = (rev ?? 0) + 1
         }
-        // An offline note edit (a v1 record) held because its note or notebook is gone, or because
-        // the note changed elsewhere, is held as the note's text: the same body, base and prior in a
-        // v2 payload under the same binding, as holdAsReadOnlyNoteText below does, so a page start
-        // reopens it (openHeldNoteRecords opens v2 note text only) as refused text that offers Save
-        // as a copy and is never saved on its own. Not sealed: held as it is. Any other record is
-        // held as it is.
-        const holdNoteEdit = async (reason: 'target-missing' | 'base-changed'): Promise<never> => {
+        // An offline note edit (a v1 record) held because its note or notebook is gone is held as the
+        // note's text: the same body, base and prior in a v2 payload under the same binding, as
+        // holdAsReadOnlyNoteText below does, so a page start reopens it as refused text that offers
+        // Save as a copy and is never saved on its own. Not sealed: held as it is. Any other record is
+        // held as it is. One held because the note changed elsewhere stays an offline edit, as on
+        // main, so a later save of the same editor still goes into it; a page start converts it
+        // (openHeldNoteRecords).
+        const holdNoteEdit = async (reason: 'target-missing'): Promise<never> => {
           if (payload.kind !== 'note' || payload.v !== 1) return hold(reason)
           const text: SealedNotePayload = { v: 2, kind: 'note', body: payload.body, base: payload.base, prior: payload.prior }
           const sealed = await cacheSealQueuePayload(JSON.stringify(text), `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
@@ -5792,7 +5795,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!child) return holdNoteEdit('target-missing')
           // Deleted elsewhere: the item is gone, not changed (#744).
           if (child.isDeleted) return holdNoteEdit('target-missing')
-          if (!await proves(child)) return holdNoteEdit('base-changed')
+          if (!await proves(child)) return hold('base-changed')
           const provedRevision = core.savedRevisionOf(child)
           if (!provedRevision) throw new ReplayNotConfirmedError('Sealed custody target revision is unknown')
           if (kind === 'note') {

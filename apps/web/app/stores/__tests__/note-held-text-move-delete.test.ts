@@ -390,21 +390,51 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
     })
 
-    it('converts the edit replay holds as base-changed (the note changed on another device) into note text that reopens after a reload', async () => {
+    it('holds the edit as an offline edit when the note changed on another device, and converts it into note text that reopens after a reload', async () => {
       const { account, collection, item, base } = await shownNote()
       await offlineEdit(item, base)
       await changedElsewhere(account, collection, item)
 
       await useSyncStore.getState().replayOfflineQueue()
 
+      // Replay holds it as main does: the offline edit (v1), only its held mark changed.
       expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
-      expect(await recordPayload(item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
+      expect(await recordPayload(item.uid)).toMatchObject({ v: 1, kind: 'note', body: { content: DRAFT_BODY } })
       await reload(collection, item)
       expect(await reopenableTexts()).toEqual([DRAFT_BODY])
       expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+      // The page that reopened it converted it into note text.
+      expect(await recordPayload(item.uid)).toMatchObject({ v: 2, kind: 'note', body: { content: DRAFT_BODY } })
     })
 
-    it('reopens an offline edit already held as base-changed before this change', async () => {
+    it('keeps text typed in the same editor after replay held the edit as base-changed in that record, and reopens it after a reload', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await offlineEdit(item, base)
+      await changedElsewhere(account, collection, item)
+      await useSyncStore.getState().replayOfflineQueue()
+      const [record] = await getAll(queueGuard())
+      // Precondition: replay held the offline edit, and the open editor's next save starts from it.
+      expect(record?.held).toBe('base-changed')
+      const typedBase = { title: DRAFT_TITLE, content: DRAFT_BODY, revision: null }
+
+      // More typing in that editor: its save goes into the held edit, as on main.
+      const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: LATER_BODY }, { base: typedBase })
+      expect(saved).toBe(true)
+      await settleNoteTextForCount()
+
+      // The newer text is in the note's one record, which waits as an offline edit again.
+      expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual([record!.id])
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}`])
+      expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+      // The next replay holds it again, and a reload reopens the newer text.
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
+      await reload(collection, item)
+      expect(await reopenableTexts()).toEqual([LATER_BODY])
+      expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+    })
+
+    it('reopens an offline edit held as base-changed by main\'s replay', async () => {
       const { collection, item, base } = await shownNote()
       await offlineEdit(item, base)
       // Held as main's replay held it: the v1 record, only its held mark changed.

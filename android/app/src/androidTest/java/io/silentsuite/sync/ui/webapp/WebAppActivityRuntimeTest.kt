@@ -836,7 +836,7 @@ class WebAppActivityRuntimeTest {
                 assertFalse(ContentResolver.getSyncAutomatically(account, authority))
 
                 ContentResolver.setIsSyncable(account, authority, 1)
-                // Manual sync includes the enabled calendar even while automatic sync is paused.
+                // Reset removes managed modes. Both default adapters receive manual sync while automatic sync is paused.
                 val previousDispatch = requestSyncDispatchOverride
                 val dispatched = mutableListOf<String>()
                 try {
@@ -846,7 +846,7 @@ class WebAppActivityRuntimeTest {
                         dispatched.add(target)
                     }
                     assertTrue(settingsCommand(scenario, "syncAll").getBoolean("ok"))
-                    assertEquals(listOf(authority), dispatched)
+                    assertEquals(listOf(App.addressBooksAuthority, authority), dispatched)
                 } finally {
                     requestSyncDispatchOverride = previousDispatch
                 }

@@ -159,6 +159,7 @@ Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
 
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
+  If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
 - **Only sync to Android** shows sync status and collections on the page.
   From there you can check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web

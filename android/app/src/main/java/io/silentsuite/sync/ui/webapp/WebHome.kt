@@ -10,6 +10,7 @@ import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.ui.setup.ConnectivityPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
@@ -123,7 +124,9 @@ internal object WebHome {
         calendar.repairShared(row)
         if (canOpen(context, row)) return calendar.open(context, row, home = true)
         // Try only an already consented profile. Never enable a profile or copy a native session.
-        return launcher && canUpgrade(context, row) && calendar.open(context, row, upgrade = true)
+        return launcher && canUpgrade(context, row) &&
+            runCatching { ConnectivityPolicy.isConnected(context) }.getOrDefault(false) &&
+            calendar.open(context, row, upgrade = true)
     }
 
     fun canUpgrade(context: Context, row: ExactAccountIdentity): Boolean = runCatching {

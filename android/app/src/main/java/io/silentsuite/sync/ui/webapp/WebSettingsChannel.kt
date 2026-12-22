@@ -179,7 +179,7 @@ internal class WebSettingsChannel(
 
     fun systemSyncChanged() {
         val document = committed ?: return
-        if (admitted(document) && path(view.url) !in settingsPaths)
+        if (admitted(document))
             view.evaluateJavascript("window.dispatchEvent(new Event('systemsyncchange'))", null)
     }
 

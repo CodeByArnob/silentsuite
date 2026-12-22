@@ -51,16 +51,15 @@ export function AndroidDrawer({ email, close, signOut }: {
   const [editing, setEditing] = useState(false)
   const data = useNavigationStatus()
   const system = useTranslations('SystemSync')
-  const shared = useTranslations('SharedSync')
   const status = useSyncStore(s => s.syncStatus)
   const warning = useSyncStore(s => s.partialLoad || s.heldQueueCount > 0 || s.pendingQueueCount > 0)
   const last = useSyncStore(s => s.lastSyncedAt)
   const appState = status === 'synced'
-    ? warning ? shared('statusNeedsAttention') : system(last ? 'status.SYNCED' : 'status.NEVER_SYNCED')
-    : status === 'syncing' ? system('status.SYNCING') : shared(status === 'offline' ? 'statusOffline' : 'statusError')
+    ? warning ? t('attention') : system(last ? 'status.SYNCED' : 'status.NEVER_SYNCED')
+    : status === 'syncing' ? system('status.SYNCING') : t(status === 'offline' ? 'offline' : 'syncFailed')
 
   function detail(key: string) {
-    if (key === 'notes') return notes ? t('webOnly') + ' · ' + appState : null
+    if (key === 'notes') return t('webOnly') + ' · ' + (notes ? appState : t('off'))
     if (!data || !(key === 'calendar' || key === 'contacts' || key === 'tasks')) return null
     const { mode, label } = data[key]
     if (mode === 'webOnly') return t(mode) + ' · ' + appState
@@ -112,10 +111,10 @@ export function AndroidDrawer({ email, close, signOut }: {
         <nav aria-label={t('mobileNavigation')}>
           {items.filter(tab => editing || tab.visible).map(({ labelKey, icon: Icon, href, visible }) => (
             <div key={labelKey} className="flex items-center">
-              <a href={href} onClick={navigate} aria-label={t(labelKey)} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
+              <a href={href} onClick={navigate} aria-label={t(labelKey)} aria-describedby={`menu-${labelKey}-status`} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
                 className={row + ' min-w-0 aria-[current=page]:bg-[rgb(var(--primary))]/10 aria-[current=page]:text-[rgb(var(--primary-text))]'}>
                 <Icon size={19} className="shrink-0" />
-                <span>{t(labelKey)}<span className="block text-xs font-normal text-[rgb(var(--muted))]">{detail(labelKey)}</span></span>
+                <span>{t(labelKey)}<span id={`menu-${labelKey}-status`} className="block text-xs font-normal text-[rgb(var(--muted))]">{detail(labelKey)}</span></span>
               </a>
               {editing && <label className="grid h-12 w-12 shrink-0 place-items-center">
                 <input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={visible} aria-label={t(labelKey)} onChange={() => toggle(labelKey)} />

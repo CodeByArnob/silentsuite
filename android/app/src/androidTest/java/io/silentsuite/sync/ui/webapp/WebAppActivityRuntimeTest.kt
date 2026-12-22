@@ -702,6 +702,34 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
             }
+
+            // Simulate the authenticated shell after its own remembered session restores.
+            val upgrade = addHostedAccount("upgrade-restored")
+            val row = identity(upgrade)
+            val intent = WebAppActivity.newIntent(context, upgrade, row.creationId)
+                .putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+            ActivityScenario.launch<WebAppActivity>(intent).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                assertTrue(settingsCommand(scenario, "readPresentation").getBoolean("ok"))
+                assertNull(WebHome.choice(context, row))
+                assertTrue(settingsCommand(scenario, "readPresentation", """{"restored":true}""").getBoolean("ok"))
+                val device = UiDevice.getInstance(instrumentation)
+                val next = context.getString(R.string.overview_upgrade_next)
+                requireNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(next), java.util.regex.Pattern.CASE_INSENSITIVE))), 5_000)).click()
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.overview_upgrade_sync_title))), 5_000))
+                device.pressBack()
+                assertEquals(true, WebHome.choice(context, row))
+                assertFalse(onMain { WebHome.canUpgrade(context, row) })
+            }
+            // A fresh copy of the system's original Recents intent lacks EXTRA_HOME.
+            val original = WebAppActivity.newIntent(context, upgrade, row.creationId)
+                .putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+            ActivityScenario.launch<WebAppActivity>(original).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                scenario.onActivity { assertTrue(it.isHome) }
+            }
         }
     }
 

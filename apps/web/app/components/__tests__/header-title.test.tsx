@@ -119,6 +119,7 @@ describe('Header route title', () => {
         data: JSON.stringify({ version: 1, id: read.id, ok: true, result }),
       }))
       expect(await screen.findByText('External app · Synced')).toBeVisible()
+      expect(screen.getByRole('link', { name: 'Contacts' })).toHaveAccessibleDescription('External app · Synced')
       expect(screen.getByRole('link', { name: 'Tasks' })).toHaveTextContent('External app · Permission required')
       fireEvent.click(screen.getByRole('button', { name: en.AndroidSettings.openSyncOverview }))
       const request = JSON.parse(port.postMessage.mock.calls[1]![0])

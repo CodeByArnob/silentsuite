@@ -169,12 +169,15 @@ class WebAppActivity : BaseActivity() {
             if (row == null || WebHome.setupPending(this, row) != true) return endSetup(SetupOutcome.STALE)
             if (!WebHome.canOpenSetup(row)) return endSetup(SetupOutcome.FAILED)
         }
-        if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
         if (name.isNullOrBlank() || type.isNullOrBlank() || creationId.isNullOrBlank()) {
             finish()
             return
         }
         val row = ExactAccountIdentity(type, name, creationId)
+        // Recents retains the original upgrade intent across process death. The saved
+        // account choice, scoped to this creation ID, decides whether it became home.
+        if (upgrading && WebHome.choice(this, row) == true) intent.putExtra(EXTRA_HOME, true)
+        if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
         if (upgrading && !WebHome.canUpgrade(this, row)) return openNativeDashboard(row, leaveWeb = true)
         if (isHome) WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
         if (isHome && !WebHome.canOpen(this, row)) return openNativeDashboard(row, leaveWeb = true)

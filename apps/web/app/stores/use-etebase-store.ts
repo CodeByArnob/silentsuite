@@ -964,7 +964,12 @@ export async function writeHeldNoteRecord(
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
-    const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard, { newNoteText: true })
+    // A record held as 'target-missing' keeps that mark on every write, as in the fallback below.
+    // The write applies only at the revision read here, so the mark read is the one it replaces.
+    const atKnown = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
+    assertGuard()
+    const mark = atKnown?.held === 'target-missing' ? 'target-missing' : reason
+    const updated = await casStub(known.id, known.rev, { sealed, held: mark }, guard, { newNoteText: true })
     assertGuard()
     if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
     // The record moved on. The banner's Retry and replay holding it again change only how it is

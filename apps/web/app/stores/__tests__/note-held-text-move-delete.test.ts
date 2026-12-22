@@ -346,6 +346,41 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       const copy = listedItems.find((candidate: any) => candidate.uid === copyId)
       expect(new TextDecoder().decode(await copy.getContent())).toBe(LATER_BODY)
     })
+
+    it('keeps the target-missing mark on every later write of text held in the same tab', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await failedSave(item, base)
+      await deletedElsewhere(account, collection, item)
+      await retryHeld(item.uid)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+
+      // Two more saves of typed text fail too; the second write goes in at the revision the first left.
+      holdNoteDraft(item.uid, heldText(base, LATER_BODY))
+      await settleNoteTextForCount()
+      holdNoteDraft(item.uid, heldText(base, `${LATER_BODY} again`))
+      await settleNoteTextForCount()
+
+      expect((await recordPayload(item.uid)).body.content).toBe(`${LATER_BODY} again`)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+    })
+
+    it('keeps the target-missing mark when text reopened after a reload is written again', async () => {
+      const { account, collection, item, base } = await shownNote()
+      await failedSave(item, base)
+      await deletedElsewhere(account, collection, item)
+      await retryHeld(item.uid)
+      await reload(collection, item)
+      const reopened = getHeldNoteDraft(item.uid)
+      expect(reopened).toMatchObject({ draft: { content: DRAFT_BODY }, failed: 'unproved' })
+
+      holdNoteDraft(item.uid, { ...reopened!, draft: { ...reopened!.draft, content: LATER_BODY } })
+      await settleNoteTextForCount()
+
+      expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      await reload(collection, item)
+      expect(await reopenableTexts()).toEqual([LATER_BODY])
+    })
   })
 
   describe('offline edits of a note deleted on another device', () => {

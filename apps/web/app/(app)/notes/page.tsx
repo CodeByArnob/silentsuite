@@ -12,6 +12,7 @@ import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
+import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -174,7 +175,10 @@ const NEWER_MESSAGE_KEY = {
   unknown: 'newerVersionUnknown',
 } as const
 
-const NOTICE_BUTTON_CLASS = 'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const BORDERED_BUTTON_CLASS = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const NOTICE_BUTTON_CLASS = `touch-target ${BORDERED_BUTTON_CLASS}`
+// Move sits in the notebook row, so it is as tall as the select and Preview beside it.
+const MOVE_BUTTON_CLASS = `${NOTE_CONTROL} ${BORDERED_BUTTON_CLASS}`
 
 /**
  * Breakpoint at which the list and the editor sit side by side. A 320 px list
@@ -1115,7 +1119,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      className={`touch-target rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+      className={`${NOTE_CONTROL} rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'border-emerald-500/40 bg-emerald-500/10'
           : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
@@ -1212,7 +1216,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             disabled={pickerDisabled}
             aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
             title={moveNeedsConnection ? t('moveOffline') : undefined}
-            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-1 pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
+            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
           >
             {notebooks.map((notebook) => (
               <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
@@ -1225,7 +1229,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             type="button"
             onClick={confirmMove}
             disabled={pickerDisabled}
-            className={NOTICE_BUTTON_CLASS}
+            className={MOVE_BUTTON_CLASS}
           >
             {t('moveNote')}
           </button>
@@ -2024,7 +2028,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               onClick={() => setSidebarExpanded(true)}
               aria-label={collectionsT('manageNotebooks')}
               title={collectionsT('manageNotebooks')}
-              className="touch-target max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+              className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
               <Folder className="h-5 w-5" />
             </button>

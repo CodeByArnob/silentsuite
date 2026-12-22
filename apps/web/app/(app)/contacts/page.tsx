@@ -1647,7 +1647,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       </div>
 
       {/* Search */}
-      <SearchBar />
+      {!isAndroidBundle && <SearchBar />}
 
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>

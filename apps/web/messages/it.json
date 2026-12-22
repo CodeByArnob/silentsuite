@@ -119,6 +119,13 @@
   "Navigation": {
     "mainNavigation": "Navigazione principale",
     "mobileNavigation": "Navigazione mobile",
+    "searchItems": "Cerca",
+    "searchAll": "Cerca ovunque",
+    "searchScope": "Cerca tra gli elementi visibili in SilentSuite su questo dispositivo. Gli elementi solo Android restano nelle app di sistema.",
+    "searchEmpty": "Nessun risultato",
+    "searchMissing": "Questo elemento non è più disponibile.",
+    "closeSearch": "Chiudi ricerca",
+    "searchUntitled": "Senza titolo",
     "webTheme": "Tema dell’app",
     "showTabs": "Scegli le schede da mostrare in basso. Tocca un nome per aprire la scheda.",
     "calendar": "Calendario",

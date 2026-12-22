@@ -4,6 +4,8 @@ import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
 import { useTaskStore, type TaskSaveError } from '@/app/stores/use-task-store'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
@@ -1336,6 +1338,14 @@ export default function TasksPage() {
     () => tasks.filter((t) => visibleListIds.has(t.listId ?? 'default')),
     [tasks, visibleListIds],
   )
+  const searchFingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const [linkedTask, clearLinkedTask] = useLinkedItemSelection('tasks', searchFingerprint, visibleTasks, isLoading,
+    () => showErrorToast(navigation('searchMissing')))
+  useEffect(() => {
+    if (!linkedTask) return
+    setEditTask(visibleTasks.find(task => task.id === linkedTask) ?? null)
+    clearLinkedTask(null)
+  }, [linkedTask, visibleTasks, clearLinkedTask])
   const searchedTasks = useMemo(() => {
     const query = taskQuery.trim().toLowerCase()
     if (!query) return visibleTasks
@@ -1394,7 +1404,7 @@ export default function TasksPage() {
       {/* Quick add */}
       <TaskQuickAdd />
 
-      {!isLoading && !isEmpty && (
+      {!isAndroidBundle && !isLoading && !isEmpty && (
         <input
           type="search"
           value={taskQuery}

@@ -38,6 +38,8 @@ import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
 import { floatingFromDisplay } from './lib/calendar-grid-events'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -467,6 +469,23 @@ function CalendarPageBody() {
     }
   }
 
+  const searchFingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const navigation = useTranslations('Navigation')
+  const searchableEvents = useMemo(() => events.filter(event => visibleCalendarIds.has(event.calendarId ?? 'default')), [events, visibleCalendarIds])
+  const [linkedEvent, clearLinkedEvent] = useLinkedItemSelection('calendar', searchFingerprint, searchableEvents, isLoading,
+    () => showErrorToast(navigation('searchMissing')))
+  useEffect(() => {
+    if (!linkedEvent) return
+    const event = events.find(item => item.id === linkedEvent)
+    if (event) {
+      const result = toSearchResults([event], new Date(), userTz)[0]!
+      setCurrentDate(event.allDay ? new Date(result.startDate) : floatingFromDisplay(result.startDate, userTz))
+      setSelectedEvent(event.id)
+      setEventInstanceDate(result.instanceDate)
+    }
+    clearLinkedEvent(null)
+  }, [linkedEvent, events, userTz, setCurrentDate, setSelectedEvent, clearLinkedEvent])
+
   const searchResults = searchQuery.trim() !== '' ? (
     <div className="mt-2 max-w-md space-y-1">
       {visibleSearchResults.map(({ event: e, startDate, instanceDate }) => {
@@ -636,7 +655,7 @@ function CalendarPageBody() {
       ) : (
         <>
           {/* Search bar */}
-          <div className="px-1">
+          {!isAndroidBundle && <div className="px-1">
             <div className="hidden md:block">
               <div className="relative max-w-md">
                 <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
@@ -667,7 +686,7 @@ function CalendarPageBody() {
               </div>
               {searchResults}
             </div>
-          </div>
+          </div>}
 
           {/* Desktop: schedule-x grid */}
           {!custom && <div className="hidden md:flex md:flex-1 md:min-h-0">

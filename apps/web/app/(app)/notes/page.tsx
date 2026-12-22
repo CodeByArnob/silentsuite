@@ -2069,7 +2069,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             />
           ) : (
             <>
-              <div className="relative mb-2">
+              {!isAndroidBundle && <div className="relative mb-2">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
                 <input
                   type="search"
@@ -2081,7 +2081,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                   autoComplete="off"
                   className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
                 />
-              </div>
+              </div>}
               {listedNotes.length === 0 ? (
                 query.trim() ? (
                   <NotesEmptyState

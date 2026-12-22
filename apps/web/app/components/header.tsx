@@ -7,6 +7,7 @@ import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
+import { AndroidSearch } from './android-search'
 import { openSyncOverview } from './android-tabs'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { Crown, LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
@@ -153,6 +154,7 @@ export function Header() {
             <span className="hidden [@container(min-width:38rem)]:inline">{chrome('upgradePremium')}</span>
           </DesktopBrowserLink>
         )}
+        {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />

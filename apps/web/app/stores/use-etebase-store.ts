@@ -6759,8 +6759,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               // removed only at the revision this move was asked at: a later edit to it stays.
               const revision = core.savedRevisionOf(item)
               if (!revision) return keptBoth()
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision, movedCopy }, offlineQueueGuard)
+              // Admitted only when nothing else waits for the item: merged into a waiting edit (one
+              // another tab made, say, that this move never saw), the delete would drop that edit.
+              const admitted = await insertIfNoOutstanding(
+                { type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, expectedEtag: revision, movedCopy },
+                offlineQueueGuard,
+              )
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+              if (!admitted) return keptBoth()
             }
           } catch (queueErr) {
             if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return null

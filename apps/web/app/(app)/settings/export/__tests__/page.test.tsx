@@ -1380,6 +1380,19 @@ describe('ExportPage Notes export', () => {
     expect(statusText()).toMatch(/Notes didn't finish loading/)
   })
 
+  it('shows no count and no spinner when Notes never loaded and initialization has ended', () => {
+    addNotebook('nb1', 'Work')
+    etebaseMock.state.isInitialized = true
+    etebaseMock.state.domainLoadState.notes = 'unknown'
+    render(<ExportPage />)
+
+    const notesButton = button(/Export Notes/)
+    expect(notesButton.textContent).toBe('Export Notes')
+    expect(notesButton).toBeDisabled()
+    expect(notesButton.querySelector('svg.animate-spin')).toBeNull()
+    expect(statusText()).toMatch(/Notes didn't finish loading/)
+  })
+
   it('does not change the other rows while they load', () => {
     etebaseMock.state.isInitialized = false
     etebaseMock.state.domainLoadState.calendar = 'unknown'

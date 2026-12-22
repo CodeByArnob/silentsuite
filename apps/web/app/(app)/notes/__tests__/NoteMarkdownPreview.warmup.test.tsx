@@ -160,7 +160,7 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     expect(view.container.querySelector('strong')?.textContent).toBe('normal')
   })
 
-  it('starts the wait again for another body, and clears its timer when the preview closes', () => {
+  it('keeps its bars while a replaced body is still being checked, and clears its timer when the preview closes', () => {
     const { made, factory } = manualWorkers()
     const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
     act(() => {
@@ -168,17 +168,24 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     })
     expect(bars(view.container)).toHaveLength(3)
 
-    // A different body is a new check with its own wait; the bars from the first one do not carry over.
+    // Still waiting, now for another body: the box is the same one, so its wait is not started again.
     view.rerender(<NoteMarkdownPreview content="another body" createWorker={factory} />)
     expect(pending(view.container)).not.toBeNull()
-    expect(bars(view.container)).toHaveLength(0)
-    act(() => {
-      vi.advanceTimersByTime(BARS_AFTER_MS)
-    })
     expect(bars(view.container)).toHaveLength(3)
 
     view.unmount()
     expect(made.every((worker: ManualWorker) => worker.terminated)).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('has no timer left once the bars are shown', () => {
+    const { factory } = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(view.container)).toHaveLength(3)
+    view.unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
 })

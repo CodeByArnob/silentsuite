@@ -2892,9 +2892,10 @@ describe('NotesPage preview warm-up (N471)', () => {
   })
 
   afterEach(() => {
+    // Unmount first: the page's cleanup still calls cancelIdleCallback.
+    cleanup()
     vi.useRealTimers()
     vi.unstubAllGlobals()
-    cleanup()
   })
 
   it('starts nothing while only the list is shown', async () => {

@@ -767,6 +767,35 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
       db.close()
       console.info('sealed bytes', all.result.reduce((sum, entry) => sum + ((entry.sealed ?? entry).ct?.byteLength ?? 0), 0))
     }
+    // Lose the connection after discovery. Reopen from the encrypted base
+    // and prove replay retires it before dropping the task overlay.
+    if (!measure) {
+      const { useSyncStore } = await import('../../stores/use-sync-store')
+      const { admitOfflineCopy } = await import('../offline-admission')
+      const task = rows.get(collections[1].uid)![0]
+      const text = core.serializeTask({ ...core.deserializeTask(await task.getContent(1)), title: 'Pending task' })
+      const write = vi.spyOn(core, 'updateItemIfUnchanged').mockRejectedValueOnce(new TypeError('Network request failed'))
+      expect(await store.getState().updateItem('tasks', task.uid, text)).toBe('queued')
+      store.getState().destroy()
+      offline = true
+      await open()
+      const local = store.getState()
+      expect(local.offlineReplayBlocked).toBe(true)
+      expect((await local.fetchAllItems('tasks', getAccountEpoch(), true)).find(row => row.uid === task.uid)?.content).toBe(text)
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      offline = false
+      await local.reconcileCollections()
+      const saved = task._clone()
+      await saved.setContent(text)
+      saved.encryptedItem.__markSaved()
+      write.mockResolvedValueOnce({ kind: 'saved', item: saved, etag: saved.etag })
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      expect((await readOfflineSnapshot((await admitOfflineCopy())!, account, types[1]!)).snapshot).toBeNull()
+      rows.get(collections[1].uid)![0] = saved
+      write.mockRestore()
+      await store.getState().syncEngine.syncNow()
+      await vi.waitFor(() => expect(store.getState().offlineCopy?.saved[types[1]!]).toBeTruthy())
+    }
     for (offline of [true, false]) {
       store.getState().destroy()
       begin()

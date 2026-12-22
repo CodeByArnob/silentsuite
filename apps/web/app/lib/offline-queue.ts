@@ -352,8 +352,9 @@ async function asQueueWriter<T>(
   guard: OfflineQueueAccountGuard,
   write: () => Promise<T>,
   record?: Pick<QueueEntry, 'type' | 'collectionType' | 'held' | 'itemUid' | 'sealed'>,
+  mode: 'shared' | 'exclusive' = 'shared',
 ): Promise<T> {
-  const release = await holdReplayLock('shared', REPLAY_LOCK_WAIT_MS)
+  const release = await holdReplayLock(mode, REPLAY_LOCK_WAIT_MS)
   if (!release) throw new OfflineQueueRefusedError('The offline queue did not answer in time.')
   try {
     if (await hasSessionEnded(guard.accountFingerprint)) {
@@ -561,6 +562,36 @@ async function enqueueInternal(
   })
 }
 
+// A task update points at one encrypted cache row. Replay must not acknowledge
+// that pointer while a later edit replaces the row. The set covers a single
+// document without Web Locks, including overlapping retries.
+const activeTaskUpdates = new Set<string>()
+
+export function queueTaskEdit(
+  itemUid: string, collectionUid: string, expectedEtag: string, guard: OfflineQueueAccountGuard,
+  persist: (replacing: boolean) => Promise<boolean>,
+  current?: () => boolean,
+): Promise<boolean> {
+  return asQueueWriter(guard, async () => {
+    if (activeTaskUpdates.has(itemUid)) return false
+    activeTaskUpdates.add(itemUid)
+    try {
+      const entries = await readOutstanding({ collectionType: 'tasks', itemUid }, guard)
+      const prior = entries[0]
+      if (prior && (entries.length !== 1 || prior.status !== 'pending' || prior.type !== 'update' ||
+        prior.itemUid !== itemUid || prior.collectionUid !== collectionUid || prior.expectedEtag !== expectedEtag ||
+        prior.content !== undefined || prior.sealed || prior.keptId)) return false
+      if (!prior && await isQueueFull(guard)) return false
+      if (!await persist(!!prior)) return false
+      assertGuard(guard)
+      if (prior) return true
+      return await insertIfNoOutstandingNow({ type: 'update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag }, guard, current)
+    } finally {
+      activeTaskUpdates.delete(itemUid)
+    }
+  }, undefined, 'exclusive')
+}
+
 /** Account-scoped production enqueue. A valid owner is mandatory by type. */
 export function enqueue(
   entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status'>,
@@ -635,7 +666,7 @@ async function insertIfNoOutstandingNow(
         if (admit && !admit()) return
         store.put(record)
         inserted = true
-        queueCommitGuard(store, tx, guard)
+        queueCommitGuard(store, tx, guard, entry.collectionType === 'tasks' ? admit : undefined)
       } catch (err) {
         abort(err)
       }
@@ -1263,13 +1294,17 @@ export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now(
 /** Whether this account's record is still queued; a session end may have kept it meanwhile (#1267). */
 const replayingCalendarCreates = new Set<string>()
 
-async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number): Promise<boolean> {
+async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number, task?: QueueEntry): Promise<boolean> {
   const db = await openDB()
   assertGuard(guard)
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id)
     request.onsuccess = () => {
       const current = request.result as QueueEntry | undefined
+      // A replay ahead of this tab may have failed, or a delete may have
+      // replaced the update under the same queue ID while this tab waited.
+      if (task && (!current || !isReplayEligible(current) || current.type !== task.type ||
+        current.expectedEtag !== task.expectedEtag || current.retryCount !== task.retryCount)) return resolve(false)
       resolve(current?.accountFingerprint === guard.accountFingerprint && (rev === undefined || current.rev === rev))
     }
     request.onerror = () => reject(request.error)
@@ -1446,18 +1481,25 @@ export async function replay(
     // Only one replay may look up a new event's UID and then create it. Web Locks
     // cover other tabs. The set also covers overlapping retries without Web Locks.
     const draft = entry.collectionType === 'calendar' && entry.type === 'create' && !!entry.sealed
-    const release = await holdReplayLock(draft ? 'exclusive' : 'shared', lockWaitMs)
+    // Two tabs may have read the same task before either acknowledged it.
+    const task = entry.collectionType === 'tasks' && entry.type === 'update' && entry.expectedEtag && entry.itemUid
+    const release = await holdReplayLock(draft || task ? 'exclusive' : 'shared', lockWaitMs)
     if (!release) break
     if (draft && replayingCalendarCreates.has(entry.id)) {
       release()
       continue
     }
+    if (task && activeTaskUpdates.has(task)) {
+      release()
+      continue
+    }
+    if (task) activeTaskUpdates.add(task)
     if (draft) replayingCalendarCreates.add(entry.id)
     try {
       assertGuard(guard)
       let queued: boolean
       try {
-        queued = await isStillQueued(entry.id, guard, draft ? entry.rev : undefined)
+        queued = await isStillQueued(entry.id, guard, draft ? entry.rev : undefined, task ? entry : undefined)
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) throw err
         // Unknown whether it is still queued: nothing was sent, so no retry is spent.
@@ -1553,6 +1595,7 @@ export async function replay(
       // If we've hit a network error, stop trying remaining entries
       if (!navigator.onLine) break
     } finally {
+      if (task) activeTaskUpdates.delete(task)
       if (draft) replayingCalendarCreates.delete(entry.id)
       release()
     }

@@ -41,6 +41,7 @@ import {
   isOfflineError,
   isQueueStorageFailure,
   readOutstanding,
+  queueTaskEdit,
   reopenAfterSessionEnd,
   hasSessionEnded,
   replaceStub,
@@ -70,6 +71,7 @@ import {
   openStoredEnvelope as cacheOpenStoredEnvelope,
   ensureFingerprint as cacheEnsureFingerprint,
   putItem as cachePutItem,
+  putTaskEdit,
   getItemsByType as cacheGetItemsByType,
   openQueuePayload as cacheOpenQueuePayload,
   sealQueuePayload as cacheSealQueuePayload,
@@ -3838,6 +3840,7 @@ interface EtebaseActions {
     options?: {
       suppressErrorToast?: boolean
       persistEncryptedOfflineContent?: boolean
+      taskBase?: string
       meta?: ItemMeta
       /**
        * Owning collection for an item that is not in memory, such as one known
@@ -5539,7 +5542,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!entry.itemUid) throw new ReplayNotConfirmedError('Replay requires an item UID')
       if (!entry.collectionUid) throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
       const cached = itemCache.get(entry.itemUid)
-      if (cached && !resumed) {
+      if (cached && !resumed && !(entry.collectionType === 'tasks' && entry.expectedEtag)) {
         if (itemCollectionMap.get(entry.itemUid) !== entry.collectionUid) {
           throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
         }
@@ -5555,7 +5558,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     const requireItem = async () => {
       const item = await findItem()
-      if (!item) throw new ReplayNotConfirmedError('Replay item is unavailable')
+      if (!item) {
+        // Only a complete owner listing proves absence. A failed read
+        // throws above and leaves this edit pending for the next reconnect.
+        if (entry.collectionType === 'tasks' && entry.type === 'update' && entry.expectedEtag) {
+          assertOfflineQueueAccountGuard(guard, get())
+          await checkpoint({ status: 'failed' })
+        }
+        throw new ReplayNotConfirmedError('Replay item is unavailable')
+      }
       return item
     }
 
@@ -5567,9 +5578,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
       if (result.kind === 'conflict') {
-        // Retrying the same event revision cannot resolve a competing edit.
+        // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
-        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+        if (entry.type === 'update' && (entry.collectionType === 'calendar' || (entry.collectionType === 'tasks' && entry.expectedEtag))) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -5642,6 +5653,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const collection = requireCollection(entry.collectionUid, 'owner')
         const item = await requireItem()
         assertOfflineQueueAccountGuard(guard, get())
+        if (entry.collectionType === 'tasks' && entry.expectedEtag) {
+          // A lost response or a failed snapshot retirement can leave an
+          // already applied edit queued. Only the exact body proves success.
+          const raw = await item.getContent()
+          if ((typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) === content) {
+            publishConfirmedReplayItem(item, item.uid, collection.uid)
+            return { remoteMutationConfirmed: true }
+          }
+        }
         await update(collection, item, content, itemMeta)
         assertOfflineQueueAccountGuard(guard, get())
         return { remoteMutationConfirmed: true }
@@ -6333,9 +6353,70 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return queueOfflineUpdate(type, itemUid, knownCollectionUid, content, options?.meta, options, offlineQueueGuard, accountEpoch, get)
     }
 
+    const taskGeneration = type === 'tasks' && get().offlineCopy?.generation
     try {
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
+      if (type === 'tasks' && taskGeneration) {
+        const revision = core.savedRevisionOf(item)
+        const current = () => get().offlineCopy?.generation === taskGeneration && offlineGeneration() === taskGeneration &&
+          get().offlineReplayBlocked === false &&
+          get().itemCache.get(itemUid) === item && get().itemCollectionMap.get(itemUid) === collection.uid &&
+          canWriteCollection(resolveCollection(get().collections, type, collection.uid))
+        if (!revision || !current()) return false
+        const beforeDispatch = () => {
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!current()) throw new AccountBoundaryChangedError()
+        }
+        const key = { collectionType: type, itemUid } as const
+        const pending = (await readOutstanding(key, offlineQueueGuard)).length > 0
+        const queue = async (): Promise<'queued' | false> => {
+          const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async replacing => {
+            if (pending !== replacing) return false
+            beforeDispatch()
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return false
+            const read = async () => (await cacheGetItemsByType(type)).find(row =>
+              row.itemUid === itemUid && row.collectionUid === collection.uid)?.content
+            if (replacing && (!options?.taskBase || await read() !== options.taskBase)) return false
+            beforeDispatch()
+            await putTaskEdit({ ...key, collectionUid: collection.uid, content, lastModified: Date.now() }, accountEpoch, current)
+            return true
+          }, current)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          return saved ? 'queued' : false
+        }
+        if (pending) return await queue()
+        if (options?.taskBase) {
+          // A poll can advance the SDK cache before the task list repaints.
+          // Compare the same model the list parsed. Imported tasks without
+          // timestamps acquire local dates each time they are parsed.
+          const raw = await item.getContent()
+          const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+          const base = core.deserializeTask(options.taskBase)
+          const remote = core.deserializeTask(source)
+          if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
+          if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
+          if (core.serializeTask(remote) !== options.taskBase) return false
+        }
+        beforeDispatch()
+        try {
+          const result = await core.updateItemIfUnchanged(account, collection, item, content, options?.meta, {
+            etagOverride: revision, beforeDispatch,
+          })
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (result.kind === 'conflict') {
+            if (!options?.suppressErrorToast) showErrorToast('This task changed. Sync and try again.')
+            return false
+          }
+          if (current()) set({ itemCache: new Map(get().itemCache).set(itemUid, result.item) })
+          return 'remote'
+        } catch (error) {
+          if (!isOfflineError(error)) throw error
+          beforeDispatch()
+          return await queue()
+        }
+      }
       // The SDK changes its argument before dispatch. Keep the saved cache
       // intact for a refused bundled task edit or a discarded calendar update.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
@@ -6367,7 +6448,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return 'remote'
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
-      if (isOfflineError(err)) {
+      if (!taskGeneration && isOfflineError(err)) {
         // The SDK mutates the working copy before sending. Replay at its saved
         // revision so a later server edit cannot be overwritten on reconnect.
         const queued = type === 'calendar' ? { ...options, admissionRevision: item.encryptedItem?.lastEtag } : options

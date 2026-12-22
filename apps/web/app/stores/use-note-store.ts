@@ -10,6 +10,7 @@ import {
   hasWaitingNoteCustody,
   heldNoteTextKeptState,
   heldNoteTextStillKept,
+  heldRecordHoldsTextWithoutCopy,
   isNotebookKnownDeleted,
   isOwnNoteCopyItem,
   loadNoteCopyItem,
@@ -1615,7 +1616,16 @@ async function runNoteCopy(
     // had one: a retry here re-sends this same item, and no reload can reopen the text.
     const where = await storeHeldText(id)
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
-    if (where === 'stored' ? !attempt.stored : where !== 'other-tab' && hadRecord) return failed('unconfirmed')
+    if (where === 'stored' && !attempt.stored) return failed('unconfirmed')
+    if (where === 'page-only' || where === 'blocked') {
+      // The first write may have finished late or both reads after insertion may have
+      // failed. Check whether the stored draft lacks this copy before uploading it.
+      // If storage is unavailable and the page knows no record, allow a page-only copy.
+      if (hadRecord || getHeldNoteRecord(id) !== undefined) return failed('unconfirmed')
+      const onDisk = await heldRecordHoldsTextWithoutCopy(id, held.draft, attempt.stored)
+      if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
+      if (onDisk === true) return failed('unconfirmed')
+    }
     if (!notesAccess()) return { kind: 'stale' }
     // Counts as sent from here on, unless the upload reports that nothing it sent landed:
     // nothing left this page, or the server refused the copy.

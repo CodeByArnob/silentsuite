@@ -203,7 +203,7 @@ internal fun wakeView(
     // Still on for the next app process, so it is shown as on and can be turned off again.
     if (offUnsaved) return WakeView(WakeStatus.NOT_SAVED, true, true, true, record?.origin.orEmpty(), null)
     val enrollment = record?.enrollment
-    val waited = enrollment?.let { now - it.startedAt } ?: 0
+    val waited = enrollment?.let { now - it.startedAt } ?: 0L
     val waiting = enrollment != null && enrollment.endpoint == null && record?.problem == null && waited in 0 until ANSWER_WAIT_MS
     val status = when {
         enrollment != null && !allowed -> WakeStatus.PAUSED

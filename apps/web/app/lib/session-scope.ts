@@ -64,6 +64,11 @@ export function setSessionScope(scope: SessionScope, owner: string | null = null
   sessionScope = scope
   deviceOwner = scope === 'device' ? owner : null
   if (previous === scope || (!isDesktopBundle && previous !== 'device' && scope !== 'device')) return
+  rereadScopedStores()
+}
+
+/** Reads the saved names again into every registered store, as the scope now admits them. */
+export function rereadScopedStores(): void {
   for (const rehydrate of scopedStores) {
     try {
       void rehydrate()
@@ -282,8 +287,12 @@ export function publishPrivateNames(names: PrivateNames) {
   window.dispatchEvent(new Event('silentsuite-calendar-views'))
 }
 
-function calendarPreference(name: string) {
-  return !isDesktopBundle && (name === 'silentsuite-calendar-lists' || name === 'silentsuite-label-colors')
+/** Task lists, address books and notebooks, saved with which are hidden and which one is the default. */
+const SAVED_LIST_KEYS: readonly string[] = ['silentsuite-task-lists', 'silentsuite-contact-lists', 'silentsuite-notebooks']
+
+/** Saved copies that name the account they belong to, and are read back only for that account. */
+function hasOwner(name: string) {
+  return !isDesktopBundle && (name === 'silentsuite-calendar-lists' || name === 'silentsuite-label-colors' || SAVED_LIST_KEYS.includes(name))
 }
 
 function preferenceOwner() {
@@ -292,7 +301,7 @@ function preferenceOwner() {
 
 // Offline migration reads plaintext directly and must apply the same owner check.
 export function admittedPreference(name: string, raw: string | null): string | null {
-  if (!raw || !calendarPreference(name)) return raw
+  if (!raw || !hasOwner(name)) return raw
   if (!sessionScope) return null
   const owner = preferenceOwner()
   if (sessionScope === 'tab' && !owner) return null
@@ -304,13 +313,48 @@ export function admittedPreference(name: string, raw: string | null): string | n
 }
 
 export function ownedPreference(name: string, value: string, owner: string | null) {
-  return owner && calendarPreference(name) ? JSON.stringify({ ...JSON.parse(value), owner }) : value
+  return owner && hasOwner(name) ? JSON.stringify({ ...JSON.parse(value), owner }) : value
+}
+
+/**
+ * A sign-in removes the task lists, address books and notebooks saved for any other account, or by an
+ * older version that named none. Null, for a self-hosted or custom server, removes every copy: those
+ * name no owner, so nothing tells one account's from another's.
+ */
+export function removeOtherSavedLists(owner: string | null): void {
+  for (const storage of [deviceStorage(), tabStorage()]) {
+    for (const name of SAVED_LIST_KEYS) {
+      try {
+        const raw = storage?.getItem(name)
+        if (raw && !(owner !== null && savedOwner(raw) === owner)) storage?.removeItem(name)
+      } catch {
+        // Best effort; a copy is read only for its own account.
+      }
+    }
+  }
+}
+
+function savedOwner(raw: string): string | null {
+  try {
+    return JSON.parse(raw).owner ?? null
+  } catch {
+    return null
+  }
+}
+
+// While a change of account waits for its reset, the scope names the new account and the stores still
+// hold the old one's names. Saving or reading then would mix the two, so neither happens.
+let ownedPreferencesHeld = false
+
+/** Held before the scope moves to another account than the one shown; every account reset lets go. */
+export function holdOwnedPreferences(held: boolean): void {
+  ownedPreferencesHeld = held
 }
 
 // Zustand persists setState synchronously. An account reset must clear memory
 // without replacing the incoming account's saved choices with empty defaults.
 let resettingPreferences = false
-export function resetCalendarPreferencesInMemory(reset: () => void) {
+export function resetOwnedPreferencesInMemory(reset: () => void) {
   const previous = resettingPreferences
   resettingPreferences = true
   try {
@@ -343,6 +387,7 @@ export function resetNamesInMemory(reset: () => void) {
 export const tabScopedStateStorage: StateStorage = {
   getItem: (name) => {
     if (isDesktopBundle && sessionScope === null) return null
+    if (ownedPreferencesHeld && hasOwner(name)) return null
     const target = sessionScope === 'device' ? deviceStorage() : tabStorage()
     try {
       if (offlineGeneration()) return privateNames?.current() ? privateNames.values.get(name) ?? null : null
@@ -356,12 +401,12 @@ export const tabScopedStateStorage: StateStorage = {
     const target = onDevice ? deviceStorage() : tabStorage()
     const other = onDevice ? tabStorage() : deviceStorage()
     try {
-      if (resettingNamesInMemory || (resettingPreferences && calendarPreference(name))) return
+      if (resettingNamesInMemory || ((resettingPreferences || ownedPreferencesHeld) && hasOwner(name))) return
       if (offlineGeneration()) {
         if (privateNames?.current()) privateNames.save(name, value)
         return
       }
-      if (calendarPreference(name)) {
+      if (hasOwner(name)) {
         if (!sessionScope) return
         const owner = preferenceOwner()
         if (sessionScope === 'tab' && !owner) return

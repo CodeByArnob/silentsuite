@@ -14,7 +14,7 @@ import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { resetCalendarPreferencesInMemory, resetNamesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { holdOwnedPreferences, removeOtherSavedLists, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
@@ -993,7 +993,11 @@ type SessionOutcome =
 function settleSessionMaterial(outcome: SessionOutcome): void {
   if (outcome.kind === 'tab') {
     if (readTabSessionOwner() !== outcome.owner) removeTabMaterial()
+    const undecided = getSessionScope() === null
     setSessionScope('tab')
+    // Moving from no scope to 'tab' reads nothing by itself. With Billing out of reach no reset reads this
+    // tab's saved names either, so they are read here, where their owner has just been checked.
+    if (undecided) rereadScopedStores()
     return
   }
   removeTabMaterial()
@@ -1255,7 +1259,7 @@ function accountStoreResets(
   ]: AccountStores,
   reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
 ): Array<() => void> {
-  const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
+  const resetPreference = (reset: () => void) => reason === 'restore' ? resetOwnedPreferencesInMemory(reset) : reset()
   // A store whose module did not load has no entry here.
   const resets = [
     calendar && (() => calendar.useCalendarStore.setState({
@@ -1275,18 +1279,18 @@ function accountStoreResets(
       calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
       defaultCalendarId: 'default',
     }))),
-    taskList && (() => taskList.useTaskListStore.setState({
+    taskList && (() => resetPreference(() => taskList.useTaskListStore.setState({
       lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
       activeListId: 'all',
-    })),
-    contactList && (() => contactList.useContactListStore.setState({
+    }))),
+    contactList && (() => resetPreference(() => contactList.useContactListStore.setState({
       lists: [{ id: 'default', name: 'My Contacts', color: '#8b5cf6', visible: true }],
       activeListId: 'all',
-    })),
-    notebook && (() => notebook.useNotebookStore.setState({
+    }))),
+    notebook && (() => resetPreference(() => notebook.useNotebookStore.setState({
       lists: [{ id: 'default', name: 'Personal Notes', color: '#f59e0b', visible: true }],
       activeListId: 'all',
-    })),
+    }))),
     labelSuggestions && (() => labelSuggestions.useLabelSuggestionsStore.getState().reset()),
     labelColor && (() => resetPreference(() => labelColor.useLabelColorStore.setState({ colors: {} }))),
     preferencesSync && (() => preferencesSync.usePreferencesSyncStore.getState().destroy()),
@@ -1304,10 +1308,15 @@ function accountStoreResets(
     }))),
     // A toast can quote the departing account's note titles or contact names.
     () => clearToasts(),
+    // The stores hold no account's names now, so they may be saved and read again.
+    () => holdOwnedPreferences(false),
   ]
   if (reason === 'restore') {
     resets.push(
       calendarList && (() => { void calendarList.useCalendarListStore.persist?.rehydrate() }),
+      taskList && (() => { void taskList.useTaskListStore.persist?.rehydrate() }),
+      contactList && (() => { void contactList.useContactListStore.persist?.rehydrate() }),
+      notebook && (() => { void notebook.useNotebookStore.persist?.rehydrate() }),
       labelColor && (() => { void labelColor.useLabelColorStore.persist?.rehydrate() }),
     )
   }
@@ -3341,6 +3350,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       if (!current()) return
       if (!isSelfHosted && !isCustomServer(serverUrl)) clearHostedValidationMarkers()
+      // Before the scope moves to the device, which reads saved copies that name no owner.
+      else removeOtherSavedLists(null)
       // Hosted: tab only until the token exchange confirms "Keep me signed in".
       await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       try {
@@ -3417,10 +3428,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = await res.json()
       const confirmedRememberDevice = data.rememberDevice === true
       if (!current()) return
+      removeOtherSavedLists(data.id)
       if (confirmedRememberDevice) {
         await secureSet('etebase_session', savedSession, { persist: true, owner: data.id, current })
       } else {
         bindTabSession(data.id, savedSession)
+        // This tab's copy names its account only now; a remembered sign-in reads when its scope moves.
+        rereadScopedStores()
         await dropDurableMaterialAfterConfirmedTabOnly(current)
       }
       // A newer sign-in in this tab may have started while the session was saved.
@@ -3692,6 +3706,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       }
       // Decide where this tab may read its session before anything is published.
+      holdOwnedPreferences(get().user?.id !== data.id)
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : refreshUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
       if (rememberDevice) await dropForeignStoredSession(data.id, current)
       else await dropDurableMaterialAfterConfirmedTabOnly(current)
@@ -3849,6 +3864,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }
         }
         // Decide where this tab may read its session before anything is published.
+        holdOwnedPreferences(get().user?.id !== data.id)
         settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : restoreUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
         if (rememberDevice) await dropForeignStoredSession(data.id, current)
         else await dropDurableMaterialAfterConfirmedTabOnly(current)
@@ -4099,6 +4115,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // `owner` and checks request ownership at every checkpoint, so a newer read stops it
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
+      holdOwnedPreferences(get().user?.id !== refreshData.id)
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
       if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
       if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)

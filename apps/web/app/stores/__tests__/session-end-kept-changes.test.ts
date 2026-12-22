@@ -277,7 +277,7 @@ import { useSyncStore } from '../use-sync-store'
 import { beginClosingNoteSave, countNoteTextOnlyInPage, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
-import { clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
+import { taskEditBinding, clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
@@ -554,6 +554,41 @@ describe('session end without Log out (#1267)', () => {
     expect(billingCalls()).toEqual(['POST /auth/refresh', 'DELETE /auth/session'])
     // It must end, so it waits up to a minute for a replay in another tab before it gives up keeping.
     expect(queueWaits).toEqual([60_000])
+  })
+
+  it.each(['edit', 'delete', 'delete after hold'])('opens a queued task %s after a session end replaces the display key', async action => {
+    await signInWithPendingChange()
+    const binding = taskEditBinding(fingerprint, 'task-2')
+    const sealed = await sealQueuePayload('offline task text', binding, getAccountEpoch())
+    expect(sealed).toBeTruthy()
+    await enqueue({ type: 'sealed-update', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2',
+      expectedEtag: 'rev-1', rev: 1, sealed: sealed! }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    if (action === 'delete after hold') {
+      // An older tab can hold an unfamiliar encrypted task edit.
+      const prior = (await getAll()).find(row => row.itemUid === 'task-2')!
+      const { casStub } = await import('@/app/lib/offline-queue')
+      expect(await casStub(prior.id, prior.rev, { held: 'unreadable' }, {
+        accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint,
+      })).toBe(true)
+    }
+    if (action !== 'edit') {
+      await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' },
+        { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    }
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    const result = await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: getAccountEpoch() })
+    expect(result.restored).toBe(2)
+    const task = (await getAll()).find(row => row.itemUid === 'task-2')
+    expect(task?.held).toBeUndefined()
+    if (action !== 'edit') {
+      expect(task).toMatchObject({ type: 'delete', expectedEtag: 'rev-1' })
+      expect(task?.sealed).toBeUndefined()
+      return
+    }
+    expect(await openQueuePayload(task!.sealed!, binding, getAccountEpoch())).toMatchObject({ kind: 'opened', plaintext: 'offline task text' })
   })
 
   it('keeps each change with the revision of its item the server last confirmed, which a return checks against the server', async () => {

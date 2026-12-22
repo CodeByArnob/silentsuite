@@ -55,7 +55,7 @@ const harness = vi.hoisted(() => {
   }
 })
 
-const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn(), reset: vi.fn() }) },

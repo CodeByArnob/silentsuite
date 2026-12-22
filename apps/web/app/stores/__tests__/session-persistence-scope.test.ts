@@ -8,7 +8,7 @@ vi.mock('@/app/lib/self-hosted', () => ({
   isSelfHosted: false,
   isCustomServer: (serverUrl?: string) => Boolean(serverUrl && serverUrl !== 'https://server.silentsuite.io'),
 }))
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 vi.mock('@/app/lib/etebase-auth', () => ({
   etebaseLogIn: vi.fn(async () => ({ authToken: 'synthetic-token', savedSession: 'SYNTHETIC-SESSION-LOGIN' })),
   etebaseSignUp: vi.fn(),

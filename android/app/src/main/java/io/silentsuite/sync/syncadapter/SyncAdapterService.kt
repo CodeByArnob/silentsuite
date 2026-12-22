@@ -332,6 +332,13 @@ abstract class SyncAdapterService : Service() {
             return SyncStatusStore(context).finishWithoutOutcomeResult(identity, service, attemptId)
         }
 
+        private fun dropUnstartedRequest(extras: Bundle): SyncStatusStore.MutationResult {
+            val service = outcomeService ?: return SyncStatusStore.MutationResult.REJECTED
+            val requestId = syncRequestId(extras) ?: return SyncStatusStore.MutationResult.REJECTED
+            val identity = syncMainIdentity(extras) ?: return SyncStatusStore.MutationResult.REJECTED
+            return SyncStatusStore(context).dropUnstartedRequest(identity, service, requestId)
+        }
+
         private fun recordCompletedOutcome(account: Account, extras: Bundle, before: SyncCompletionSnapshot, result: SyncResult, forceFailure: Boolean = false) {
             val after = snapshot(result)
             persistCompletedOutcomeAtAdapterBoundary(
@@ -373,6 +380,9 @@ abstract class SyncAdapterService : Service() {
         override fun onSecurityException(account: Account, extras: Bundle, authority: String, syncResult: SyncResult) {
             Logger.log.log(Level.WARNING, "Security exception when opening content provider for $authority")
             syncResult.databaseError = true
+            // Without provider access Android calls this instead of onPerformSync. The request must not
+            // stay open, or it still reads as waiting after access is granted. A started attempt records itself.
+            if (syncAttempt(extras) == null) persistStatus(syncResult) { dropUnstartedRequest(extras) }
 
             val intent = Intent(context, PermissionsActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

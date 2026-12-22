@@ -1684,9 +1684,38 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     async function queuedTaskText() {
       const [row] = await getAll(queueGuard())
       const opened = await openQueuePayload(row!.sealed!,
-        taskEditBinding(TEST_FINGERPRINT, row!.collectionUid!, row!.itemUid!, row!.expectedEtag!), getAccountEpoch())
-      return opened.kind === 'opened' ? opened.plaintext : undefined
+        taskEditBinding(TEST_FINGERPRINT, row!.itemUid!), getAccountEpoch())
+      return opened.kind === 'opened' ? JSON.parse(opened.plaintext).content : undefined
     }
+
+    it('restores the original task on Discard after repeated server refusals', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await replay(async () => { throw new Error('Forbidden') }, queueGuard())
+      }
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      await clearFailed(queueGuard())
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Original')
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Next' })).toBe('remote')
+    })
+
+    it('leaves a queued task editable only by Retry or Discard when its list disappears', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local' })).toBe('queued')
+      fault = 'none'
+      const { collections } = useEtebaseStore.getState()
+      useEtebaseStore.setState({ collections: { ...collections, tasks: [] } })
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getFailedCount(queueGuard())).toBe(1)
+      expect(await queuedTaskText()).toContain('SUMMARY:Local')
+      await clearFailed(queueGuard())
+      expect(await getAll()).toEqual([])
+      expect(server.transactions).toHaveLength(0)
+    })
 
     it('replays the latest encrypted task after a display cache schema reset', async () => {
       const { task, serverTexts } = await existingTask()

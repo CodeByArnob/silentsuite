@@ -2595,8 +2595,16 @@ function pimUid(content: string): string | null {
 async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
   if (!entry.sealed || !entry.collectionUid || !entry.itemUid || !entry.expectedEtag) return undefined
   const opened = await cacheOpenQueuePayload(entry.sealed,
-    taskEditBinding(guard.accountFingerprint, entry.collectionUid, entry.itemUid, entry.expectedEtag), guard.accountEpoch)
-  return opened.kind === 'opened' ? opened.plaintext : undefined
+    taskEditBinding(guard.accountFingerprint, entry.itemUid), guard.accountEpoch)
+  if (opened.kind !== 'opened') return undefined
+  try {
+    const body = JSON.parse(opened.plaintext)
+    if (body?.v === 1 && body.collectionUid === entry.collectionUid && body.expectedEtag === entry.expectedEtag &&
+        typeof body.content === 'string') return body.content as string
+  } catch {
+    // An unreadable edit must never fall back to the display copy.
+  }
+  return undefined
 }
 
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
@@ -2643,6 +2651,10 @@ async function withQueuedEdits(
       // A refresh may already include a create whose upload response was lost.
       const eventUid = content && pimUid(content)
       if (eventUid && items.some(item => item.collectionUid === collectionUid && pimUid(item.content) === eventUid)) continue
+    } else if (entry.type === 'sealed-update' && type === 'tasks') {
+      if (entry.held) continue
+      content = await taskEditContent(entry, guard)
+      check()
     } else if (entry.type === 'sealed-update') {
       // Held text and prepared copies have their own recovery UI. Never
       // substitute the display cache for a missing or unreadable seal.
@@ -2655,9 +2667,6 @@ async function withQueuedEdits(
       if (!payload) { omit(); continue }
       content = payload.body.content
       if (payload.kind === 'note') meta = payload.body.meta
-    } else if (entry.type === 'update' && type === 'tasks' && (entry.sealed || entry.expectedEtag)) {
-      content = await taskEditContent(entry, guard)
-      check()
     } else if (content === undefined && entry.type === 'update' && (type === 'calendar' || type === 'tasks')) {
       cached ??= await cacheGetItemsByType(type)
       check()
@@ -5480,6 +5489,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
 
+    // Keep an edit that lost its list available for Retry or Discard.
+    // Incomplete discovery alone does not establish a loss of access.
+    if (entry.type === 'sealed-update' && entry.collectionType === 'tasks' &&
+        !canWriteCollection(resolveCollection(collections, 'tasks', entry.collectionUid))) {
+      if (get().domainLoadState.tasks === 'loaded') await checkpoint({ status: 'failed' })
+      throw new ReplayNotConfirmedError('Task list is unavailable')
+    }
+
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
       assertOfflineQueueAccountGuard(guard, get())
@@ -5631,7 +5648,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!item) {
         // Only a complete owner listing proves absence. A failed read
         // throws above and leaves this edit pending for the next reconnect.
-        if (entry.collectionType === 'tasks' && entry.type === 'update' && entry.expectedEtag) {
+        if (entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -5650,7 +5667,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (result.kind === 'conflict') {
         // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
-        if (entry.type === 'update' && (entry.collectionType === 'calendar' || (entry.collectionType === 'tasks' && entry.expectedEtag))) {
+        if ((entry.type === 'update' && entry.collectionType === 'calendar') ||
+            (entry.type === 'sealed-update' && entry.collectionType === 'tasks' && entry.expectedEtag)) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -5707,10 +5725,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       case 'update': {
         let content = entry.content
         let itemMeta: ItemMeta | undefined
-        if (entry.collectionType === 'tasks' && (entry.sealed || entry.expectedEtag)) {
-          content = await taskEditContent(entry, guard)
-          assertOfflineQueueAccountGuard(guard, get())
-        } else if (typeof content !== 'string' && entry.itemUid) {
+        if (typeof content !== 'string' && entry.itemUid) {
           assertOfflineQueueAccountGuard(guard, get())
           const cachedItems = await cacheGetItemsByType(entry.collectionType)
           assertOfflineQueueAccountGuard(guard, get())
@@ -5726,7 +5741,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const collection = requireCollection(entry.collectionUid, 'owner')
         const item = await requireItem()
         assertOfflineQueueAccountGuard(guard, get())
-        if (entry.collectionType === 'tasks' && entry.expectedEtag) {
+        await update(collection, item, content, itemMeta)
+        assertOfflineQueueAccountGuard(guard, get())
+        return { remoteMutationConfirmed: true }
+      }
+      case 'sealed-update': {
+        if (entry.collectionType === 'tasks') {
+          const content = await taskEditContent(entry, guard)
+          assertOfflineQueueAccountGuard(guard, get())
+          if (content === undefined) throw new ReplayNotConfirmedError('Task edit is unavailable')
+          const collection = requireCollection(entry.collectionUid, 'owner')
+          const item = await requireItem()
+          assertOfflineQueueAccountGuard(guard, get())
           // A lost response or a failed snapshot retirement can leave an
           // already applied edit queued. Only the exact body proves success.
           const raw = await item.getContent()
@@ -5734,12 +5760,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             publishConfirmedReplayItem(item, item.uid, collection.uid)
             return { remoteMutationConfirmed: true }
           }
+          await update(collection, item, content)
+          assertOfflineQueueAccountGuard(guard, get())
+          return { remoteMutationConfirmed: true }
         }
-        await update(collection, item, content, itemMeta)
-        assertOfflineQueueAccountGuard(guard, get())
-        return { remoteMutationConfirmed: true }
-      }
-      case 'sealed-update': {
         // #744 sealed replay (§12): write the accepted text only while the
         // server still holds the editing base it was typed on; otherwise hold.
         let rev = entry.rev
@@ -6469,8 +6493,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
             if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
             beforeDispatch()
-            return cacheSealQueuePayload(content,
-              taskEditBinding(offlineQueueGuard.accountFingerprint, collection.uid, itemUid, revision), accountEpoch)
+            return cacheSealQueuePayload(JSON.stringify({ v: 1, collectionUid: collection.uid, expectedEtag: revision, content }),
+              taskEditBinding(offlineQueueGuard.accountFingerprint, itemUid), accountEpoch)
           }, current)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           return saved ? 'queued' : false

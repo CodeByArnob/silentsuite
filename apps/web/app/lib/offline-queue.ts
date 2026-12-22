@@ -507,7 +507,8 @@ async function compact(
         await updateEntry({ ...existing, content: incoming.content }, guard)
         return existing.id
       }
-      if (existing.type === 'update' && incoming.type === 'delete') {
+      if ((existing.type === 'update' || (existing.type === 'sealed-update' && existing.collectionType === 'tasks')) &&
+          incoming.type === 'delete') {
         // Replace update with delete
         await updateEntry({ ...existing, type: 'delete', content: undefined }, guard)
         return existing.id
@@ -564,8 +565,10 @@ async function enqueueInternal(
 
 // Keep the encrypted edit with its queue entry. A cache schema change can
 // discard display rows while an edit is still waiting for a connection.
-export function taskEditBinding(fingerprint: string, collectionUid: string, itemUid: string, expectedEtag: string) {
-  return JSON.stringify([fingerprint, 'task-update', collectionUid, itemUid, expectedEtag])
+// Use the shared sealed-update binding so a session end can rewrap the
+// edit for sign-in. Older tabs hold unfamiliar sealed updates for review.
+export function taskEditBinding(fingerprint: string, itemUid: string) {
+  return `${fingerprint}|tasks|${itemUid}`
 }
 
 const activeTaskUpdates = new Set<string>()
@@ -575,7 +578,7 @@ export function queueTaskEdit(
   prepare: (prior?: QueueEntry) => Promise<QueueEntry['sealed'] | null>,
   current?: () => boolean,
 ): Promise<boolean> {
-  // Another tab could acknowledge the pointer while we replace its body.
+  // Another tab could acknowledge the edit while we replace its body.
   // Leave existing work replayable, but never promise new custody without a lock.
   if (!hasReplayLock()) return Promise.resolve(false)
   return asQueueWriter(guard, async () => {
@@ -584,7 +587,7 @@ export function queueTaskEdit(
     try {
       const entries = await readOutstanding({ collectionType: 'tasks', itemUid }, guard)
       const prior = entries[0]
-      if (prior && (entries.length !== 1 || prior.status !== 'pending' || prior.type !== 'update' ||
+      if (prior && (entries.length !== 1 || prior.status !== 'pending' || prior.type !== 'sealed-update' ||
         prior.itemUid !== itemUid || prior.collectionUid !== collectionUid || prior.expectedEtag !== expectedEtag ||
         prior.content !== undefined || !prior.sealed || !prior.rev || prior.held || prior.keptId)) return false
       if (!prior && await isQueueFull(guard)) return false
@@ -594,7 +597,7 @@ export function queueTaskEdit(
       if (prior) {
         return await replaceStubNow({ collectionType: 'tasks', itemUid }, { id: prior.id, rev: prior.rev! }, sealed, guard, current)
       }
-      return await insertIfNoOutstandingNow({ type: 'update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag, sealed, rev: 1 }, guard, current)
+      return await insertIfNoOutstandingNow({ type: 'sealed-update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag, sealed, rev: 1 }, guard, current)
     } finally {
       activeTaskUpdates.delete(itemUid)
     }
@@ -788,7 +791,7 @@ async function replaceStubNow(
 export async function casStub(
   id: string,
   rev: number | undefined,
-  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | 'delete',
+  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | { status: 'failed'; retryCount: number } | 'delete',
   guard: OfflineQueueAccountGuard,
   /**
    * `newNoteText`: the change writes new note text (#1267). While this account's session-ended record
@@ -998,9 +1001,9 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       resolve()
     }
   })
-  if (guard && released?.type === 'update' && released.itemUid && released.collectionUid &&
-      (released.collectionType === 'calendar' ||
-        (released.collectionType === 'tasks' && released.status === 'failed' && released.expectedEtag))) {
+  if (guard && released?.itemUid && released.collectionUid &&
+      ((released.collectionType === 'calendar' && released.type === 'update') ||
+        (released.collectionType === 'tasks' && released.type === 'sealed-update' && released.status === 'failed' && released.expectedEtag))) {
     const { restoreReleasedRow } = await import('./sync-page-consumer')
     await restoreReleasedRow(released.collectionType, released.itemUid, released.collectionUid, guard)
   }
@@ -1494,7 +1497,7 @@ export async function replay(
     // cover other tabs. The set also covers overlapping retries without Web Locks.
     const draft = entry.collectionType === 'calendar' && entry.type === 'create' && !!entry.sealed
     // Two tabs may have read the same task before either acknowledged it.
-    const task = entry.collectionType === 'tasks' && entry.type === 'update' && entry.expectedEtag && entry.itemUid
+    const task = entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag && entry.itemUid
     const release = await holdReplayLock(draft || task ? 'exclusive' : 'shared', lockWaitMs)
     if (!release) break
     if (draft && replayingCalendarCreates.has(entry.id)) {
@@ -1587,13 +1590,14 @@ export async function replay(
       }
       const retryCount = currentEntry.retryCount + 1
       if (currentEntry.sealed) {
-        // Sealed custody is held, never failed or dropped, once retries run out.
-        await casStub(
-          currentEntry.id,
-          currentEntry.rev,
-          retryCount >= MAX_RETRIES ? { retryCount, held: 'retry-exhausted' } : { retryCount },
-          guard,
-        )
+        // Task failures use Retry and Discard. Discard must restore the
+        // latest server row even after the last automatic retry.
+        if (task && retryCount >= MAX_RETRIES) {
+          await casStub(currentEntry.id, currentEntry.rev, { retryCount, status: 'failed' }, guard)
+        } else {
+          await casStub(currentEntry.id, currentEntry.rev,
+            retryCount >= MAX_RETRIES ? { retryCount, held: 'retry-exhausted' } : { retryCount }, guard)
+        }
       } else {
         const status = retryCount >= MAX_RETRIES ? 'failed' : 'pending'
         await updateEntry({ ...currentEntry, retryCount, status }, guard)

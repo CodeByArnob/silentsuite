@@ -2041,7 +2041,7 @@ const NOTE_SAVE_FAILED_TOAST = 'Note not saved: the server did not confirm the c
 
 // Shown when a delete is refused because the note's latest text is not saved yet (see deleteNote).
 const NOTE_DELETE_TEXT_NOT_SAVED_TOAST =
-  'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
+  'Note not deleted: its latest text is not saved yet. Delete it again once the note shows Saved.'
 
 /** A move this store refused before anything was written; `toast` says why and that nothing moved. */
 class NoteMoveRefusedError extends Error {
@@ -2071,7 +2071,7 @@ class NoteMoveTextNotSavedError extends NoteMoveRefusedError {
     super(
       'NoteMoveTextNotSavedError',
       'Note text is not saved yet',
-      'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.',
+      'Note not moved: its latest text is not saved yet. Move it again once the note shows Saved.',
     )
   }
 }

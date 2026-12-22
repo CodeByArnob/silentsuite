@@ -58,8 +58,8 @@ const BASE_BODY = 'BASE BODY R0 held text'
 const DRAFT_TITLE = 'PRIVATE TITLE held text'
 const DRAFT_BODY = 'PRIVATE BODY held text'
 const LATER_BODY = 'PRIVATE BODY typed after Retry'
-const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Open the note, then move it again after it saves.'
-const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Open the note, then delete it again after it saves.'
+const MOVE_REFUSED_TOAST = 'Note not moved: its latest text is not saved yet. Move it again once the note shows Saved.'
+const DELETE_REFUSED_TOAST = 'Note not deleted: its latest text is not saved yet. Delete it again once the note shows Saved.'
 
 describe('held note text stays reachable after Move, Delete and Retry', () => {
   const originalRequest = EtebaseRequest.default

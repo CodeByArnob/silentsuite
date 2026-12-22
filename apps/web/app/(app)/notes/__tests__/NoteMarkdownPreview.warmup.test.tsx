@@ -201,7 +201,7 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('carries the wait over to the box that takes the loading box\'s place, and starts fresh for a later preview', () => {
+  it('carries the wait over to the box that takes the loading box\'s place, and starts fresh for a later preview', async () => {
     // The loading box, then (in the same commit) the preview's own busy box.
     const loading = renderWithIntl(<NotePreviewPending />)
     act(() => {
@@ -215,6 +215,7 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
 
     // The answer comes, the box goes, and a Preview opened later waits its own 300 ms.
     next.unmount()
+    await act(async () => {})
     act(() => {
       vi.advanceTimersByTime(100)
     })
@@ -254,5 +255,31 @@ describe('the busy box placeholder bars (N471, AC6)', () => {
       vi.advanceTimersByTime(100)
     })
     expect(bars(next.container)).toHaveLength(3)
+  })
+
+  it('starts a new wait for a check that begins after the commit in which the old box went away, however soon', async () => {
+    const first = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    act(() => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(bars(first.container)).toHaveLength(3)
+    first.unmount()
+    // The commit is over: React has run the old box's cleanup, and a new box now mounts on its own.
+    await act(async () => {})
+    act(() => {
+      vi.advanceTimersByTime(20)
+    })
+
+    const second = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={manualWorkers().factory} />)
+    expect(bars(second.container)).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS - 100)
+    })
+    // Not 300 ms after the old box went away, so it still has none; the bars come 300 ms after its own start.
+    expect(bars(second.container)).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(bars(second.container)).toHaveLength(3)
   })
 })

@@ -397,6 +397,48 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
     })
 
+    it('an obligated note whose source delete lands but loses its connection stays in the target', async () => {
+      const { account, collection, item, target } = await shownNote()
+      markNoteObligation(item.uid)
+      const sourceWrites = answerFirstWrite(collection, 'network', true)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      // Precondition: the source delete reached the server and was applied there.
+      expect(sourceWrites).toEqual(['applied 200'])
+      expect(await serverState(account, collection, item.uid)).toBe('deleted')
+      // Before, the copy was taken back and the note was in neither notebook.
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(moved).toBeNull()
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+    })
+
+    // The queue refuses the source delete while another entry for the note waits, and the delete may have landed.
+    it.each([true, false])('a note with a change already waiting whose source delete loses its connection (applied: %s) keeps both and says so', async (applied) => {
+      const { account, collection, item, target } = await shownNote()
+      expect(await insertIfNoOutstanding(
+        { type: 'delete', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, expectedEtag: item.etag },
+        queueGuard(),
+      )).toBe(true)
+      const sourceWrites = answerFirstWrite(collection, 'network', applied)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(sourceWrites).toEqual([applied ? 'applied 200' : 'not applied'])
+      expect(await serverState(account, collection, item.uid)).toBe(applied ? 'deleted' : BASE_BODY)
+      // Before, the copy was taken back, and a delete that had landed left the note in neither notebook.
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(moved).toBeNull()
+      const waiting = await getAll(queueGuard())
+      expect(queued(waiting)).toEqual([['delete', collection.uid, item.uid, item.etag]])
+      expect(waiting[0]!.movedCopy).toBeUndefined()
+      expect(replayRuns).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+    })
+
     it.each([
       ['a 502 that did not land', 'server'],
       ['a network error', 'offline'],

@@ -152,6 +152,8 @@ def _intact(line):
 # Lines that must arrive exactly as stored.
 VERBATIM = [
     pytest.param("NOTE:Plain\\, escaped\\; text", id="control-escaped-note"),
+    pytest.param("ORG:One\\, Two\\; Three;Unit", id="control-escaped-org"),
+    pytest.param("ORG:;Unit;", id="empty-org-components"),
     pytest.param("URL:https://example.test/map?q=1,2", id="comma-url"),
     pytest.param(f"KEY:data:application/octet-stream;base64,{MEDIA}", id="comma-key-data-uri"),
     pytest.param("PHOTO;VALUE=uri:https://example.test/a,b.jpg", id="comma-photo-uri"),
@@ -163,6 +165,12 @@ VERBATIM = [
 CONVERTED = [
     pytest.param("NOTE:one, two", "NOTE:one\\, two", id="comma-note"),
     pytest.param("FN:Person, Synthetic", "FN:Person\\, Synthetic", id="comma-fn"),
+    pytest.param("ORG:Smith, Jones", "ORG:Smith\\, Jones", id="comma-org"),
+    pytest.param(
+        "ORG:Smith, Jones;Research, Lab",
+        "ORG:Smith\\, Jones;Research\\, Lab",
+        id="comma-org-unit",
+    ),
     *(
         pytest.param(
             f"{name};ENCODING=BASE64;TYPE=X-TEST:{MEDIA}",
@@ -397,8 +405,11 @@ def test_reordered_and_refolded_card_keeps_every_line(tmp_path, monkeypatch):
     status, _body = _call(app, "PUT", CARD, "\r\n".join([begin, *folded, end, ""]).encode())
 
     assert status.startswith("2")
-    for line in lines:
-        assert _lines(item.content.decode(), _name(line)) == [line]
+    stored = item.content.decode()
+    for name in {_name(line) for line in lines}:
+        assert sorted(_lines(stored, name)) == sorted(
+            line for line in lines if _name(line) == name
+        )
 
 
 def test_converted_card_keeps_its_stored_etag(tmp_path, monkeypatch):

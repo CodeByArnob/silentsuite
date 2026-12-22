@@ -743,15 +743,19 @@ class _VCardRawBehavior(vobject.behavior.Behavior):
             line.encoded = True
 
 
+def _unescape_vcard_text(value):
+    return _VCARD_ESCAPE_REGEX.sub(
+        lambda match: "\n" if match[1] in "nN" else match[1], value
+    )
+
+
 class _VCardTextBehavior(_VCardRawBehavior):
     """Unescape and escape a whole text value, whatever its ENCODING says."""
 
     @classmethod
     def decode(cls, line):
         if line.encoded:
-            line.value = _VCARD_ESCAPE_REGEX.sub(
-                lambda match: "\n" if match[1] in "nN" else match[1], line.value
-            )
+            line.value = _unescape_vcard_text(line.value)
             line.encoded = False
 
     @classmethod
@@ -759,6 +763,25 @@ class _VCardTextBehavior(_VCardRawBehavior):
         if not line.encoded:
             line.value = vobject.base.backslashEscape(line.value)
             line.encoded = True
+
+
+class _VCardOrgBehavior(vobject.vcard.OrgBehavior):
+    """Keep an unescaped comma as text: only ";" separates ORG components.
+
+    vobject reads it as a list inside the list and then fails to write it, which
+    fails the whole response.
+    """
+
+    @staticmethod
+    def transformToNative(obj):
+        if not obj.isNative:
+            obj.isNative = True
+            # Split at unescaped ";" only. NUL is a safe mark: DAV text has none.
+            marked = re.sub(
+                r"(\\.)|;", lambda match: match[1] or "\0", obj.value, flags=re.DOTALL
+            )
+            obj.value = [_unescape_vcard_text(part) for part in marked.split("\0")]
+        return obj
 
 
 def _strict_base64(text):
@@ -829,6 +852,7 @@ class _VCardPhotoBehavior(_VCardMediaBehavior, vobject.vcard.Photo):
 _VCARD_BEHAVIOR_ID = "silentsuite-vcard"
 for _behavior, _names in (
     (_VCardTextBehavior, ("FN", "LABEL", "NOTE", "TITLE", "ROLE", "EMAIL")),
+    (_VCardOrgBehavior, ("ORG",)),
     (_VCardMediaBehavior, ("LOGO", "SOUND", "KEY")),
     (_VCardPhotoBehavior, ("PHOTO",)),
 ):

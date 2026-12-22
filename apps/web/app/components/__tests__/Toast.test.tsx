@@ -112,24 +112,24 @@ describe('ToastContainer', () => {
   // A move whose source delete was not confirmed names the item and its collection type.
   const MOVE_UNCONFIRMED: Array<[english: string, de: string, it: string]> = [
     [
-      'Move not confirmed: the note may now be in both notebooks. Check after the next sync before you move it again.',
-      'Verschieben nicht bestätigt: Die Notiz ist jetzt möglicherweise in beiden Notizbüchern. Prüfe das nach der nächsten Synchronisierung, bevor du sie erneut verschiebst.',
-      'Spostamento non confermato: la nota potrebbe ora trovarsi in entrambi i blocchi appunti. Controlla dopo la prossima sincronizzazione prima di spostarla di nuovo.',
+      'Move not confirmed: the note may be in both notebooks. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Notiz ist möglicherweise in beiden Notizbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: la nota potrebbe trovarsi in entrambi i blocchi appunti. Controlla dopo la prossima sincronizzazione.',
     ],
     [
-      'Move not confirmed: the event may now be in both calendars. Check after the next sync before you move it again.',
-      'Verschieben nicht bestätigt: Der Termin ist jetzt möglicherweise in beiden Kalendern. Prüfe das nach der nächsten Synchronisierung, bevor du ihn erneut verschiebst.',
-      'Spostamento non confermato: l’evento potrebbe ora trovarsi in entrambi i calendari. Controlla dopo la prossima sincronizzazione prima di spostarlo di nuovo.',
+      'Move not confirmed: the event may be in both calendars. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Termin ist möglicherweise in beiden Kalendern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’evento potrebbe trovarsi in entrambi i calendari. Controlla dopo la prossima sincronizzazione.',
     ],
     [
-      'Move not confirmed: the task may now be in both task lists. Check after the next sync before you move it again.',
-      'Verschieben nicht bestätigt: Die Aufgabe ist jetzt möglicherweise in beiden Aufgabenlisten. Prüfe das nach der nächsten Synchronisierung, bevor du sie erneut verschiebst.',
-      'Spostamento non confermato: l’attività potrebbe ora trovarsi in entrambi gli elenchi attività. Controlla dopo la prossima sincronizzazione prima di spostarla di nuovo.',
+      'Move not confirmed: the task may be in both task lists. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Aufgabenlisten. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi attività. Controlla dopo la prossima sincronizzazione.',
     ],
     [
-      'Move not confirmed: the contact may now be in both address books. Check after the next sync before you move it again.',
-      'Verschieben nicht bestätigt: Der Kontakt ist jetzt möglicherweise in beiden Adressbüchern. Prüfe das nach der nächsten Synchronisierung, bevor du ihn erneut verschiebst.',
-      'Spostamento non confermato: il contatto potrebbe ora trovarsi in entrambe le rubriche. Controlla dopo la prossima sincronizzazione prima di spostarlo di nuovo.',
+      'Move not confirmed: the contact may be in both address books. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Kontakt ist möglicherweise in beiden Adressbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: il contatto potrebbe trovarsi in entrambe le rubriche. Controlla dopo la prossima sincronizzazione.',
     ],
   ]
 

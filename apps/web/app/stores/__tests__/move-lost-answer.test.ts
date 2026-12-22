@@ -58,8 +58,8 @@ vi.setConfig({ testTimeout: 20_000 })
 const BASE_TITLE = 'Base title'
 const BASE_BODY = 'BASE BODY R0'
 const NOTE_MOVE_FAILED = 'Failed to move note. Please try again.'
-const NOTE_MOVE_UNCONFIRMED = 'Move not confirmed: the note may now be in both notebooks. Check after the next sync before you move it again.'
-const EVENT_MOVE_UNCONFIRMED = 'Move not confirmed: the event may now be in both calendars. Check after the next sync before you move it again.'
+const NOTE_MOVE_UNCONFIRMED = 'Move not confirmed: the note may be in both notebooks. Check after the next sync.'
+const EVENT_MOVE_UNCONFIRMED = 'Move not confirmed: the event may be in both calendars. Check after the next sync.'
 const EVENT_RESTORED = 'Couldn\'t delete "event" because it changed after you deleted it. It\'s been restored.'
 
 /** What the server holds for one item: its text, 'deleted' for a tombstone, or 'absent'. */

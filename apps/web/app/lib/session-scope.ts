@@ -320,6 +320,20 @@ export function resetCalendarPreferencesInMemory(reset: () => void) {
   }
 }
 
+// A tab whose account another tab signed out clears the names it holds without
+// writing either storage: a newer account may own the saved names by then.
+let resettingNamesInMemory = false
+
+export function resetNamesInMemory(reset: () => void) {
+  const previous = resettingNamesInMemory
+  resettingNamesInMemory = true
+  try {
+    reset()
+  } finally {
+    resettingNamesInMemory = previous
+  }
+}
+
 /**
  * zustand storage for stores holding decrypted names: localStorage only while
  * this tab's session scope is 'device', sessionStorage otherwise (including
@@ -342,7 +356,7 @@ export const tabScopedStateStorage: StateStorage = {
     const target = onDevice ? deviceStorage() : tabStorage()
     const other = onDevice ? tabStorage() : deviceStorage()
     try {
-      if (resettingPreferences && calendarPreference(name)) return
+      if (resettingNamesInMemory || (resettingPreferences && calendarPreference(name))) return
       if (offlineGeneration()) {
         if (privateNames?.current()) privateNames.save(name, value)
         return

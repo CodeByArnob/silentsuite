@@ -12,7 +12,7 @@ vi.mock('@/app/lib/self-hosted', () => ({
   isSelfHosted: false,
   isCustomServer: (serverUrl?: string) => Boolean(serverUrl && serverUrl !== 'https://server.silentsuite.io'),
 }))
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearToasts: vi.fn() }))
 
 // Sign-in and sign-out load every account store; a cold, busy runner needs more than 5 s.
 vi.setConfig({ testTimeout: 20_000 })

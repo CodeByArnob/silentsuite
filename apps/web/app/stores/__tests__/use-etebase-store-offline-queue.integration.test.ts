@@ -4,13 +4,14 @@
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installLocks, installNamedLocks } from '@/app/lib/__tests__/web-locks-test-utils'
-import { holdReplayLock, _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
+import { taskEditBinding, holdReplayLock, _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
   clearAll as clearDataCache,
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
   getMeta,
+  putMeta, ensureFingerprint, CACHE_SCHEMA_VERSION, openQueuePayload,
   getItemsByType,
 } from '@/app/lib/data-cache'
 import * as generation from '@/app/lib/offline-generation'
@@ -1504,6 +1505,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     }
 
     async function existingTask() {
+      // Exercise the durable envelope key, not the in-memory key used by other fixtures.
+      await resetDataCache()
       const marker = vi.spyOn(generation, 'offlineGeneration').mockReturnValue('test')
       const { tasksCollection, serverTexts } = await installRealTaskList()
       const core = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
@@ -1678,6 +1681,31 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(server.transactions).toHaveLength(0)
     })
 
+    async function queuedTaskText() {
+      const [row] = await getAll(queueGuard())
+      const opened = await openQueuePayload(row!.sealed!,
+        taskEditBinding(TEST_FINGERPRINT, row!.collectionUid!, row!.itemUid!, row!.expectedEtag!), getAccountEpoch())
+      return opened.kind === 'opened' ? opened.plaintext : undefined
+    }
+
+    it('replays the latest encrypted task after a display cache schema reset', async () => {
+      const { task, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local revision' })).toBe('queued')
+      await useTaskStore.getState().toggleComplete(task.id)
+      expect(JSON.stringify(await getAll())).not.toContain('Local revision')
+      await putMeta({ accountFingerprint: TEST_FINGERPRINT, cacheSchemaVersion: CACHE_SCHEMA_VERSION - 1, lastInvalidatedAt: null })
+      expect(await ensureFingerprint(TEST_FINGERPRINT)).toBe(false)
+      expect(await getItemsByType('tasks')).toEqual([])
+      fault = 'none'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      const rows = await serverTexts()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.text).toContain('SUMMARY:Local revision')
+      expect(rows[0]?.text).toContain('STATUS:COMPLETED')
+      expect(await getAll()).toEqual([])
+    })
+
     it.each(['first', 'replacement'] as const)('checks opt-out at the final IndexedDB write (%s)', async phase => {
       const { task, marker } = await existingTask()
       fault = 'offline-before-apply'
@@ -1688,7 +1716,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       let interrupted = false
       vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (...args) {
         const request = put.apply(this, args)
-        if (this.name === (phase === 'first' ? 'mutations' : 'items')) {
+        if (this.name === 'mutations') {
           interrupted = true
           marker.mockReturnValue(null)
         }
@@ -1698,17 +1726,17 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(interrupted).toBe(true)
       expect(outcome).toBe(false)
       expect(await getAll()).toHaveLength(phase === 'first' ? 0 : 1)
-      if (phase === 'replacement') expect((await getItemsByType('tasks'))[0]?.content).toContain('SUMMARY:Accepted')
+      if (phase === 'replacement') expect(await queuedTaskText()).toContain('SUMMARY:Accepted')
     })
 
-    it('keeps the previous encrypted edit when a replacement cache transaction aborts', async () => {
+    it('keeps the previous encrypted edit when a replacement queue transaction aborts', async () => {
       const { task, serverTexts } = await existingTask()
       fault = 'offline-before-apply'
       expect(await useTaskStore.getState().updateTask(task.id, { title: 'Accepted' })).toBe('queued')
       const put = IDBObjectStore.prototype.put
       const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (...args) {
         const request = put.apply(this, args)
-        if (this.name === 'items') this.transaction.abort()
+        if (this.name === 'mutations') this.transaction.abort()
         return request
       })
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1784,9 +1812,9 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       await useTaskStore.getState().toggleComplete(task.id)
       expect(useTaskStore.getState().tasks[0]?.completed).toBe(false)
       expect(await getFailedCount(queueGuard())).toBe(1)
-      const [row] = await getItemsByType('tasks')
-      expect(row?.content).toContain('SUMMARY:Held')
-      expect(row?.content).toContain('STATUS:NEEDS-ACTION')
+      const content = await queuedTaskText()
+      expect(content).toContain('SUMMARY:Held')
+      expect(content).toContain('STATUS:NEEDS-ACTION')
     })
 
     it('reconciles an applied task edit after a lost response without writing twice', async () => {

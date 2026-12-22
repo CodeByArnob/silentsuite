@@ -585,7 +585,7 @@ export async function getItemsByType(type: CollectionTypeKey): Promise<CachedIte
   }
 }
 
-async function commitItemPut(item: StoredItem, accountEpoch: number | undefined, rethrow = false, current?: () => boolean): Promise<void> {
+async function commitItemPut(item: StoredItem, accountEpoch: number | undefined, rethrow = false): Promise<void> {
   try {
     if (accountEpoch === undefined) {
       const db = await openDB()
@@ -628,7 +628,6 @@ async function commitItemPut(item: StoredItem, accountEpoch: number | undefined,
         commitGuard.onsuccess = () => {
           try {
             assertCurrentAccountEpoch(accountEpoch)
-            if (current && !current()) abortForBoundary()
           } catch {
             abortForBoundary()
           }
@@ -706,14 +705,6 @@ export async function putKeptItems(items: readonly CachedItem[], accountEpoch: n
     assertCurrentAccountEpoch(accountEpoch)
     await commitItemPut(stored, accountEpoch, true)
   }
-}
-
-// A pending task edit already points at this row. Its replacement becomes
-// replayable at this commit, so check the copy here and surface write errors.
-export async function putTaskEdit(item: CachedItem, accountEpoch: number, current: () => boolean): Promise<void> {
-  const stored = await toStoredItem(item)
-  assertCurrentAccountEpoch(accountEpoch)
-  await commitItemPut(stored, accountEpoch, true, current)
 }
 
 /**

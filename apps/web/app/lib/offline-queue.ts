@@ -562,14 +562,17 @@ async function enqueueInternal(
   })
 }
 
-// A task update points at one encrypted cache row. Replay must not acknowledge
-// that pointer while a later edit replaces the row. The set covers a single
-// document without Web Locks, including overlapping retries.
+// Keep the encrypted edit with its queue entry. A cache schema change can
+// discard display rows while an edit is still waiting for a connection.
+export function taskEditBinding(fingerprint: string, collectionUid: string, itemUid: string, expectedEtag: string) {
+  return JSON.stringify([fingerprint, 'task-update', collectionUid, itemUid, expectedEtag])
+}
+
 const activeTaskUpdates = new Set<string>()
 
 export function queueTaskEdit(
   itemUid: string, collectionUid: string, expectedEtag: string, guard: OfflineQueueAccountGuard,
-  persist: (replacing: boolean) => Promise<boolean>,
+  prepare: (prior?: QueueEntry) => Promise<QueueEntry['sealed'] | null>,
   current?: () => boolean,
 ): Promise<boolean> {
   // Another tab could acknowledge the pointer while we replace its body.
@@ -583,12 +586,15 @@ export function queueTaskEdit(
       const prior = entries[0]
       if (prior && (entries.length !== 1 || prior.status !== 'pending' || prior.type !== 'update' ||
         prior.itemUid !== itemUid || prior.collectionUid !== collectionUid || prior.expectedEtag !== expectedEtag ||
-        prior.content !== undefined || prior.sealed || prior.keptId)) return false
+        prior.content !== undefined || !prior.sealed || !prior.rev || prior.held || prior.keptId)) return false
       if (!prior && await isQueueFull(guard)) return false
-      if (!await persist(!!prior)) return false
+      const sealed = await prepare(prior)
+      if (!sealed) return false
       assertGuard(guard)
-      if (prior) return true
-      return await insertIfNoOutstandingNow({ type: 'update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag }, guard, current)
+      if (prior) {
+        return await replaceStubNow({ collectionType: 'tasks', itemUid }, { id: prior.id, rev: prior.rev! }, sealed, guard, current)
+      }
+      return await insertIfNoOutstandingNow({ type: 'update', collectionType: 'tasks', collectionUid, itemUid, expectedEtag, sealed, rev: 1 }, guard, current)
     } finally {
       activeTaskUpdates.delete(itemUid)
     }
@@ -739,6 +745,7 @@ async function replaceStubNow(
   expected: { id: string; rev: number },
   sealed: { iv: number[]; ct: number[] },
   guard: OfflineQueueAccountGuard,
+  admit?: () => boolean,
 ): Promise<boolean> {
   const rev = expected.rev
   const db = await openDB()
@@ -755,11 +762,12 @@ async function replaceStubNow(
         const outstanding = (request.result as QueueEntry[]).filter((entry) => isOutstandingFor(entry, key, guard))
         const current = outstanding[0]
         if (outstanding.length !== 1 || !current?.sealed || current.id !== expected.id || current.rev !== rev) return
+        if (admit && (!admit() || current.status !== 'pending' || current.held)) return
         const next: QueueEntry = { ...current, sealed, rev: rev + 1, retryCount: 0, status: 'pending' }
         delete next.held
         store.put(next)
         replaced = true
-        queueCommitGuard(store, tx, guard)
+        queueCommitGuard(store, tx, guard, admit)
       } catch (err) {
         abort(err)
       }
@@ -1503,7 +1511,7 @@ export async function replay(
       assertGuard(guard)
       let queued: boolean
       try {
-        queued = await isStillQueued(entry.id, guard, draft ? entry.rev : undefined, task ? entry : undefined)
+        queued = await isStillQueued(entry.id, guard, draft || task ? entry.rev : undefined, task ? entry : undefined)
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) throw err
         // Unknown whether it is still queued: nothing was sent, so no retry is spent.

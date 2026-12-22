@@ -42,6 +42,7 @@ import {
   isQueueStorageFailure,
   readOutstanding,
   queueTaskEdit,
+  taskEditBinding,
   reopenAfterSessionEnd,
   hasSessionEnded,
   replaceStub,
@@ -71,7 +72,6 @@ import {
   openStoredEnvelope as cacheOpenStoredEnvelope,
   ensureFingerprint as cacheEnsureFingerprint,
   putItem as cachePutItem,
-  putTaskEdit,
   getItemsByType as cacheGetItemsByType,
   openQueuePayload as cacheOpenQueuePayload,
   sealQueuePayload as cacheSealQueuePayload,
@@ -2592,6 +2592,13 @@ function pimUid(content: string): string | null {
   return match?.[1]?.trim() || null
 }
 
+async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
+  if (!entry.sealed || !entry.collectionUid || !entry.itemUid || !entry.expectedEtag) return undefined
+  const opened = await cacheOpenQueuePayload(entry.sealed,
+    taskEditBinding(guard.accountFingerprint, entry.collectionUid, entry.itemUid, entry.expectedEtag), guard.accountEpoch)
+  return opened.kind === 'opened' ? opened.plaintext : undefined
+}
+
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
   if (!entry.sealed) return entry.content
   if (!entry.tempId || !entry.collectionUid) return undefined
@@ -2648,6 +2655,9 @@ async function withQueuedEdits(
       if (!payload) { omit(); continue }
       content = payload.body.content
       if (payload.kind === 'note') meta = payload.body.meta
+    } else if (entry.type === 'update' && type === 'tasks' && (entry.sealed || entry.expectedEtag)) {
+      content = await taskEditContent(entry, guard)
+      check()
     } else if (content === undefined && entry.type === 'update' && (type === 'calendar' || type === 'tasks')) {
       cached ??= await cacheGetItemsByType(type)
       check()
@@ -5697,7 +5707,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       case 'update': {
         let content = entry.content
         let itemMeta: ItemMeta | undefined
-        if (typeof content !== 'string' && entry.itemUid) {
+        if (entry.collectionType === 'tasks' && (entry.sealed || entry.expectedEtag)) {
+          content = await taskEditContent(entry, guard)
+          assertOfflineQueueAccountGuard(guard, get())
+        } else if (typeof content !== 'string' && entry.itemUid) {
           assertOfflineQueueAccountGuard(guard, get())
           const cachedItems = await cacheGetItemsByType(entry.collectionType)
           assertOfflineQueueAccountGuard(guard, get())
@@ -6449,17 +6462,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const key = { collectionType: type, itemUid } as const
         const pending = (await readOutstanding(key, offlineQueueGuard)).length > 0
         const queue = async (): Promise<'queued' | false> => {
-          const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async replacing => {
-            if (pending !== replacing) return false
+          const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
+            if (pending !== !!prior) return null
             beforeDispatch()
             await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
-            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return false
-            const read = async () => (await cacheGetItemsByType(type)).find(row =>
-              row.itemUid === itemUid && row.collectionUid === collection.uid)?.content
-            if (replacing && (!options?.taskBase || await read() !== options.taskBase)) return false
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+            if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
             beforeDispatch()
-            await putTaskEdit({ ...key, collectionUid: collection.uid, content, lastModified: Date.now() }, accountEpoch, current)
-            return true
+            return cacheSealQueuePayload(content,
+              taskEditBinding(offlineQueueGuard.accountFingerprint, collection.uid, itemUid, revision), accountEpoch)
           }, current)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           return saved ? 'queued' : false
@@ -7345,7 +7356,7 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
     // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
     // counted as omitted, so this run never replaces that type's reminder schedule (B7).
     // A copy item that fails to decrypt counts as omitted too (B7).
-    // A queued calendar or task edit keeps its text only in the encrypted display cache, so the
+    // Calendar edits and older task edits can depend on the encrypted display cache, so the
     // overlay needs that envelope's stored key. A cold document opens it read-only (no key is
     // created); an edit whose text is still missing or unreadable counts as omitted (B7).
     if (!envelopeOpened) envelopeOpened = await cacheOpenStoredEnvelope(accountFingerprint, accountEpoch)

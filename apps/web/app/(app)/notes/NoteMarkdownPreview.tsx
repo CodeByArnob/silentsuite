@@ -276,6 +276,9 @@ function createNoteMarkdownWorker(): ProbeWorker {
   return new Worker(new URL(/* webpackChunkName: "note-markdown-probe" */ './note-markdown-probe.worker.ts', import.meta.url)) as unknown as ProbeWorker
 }
 
+// Stub for the failing-first run: the real warm-up comes in the next commit.
+export function warmNoteMarkdownWorker(_createWorker: ProbeWorkerFactory = createNoteMarkdownWorker): void {}
+
 interface ProbeState {
   verdict: ProbeVerdict | 'pending'
   /** `getAccountEpoch()` as read when the body was sent; null when no answer is held for it. */

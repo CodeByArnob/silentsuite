@@ -1,0 +1,184 @@
+import { act } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
+import { NoteMarkdownPreview, warmNoteMarkdownWorker } from '../NoteMarkdownPreview'
+import { WORKER_START_LIMIT_MS } from '../note-markdown-probe'
+import type { ProbeWorkerFactory } from '../note-markdown-probe-client'
+import { manualWorkers, ManualWorker } from './probe-test-workers'
+
+const BODY = 'A **normal** note'
+// The wait before the busy box shows its placeholder bars (about 300 ms in the plan).
+const BARS_AFTER_MS = 300
+
+describe('warmNoteMarkdownWorker (N471, AC2)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('makes one worker, posts nothing to it, and ends it once it says ready', () => {
+    const { made, factory } = manualWorkers()
+    warmNoteMarkdownWorker(factory)
+    expect(made).toHaveLength(1)
+    expect(made[0].terminated).toBe(false)
+
+    made[0].ready()
+    expect(made[0].terminated).toBe(true)
+    expect(made[0].requests).toEqual([])
+    // Ended, so the start-limit timer must not end it a second time or leave a timer behind.
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ends a worker that never says ready at the worker start limit, and not before', () => {
+    const { made, factory } = manualWorkers()
+    warmNoteMarkdownWorker(factory)
+    expect(made).toHaveLength(1)
+
+    vi.advanceTimersByTime(WORKER_START_LIMIT_MS - 1)
+    expect(made[0].terminated).toBe(false)
+    vi.advanceTimersByTime(1)
+    expect(made[0].terminated).toBe(true)
+    expect(made[0].requests).toEqual([])
+  })
+
+  it('ends the worker when it fails to load, and keeps the error from reaching the page', () => {
+    const { made, factory } = manualWorkers()
+    warmNoteMarkdownWorker(factory)
+    expect(made).toHaveLength(1)
+    const preventDefault = vi.fn()
+    made[0].onerror?.({ preventDefault })
+    expect(preventDefault).toHaveBeenCalled()
+    expect(made[0].terminated).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('swallows an error while making the worker (Workers missing or blocked)', () => {
+    const factory = vi.fn<ProbeWorkerFactory>(() => {
+      throw new Error('Workers are blocked')
+    })
+    expect(() => warmNoteMarkdownWorker(factory)).not.toThrow()
+    expect(factory).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ignores any message that is not ready, and never answers a result', () => {
+    const { made, factory } = manualWorkers()
+    warmNoteMarkdownWorker(factory)
+    expect(made).toHaveLength(1)
+    made[0].emit({ type: 'result', id: 1, ok: true, elements: 1 })
+    made[0].emit(null)
+    expect(made[0].terminated).toBe(false)
+    expect(made[0].requests).toEqual([])
+    made[0].ready()
+    expect(made[0].terminated).toBe(true)
+  })
+
+  it('does not touch the verdict memory or hand its worker to a probe', () => {
+    clearNotePreviewVerdict()
+    const { made, factory } = manualWorkers()
+    warmNoteMarkdownWorker(factory)
+    expect(made).toHaveLength(1)
+    made[0].ready()
+    // A preview opened afterwards makes its own worker and waits for it.
+    const preview = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={preview.factory} />)
+    expect(preview.made).toHaveLength(1)
+    expect(view.container.querySelector('[data-note-preview="pending"]')).not.toBeNull()
+    expect(made[0].requests).toEqual([])
+  })
+})
+
+describe('the busy box placeholder bars (N471, AC6)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    clearNotePreviewVerdict()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const pending = (container: HTMLElement) => container.querySelector('[data-note-preview="pending"]')
+  const bars = (container: HTMLElement) => pending(container)?.querySelectorAll('[aria-hidden="true"]') ?? []
+
+  it('shows no bars before about 300 ms, then three aria-hidden bars in the same busy box', () => {
+    const { made, factory } = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+    const box = pending(view.container)
+    expect(box).toHaveAttribute('aria-busy', 'true')
+    expect(bars(view.container)).toHaveLength(0)
+
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS - 1)
+    })
+    expect(bars(view.container)).toHaveLength(0)
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(pending(view.container)).toBe(box)
+    expect(box).toHaveAttribute('aria-busy', 'true')
+    expect(bars(view.container)).toHaveLength(3)
+    // Decoration only: no text, nothing a screen reader or a search for text can find.
+    expect(box?.textContent).toBe('')
+    expect(made[0].terminated).toBe(false)
+  })
+
+  it('never shows the bars when the answer comes before they are due', () => {
+    const { made, factory } = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+    act(() => {
+      vi.advanceTimersByTime(100)
+      made[0].ready()
+    })
+    act(() => made[0].answer(made[0].requests[0]))
+    expect(pending(view.container)).toBeNull()
+    expect(view.container.querySelector('[aria-hidden="true"]')).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(2 * BARS_AFTER_MS)
+    })
+    expect(view.container.querySelector('[aria-hidden="true"]')).toBeNull()
+    expect(view.container.querySelector('strong')?.textContent).toBe('normal')
+  })
+
+  it('takes the bars away with the busy box once the answer comes late', () => {
+    const { made, factory } = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS + 50)
+    })
+    expect(bars(view.container)).toHaveLength(3)
+    act(() => made[0].ready())
+    act(() => made[0].answer(made[0].requests[0]))
+    expect(pending(view.container)).toBeNull()
+    expect(view.container.querySelector('[aria-hidden="true"]')).toBeNull()
+    expect(view.container.querySelector('strong')?.textContent).toBe('normal')
+  })
+
+  it('starts the wait again for another body, and clears its timer when the preview closes', () => {
+    const { made, factory } = manualWorkers()
+    const view = renderWithIntl(<NoteMarkdownPreview content={BODY} createWorker={factory} />)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(view.container)).toHaveLength(3)
+
+    // A different body is a new check with its own wait; the bars from the first one do not carry over.
+    view.rerender(<NoteMarkdownPreview content="another body" createWorker={factory} />)
+    expect(pending(view.container)).not.toBeNull()
+    expect(bars(view.container)).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(BARS_AFTER_MS)
+    })
+    expect(bars(view.container)).toHaveLength(3)
+
+    view.unmount()
+    expect(made.every((worker: ManualWorker) => worker.terminated)).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

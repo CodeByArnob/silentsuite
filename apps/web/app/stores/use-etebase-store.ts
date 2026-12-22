@@ -817,6 +817,20 @@ async function replaceNoteStubWithDescendant(
  */
 export type HeldTextReason = 'base-changed' | 'retry-exhausted'
 
+/**
+ * Asked by a note save that may send text a held record holds (#1113 D1). `readAgain` reads that record
+ * again before each write, and once the queue did not take an offline save. `wanted` is asked with nothing awaited
+ * after it, as the write goes out or the edit enters the queue as a record of its own; a save that replaces the
+ * queued record its text was typed on (replaceNoteStubWithDescendant) does not ask it. Once it says no (a Discard,
+ * or newer text another tab stored there), nothing is sent or queued, and the save resolves false without a refusal.
+ * `countedInRecord` is whether the page counts a record as holding the text, or possibly holding it.
+ */
+export interface HeldTextCheck {
+  readAgain: () => Promise<unknown>
+  wanted: () => boolean
+  countedInRecord: () => boolean
+}
+
 function isHeldTextReason(held: QueueEntry['held']): held is HeldTextReason {
   return held === 'base-changed' || held === 'retry-exhausted'
 }
@@ -857,11 +871,21 @@ async function openHeldRefusedTextRecord(
 }
 
 /**
- * The token a page compares a held record's payload by: the SHA-256 of its exact
- * plaintext. In memory only, with the ref; never stored or sent.
+ * The token a page compares a held record's payload by: the SHA-256 of the title, text, base and
+ * copy it holds. Not of when it was written, nor of the digests of text it replaced (`prior`): the
+ * same text stored again by another tab, or taken over from a queued edit, is still the same text.
+ * In memory only, with the ref; never stored or sent.
  */
 function heldRecordPayloadDigest(plaintext: string): Promise<string> {
-  return cacheSealedPayloadDigest(['held-note-record', plaintext])
+  const payload = parseSealedNotePayload(plaintext)
+  if (!payload) return cacheSealedPayloadDigest(['held-note-record', plaintext])
+  const { body, base, copy } = payload
+  return cacheSealedPayloadDigest(['held-note-record', JSON.stringify([body.meta.name, body.content, base.revision, base.digest, copy ?? null])])
+}
+
+/** A digest of a held note text's title and content, as sealed (HeldNoteRecordRef.unconfirmed). In memory only. */
+function heldTextDigest(payload: SealedNotePayload): Promise<string> {
+  return cacheSealedPayloadDigest(['held-note-unconfirmed', JSON.stringify([payload.body.meta.name, payload.body.content])])
 }
 
 /**
@@ -872,6 +896,12 @@ export interface HeldNoteRecordRef {
   id: string
   rev: number
   payload: string
+  /**
+   * Set when this page's write found the record held as not confirmed ('base-changed', as for a copy that
+   * may have landed) with exactly the text it wrote: a digest of that text's title and content. While the
+   * page writes that same text, the record stays held as not confirmed.
+   */
+  unconfirmed?: string
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -913,10 +943,12 @@ function base64ToBytes(text: string): Uint8Array {
  * revision and digest, and the prepared copy, all inside the AES-GCM payload bound
  * to `<fingerprint>|notes|<itemUid>`. Replay never sends it until the user retries
  * it, and no display record is written. Resolves the record now holding this text;
- * null when nothing was written and `known`, if given, is gone; 'other-tab' when
- * `known` now holds what another tab of this browser stored there, which is never
- * replaced; 'blocked' when `known` still exists but could not be updated, so it may
- * hold older text or copy.
+ * null when nothing was written and `known`, if given, is gone; 'gone' when it stored
+ * the text in a new record that a read right after no longer finds (another tab
+ * discarded it, or stored its own text there, before this page learned its ID);
+ * 'other-tab' when `known` now holds what another tab of this browser stored there,
+ * which is never replaced; 'blocked' when `known` still exists but could not be updated,
+ * or nothing could be sealed, so it may hold older text or copy.
  */
 export async function writeHeldNoteRecord(
   itemUid: string,
@@ -926,7 +958,7 @@ export async function writeHeldNoteRecord(
   copy: SealedNoteCopy | undefined,
   known: HeldNoteRecordRef | undefined,
   reason: HeldTextReason = 'base-changed',
-): Promise<HeldNoteRecordRef | null | 'blocked' | 'other-tab'> {
+): Promise<HeldNoteRecordRef | null | 'blocked' | 'other-tab' | 'gone'> {
   const accountEpoch = getAccountEpoch()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
@@ -934,7 +966,8 @@ export async function writeHeldNoteRecord(
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
   assertGuard()
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+  // Without the envelope nothing is sealed or written: a record this page knows stays known ('blocked').
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return known ? 'blocked' : null
   assertGuard()
   const core = await import('@silentsuite/core')
   assertGuard()
@@ -956,13 +989,20 @@ export async function writeHeldNoteRecord(
   const plaintext = JSON.stringify(payload)
   const written = await heldRecordPayloadDigest(plaintext)
   assertGuard()
+  // Text another tab held as not confirmed (a copy of it may have landed) stays so while this page writes
+  // exactly that text: held as failed, it would save itself once it reopens.
+  const unconfirmed = await heldTextDigest(payload)
+  assertGuard()
+  const stillUnconfirmed = known?.unconfirmed !== undefined && known.unconfirmed === unconfirmed
+  const held: HeldTextReason = stillUnconfirmed ? 'base-changed' : reason
+  const mark = stillUnconfirmed ? { unconfirmed } : {}
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
   const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
   assertGuard()
-  if (!sealed) return known && afterSessionEnd ? 'blocked' : null
+  if (!sealed) return known ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
@@ -970,10 +1010,10 @@ export async function writeHeldNoteRecord(
     // The write applies only at the revision read here, so the mark read is the one it replaces.
     const atKnown = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
     assertGuard()
-    const mark = atKnown?.held === 'target-missing' ? 'target-missing' : reason
-    const updated = await casStub(known.id, known.rev, { sealed, held: mark }, guard, { newNoteText: true })
+    const nextHeld = atKnown?.held === 'target-missing' ? 'target-missing' : held
+    const updated = await casStub(known.id, known.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })
     assertGuard()
-    if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
+    if (updated) return { id: known.id, rev: known.rev + 1, payload: written, ...mark }
     // The record moved on. The banner's Retry and replay holding it again change only how it is
     // held, so a record of this note that still opens to exactly what this page last wrote or
     // opened is updated at its current revision, also when replay held it again as 'target-missing'
@@ -997,13 +1037,17 @@ export async function writeHeldNoteRecord(
       }
       assertGuard()
       if (holds !== known.payload) return 'other-tab'
-      // A write landing since the read moves the revision on, so this update fails. A record replay
-      // held as 'target-missing' keeps that mark: its note or notebook is gone, so after a reload its
-      // text reopens as refused text, not as failed text that would be saved to that note again.
-      const held = current.held === 'target-missing' ? 'target-missing' : reason
-      if (!await casStub(current.id, current.rev, { sealed, held }, guard, { newNoteText: true })) return 'blocked'
+      // Held as not confirmed there (another tab's copy of it may have landed) with exactly the text written
+      // now: it stays so, here and in this page's later writes of that text. Held otherwise (a Retry since),
+      // the record's state decides.
+      const parsed = current.held === 'base-changed' ? parseSealedNotePayload(opened) : null
+      const keep = parsed !== null && await heldTextDigest(parsed) === unconfirmed
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1, payload: written }
+      // A write landing since the read moves the revision on, so this update fails.
+      const nextHeld = current.held === 'target-missing' ? 'target-missing' : keep ? 'base-changed' : reason
+      if (!await casStub(current.id, current.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })) return 'blocked'
+      assertGuard()
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}) }
     }
   }
   // This page knows no record, and the text was typed on queued text (no server revision): the
@@ -1030,21 +1074,30 @@ export async function writeHeldNoteRecord(
     }
   }
   const inserted = await insertIfNoOutstanding(
-    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held: reason },
+    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
     guard,
     undefined,
     afterSessionEnd,
   )
   assertGuard()
   if (!inserted) return null
-  // The record just inserted is found by its own random IV.
-  const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
-  assertGuard()
-  const ours = outstanding.find((entry) => (
-    entry.sealed && typeof entry.rev === 'number'
-    && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
-  ))
-  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written } : null
+  // The record just inserted is found by its own random IV. A read that fails or misses it is made once
+  // more: a page that never learns the record's ID cannot let go of its text when it is discarded. That
+  // read, made without failing, finds every record of the note in this account: when it misses the
+  // record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  const findOurs = async () => {
+    const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    return outstanding.find((entry) => (
+      entry.sealed && typeof entry.rev === 'number'
+      && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
+    ))
+  }
+  const ours = await findOurs().catch((err: unknown) => {
+    if (err instanceof AccountBoundaryChangedError) throw err
+    return undefined
+  }) ?? await findOurs()
+  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written, ...mark } : 'gone'
 }
 
 /**
@@ -1083,14 +1136,37 @@ export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteReco
   return await heldRecordPayloadDigest(plaintext) === known.payload ? 'kept' : 'gone'
 }
 
-/** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */
-export async function deleteHeldNoteRecord(known: HeldNoteRecordRef): Promise<boolean> {
+/**
+ * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
+ * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
+ * storing the same text again move its revision on without changing its text. When it still opens to exactly
+ * what `known` names, it is deleted at its current revision. One extra try; anything else stays.
+ */
+export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: string): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
   if (!guard) return false
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   const deleted = await casStub(known.id, known.rev, 'delete', guard)
-  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  return deleted
+  assertGuard()
+  if (deleted || itemUid === undefined) return deleted
+  const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
+  assertGuard()
+  if (!current || typeof current.rev !== 'number') return false
+  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch)
+  assertGuard()
+  if (opened === null) return false
+  let holds: string
+  try {
+    holds = await heldRecordPayloadDigest(opened)
+  } catch {
+    return false
+  }
+  assertGuard()
+  if (holds !== known.payload) return false
+  const again = await casStub(current.id, current.rev, 'delete', guard)
+  assertGuard()
+  return again
 }
 
 /**
@@ -1178,9 +1254,11 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     }
     // Of the plaintext the record now holds, which a reseal stores unchanged.
     const digest = await heldRecordPayloadDigest(plaintext)
+    // Held as not confirmed: this page's writes of exactly that text keep it so (HeldNoteRecordRef.unconfirmed).
+    const unconfirmed = reason === 'base-changed' ? { unconfirmed: await heldTextDigest(payload) } : {}
     assertGuard()
     reopened.push({
-      ref: { id: entry.id, rev, payload: digest },
+      ref: { id: entry.id, rev, payload: digest, ...unconfirmed },
       itemUid: entry.itemUid,
       collectionUid: entry.collectionUid,
       draft: { title: payload.body.meta.name, content: payload.body.content },
@@ -1513,6 +1591,9 @@ export async function _settleDeletedNotebookReconcileForTests(): Promise<void> {
   while (deletedNotebookReconcile) await deletedNotebookReconcile.running
 }
 
+/** Thrown as a note's write would go out, when its held text was discarded or replaced meanwhile: nothing is sent. */
+class HeldTextNotWantedError extends Error {}
+
 /**
  * A sealed-intent note save (#744 §7). It dispatches only at the captured
  * base revision, through a clone, and never borrows the cached item's own
@@ -1584,6 +1665,11 @@ async function updateNoteAtCapturedBase(
       accountEpoch,
       get,
     )
+    if (queued !== 'queued') {
+      // The queue may have found the text's record gone, or holding other text, which this page was not told of: a read tells.
+      await options.heldText?.readAgain()
+      if (options.heldText?.wanted() === false) return false
+    }
     // Storage that did not take the text (a full disk) is a failed save, not a refusal: the
     // editor says "Not saved" and tries again, and no conflict is named.
     return queued === 'queued' ? 'queued' : storageFailed ? false : refuse()
@@ -1699,10 +1785,15 @@ async function updateNoteAtCapturedBase(
     // through that notebook.
     const dispatch = async (source: any, etag: string) => {
       try {
+        await options.heldText?.readAgain()
+        assertGuard()
         return await core.updateItemIfUnchanged(account, collection, source, content, meta, {
           etagOverride: etag,
           deps: [notebook.item],
-          beforeDispatch: assertGuard,
+          beforeDispatch: () => {
+            assertGuard()
+            if (options.heldText?.wanted() === false) throw new HeldTextNotWantedError()
+          },
         })
       } catch (err) {
         if (sdkErrorNamed(err, 'PermissionDeniedError')) writeRefused = true
@@ -1787,6 +1878,7 @@ async function updateNoteAtCapturedBase(
     }
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+    if (err instanceof HeldTextNotWantedError) return false
     // A refused session token (401) ends the session and keeps this text (#1267): the sign-in
     // page says what was kept, with no message to try again.
     if (isSyncSessionRefusal(err) && await endSessionOnSyncRefusal(err)) return false
@@ -2889,7 +2981,7 @@ async function queueSealedNoteUpdate(
   collectionUid: string,
   content: string,
   meta: ItemMeta | undefined,
-  options: { sealIntent?: SealIntent; base?: SealedEditingBase; admissionRevision?: string | null },
+  options: { sealIntent?: SealIntent; base?: SealedEditingBase; admissionRevision?: string | null; heldText?: HeldTextCheck },
   offlineQueueGuard: OfflineQueueAccountGuard,
   accountEpoch: number,
   getState: () => EtebaseState,
@@ -2940,6 +3032,10 @@ async function queueSealedNoteUpdate(
     if (!isCurrentAccountEpoch(accountEpoch)) return false
     const state = getState()
     if (!state.account || state.accountFingerprint !== offlineQueueGuard.accountFingerprint) return false
+    if (options.heldText?.wanted() === false) return false
+    // Asked only while the queue has no record of this note: text the page still counts as held in one was
+    // discarded since that record was read, or its record is gone otherwise, and the page was not told.
+    if (options.heldText?.countedInRecord()) return false
     const current = state.itemCache.get(itemUid)
     return admissionRevision ? core.savedRevisionOf(current) === admissionRevision : current === observed
   }
@@ -2990,6 +3086,7 @@ async function queueOfflineUpdate(
     sealIntent?: SealIntent
     base?: SealedEditingBase
     admissionRevision?: string | null
+    heldText?: HeldTextCheck
     /** Called when storage refused the queue write (a full disk), as opposed to a refusal. */
     onStorageFailure?: () => void
   } | undefined,
@@ -3928,6 +4025,8 @@ interface EtebaseActions {
       obligated?: boolean
       /** Called when the save gate observes outstanding custody for this note (#744 T1). */
       onCustodyObserved?: () => void
+      /** For a note save: whether its text, when a held record holds it, is still to be sent. */
+      heldText?: HeldTextCheck
       /** A contact save's captured record base (#744 §8); contacts save only through it. */
       contactBase?: ContactEditingBase
     },

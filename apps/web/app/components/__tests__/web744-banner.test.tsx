@@ -63,11 +63,12 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 
 import { PendingSyncBanner } from '../PendingSyncBanner'
 import { _resetForTests as resetOfflineQueue, casStub, insertIfNoOutstanding, removeItemMutations } from '@/app/lib/offline-queue'
+import * as offlineQueue from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { useNoteStore } from '@/app/stores/use-note-store'
+import { holdNoteDraft, resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -346,6 +347,115 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
       expect(posted.mock.calls).toEqual([[item.uid, held.id]])
     } finally {
       posted.mockRestore()
+    }
+  })
+
+  it('sends nothing of the held note text once Discard is pressed, also while its delete still runs', async () => {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    expect((await queueRecords()).map((record) => record.held)).toEqual(['retry-exhausted'])
+    renderBanner()
+    await settle()
+    let finishDelete = () => {}
+    const deleteMayFinish = new Promise<void>((resolve) => { finishDelete = resolve })
+    const cas = offlineQueue.casStub
+    const deletes: string[] = []
+    const held = vi.spyOn(offlineQueue, 'casStub').mockImplementation(async (id, rev, change, guard) => {
+      if (change === 'delete') {
+        deletes.push('started')
+        await deleteMayFinish
+      }
+      return cas(id, rev, change, guard)
+    })
+    try {
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      const notSent = vi.fn()
+      const saving = useNoteStore.getState().updateNote(item.uid, draft, { base, onNotSent: notSent })
+      await settle()
+
+      // The delete still runs, and the save waits for it.
+      expect(deletes).toEqual(['started'])
+      expect(server.transactions).toEqual([])
+      expect(await queueRecords()).toHaveLength(1)
+
+      finishDelete()
+      expect(await saving).toBe(false)
+      await settle()
+      expect(notSent.mock.calls).toEqual([[true]])
+      expect(server.transactions).toEqual([])
+      expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await queueRecords()).toEqual([])
+    } finally {
+      finishDelete()
+      held.mockRestore()
+      resetNoteLifecycle()
+    }
+  })
+
+  it('a Discard of a held note row shown at an older revision deletes the record when it still holds exactly the text this page knows, and that text is not sent', async () => {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    const [record] = await queueRecords()
+    expect(record?.held).toBe('retry-exhausted')
+    renderBanner()
+    await settle()
+    try {
+      // The record moves on with the same text in it (as another tab's write of that text again); the row still shows the older revision.
+      expect(await casStub(record!.id, record!.rev, { retryCount: 1 }, queueGuard())).toBe(true)
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(await queueRecords()).toEqual([])
+      const notSent = vi.fn()
+      expect(await useNoteStore.getState().updateNote(item.uid, draft, { base, onNotSent: notSent })).toBe(false)
+      expect({ notSent: notSent.mock.calls, transactions: server.transactions, onServer: await serverText(account, collection, item.uid) })
+        .toEqual({ notSent: [[true]], transactions: [], onServer: BASE_BODY })
+    } finally {
+      resetNoteLifecycle()
+    }
+  })
+
+  it('a Discard of a held note row shown at an older revision leaves the record when this page stored newer text in it while the Discard ran', async () => {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const newer = { title: BASE_TITLE, content: `${HELD_BODY} NEWER` }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    const [record] = await queueRecords()
+    expect(record?.held).toBe('retry-exhausted')
+    renderBanner()
+    await settle()
+    const cas = offlineQueue.casStub
+    let storedBeforeDelete: number[] | undefined
+    const held = vi.spyOn(offlineQueue, 'casStub').mockImplementation(async (id, rev, change, guard) => {
+      if (change === 'delete' && storedBeforeDelete === undefined) {
+        // This page stores newer text in the record after the row was read, before the row's delete reaches it.
+        holdNoteDraft(item.uid, { draft: newer, base, failed: 'error' })
+        await settleNoteTextForCount()
+        storedBeforeDelete = (await queueRecords()).map((stored) => stored.rev)
+      }
+      return cas(id, rev, change, guard)
+    })
+    try {
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(storedBeforeDelete).toEqual([record!.rev + 1])
+      expect((await queueRecords()).map((stored) => [stored.id, stored.rev])).toEqual([[record!.id, record!.rev + 1]])
+      // The newer text is not let go of: its save goes out.
+      expect(await useNoteStore.getState().updateNote(item.uid, newer, { base })).toBe(true)
+      expect(await serverText(account, collection, item.uid)).toBe(newer.content)
+    } finally {
+      held.mockRestore()
+      resetNoteLifecycle()
     }
   })
 

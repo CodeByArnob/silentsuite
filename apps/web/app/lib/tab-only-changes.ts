@@ -4,8 +4,8 @@
  * With "Keep me signed in on this device" off, the session lives only in this tab, and the changes
  * waiting in the offline queue are deleted once the tab is closed and the app is opened again. While
  * such a change waits, closing the tab asks first, and the screen says it is kept in this tab only.
- * Both read memory only, so the leave listener can answer at once. In a browser only: the Android and
- * iOS apps have no tabs.
+ * Both read memory only, so the leave listener can answer at once. In a browser only: not in the
+ * Android, iOS or desktop apps.
  */
 import { useSyncExternalStore } from 'react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'

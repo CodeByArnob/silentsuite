@@ -86,6 +86,14 @@ describe('PendingSyncBanner', () => {
       expect(screen.getByText(/kept in this tab only/)).toBeInTheDocument()
     })
 
+    // Without a space on each side of the dot, the last word of the count and the first of the new words
+    // cannot wrap apart, and German and Italian run out of the banner at 200% text.
+    it('leaves a place to wrap on both sides of the dot before those words', () => {
+      setSessionScope('tab')
+      renderWithIntl(<PendingSyncBanner />)
+      expect(screen.getByText(/kept in this tab only/).parentElement?.textContent).toContain(' · kept in this tab only')
+    })
+
     it.each(['device', null] as const)('does not say so when the scope is %s', (scope) => {
       setSessionScope(scope)
       renderWithIntl(<PendingSyncBanner />)

@@ -321,7 +321,8 @@ export function PendingSyncBanner() {
             )}
             {tabOnly && (pendingCount > 0 || failedCount > 0 ? (
               <>
-                <span className="mx-1">&middot;</span>
+                {/* Spaces, not margins: the line has to be able to wrap here at 200% text. */}
+                {' '}&middot;{' '}
                 <span>{t('keptInTabOnly')}</span>
               </>
             ) : <span>{t('heldKeptInTabOnly')}</span>)}

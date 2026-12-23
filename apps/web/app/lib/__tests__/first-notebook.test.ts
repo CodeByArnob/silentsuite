@@ -116,6 +116,19 @@ describe('the first notebook in two tabs of one browser', () => {
     expect(shared.creates).toBe(1)
   })
 
+  it('does not hand a session that signed in again the attempt of the one that signed out', async () => {
+    const ensure = await openTab()
+    const { bumpAccountEpoch } = await import('@/app/lib/account-epoch')
+    const before = ensure('account-a', false, 'Personal Notes')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The old session's listing is still out.
+    expect(shared.listings).toBe(1)
+    bumpAccountEpoch()
+    const after = ensure('account-a', false, 'Personal Notes')
+    await expect(Promise.all([before, after])).resolves.toEqual(['unavailable', 'ready'])
+    expect(shared.creates).toBe(1)
+  })
+
   it('creates nothing when the fresh listing fails, and says the listing failed', async () => {
     shared.failListing = true
     const ensure = await openTab()

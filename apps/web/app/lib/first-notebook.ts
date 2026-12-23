@@ -43,7 +43,9 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
 
   const initial = check()
   if (initial) return Promise.resolve(initial)
-  const existing = inFlight.get(fingerprint)
+  // Signing out and in again keeps this module: the new session must not be handed the old one's attempt.
+  const key = isAndroidBundle ? fingerprint : `${epoch}:${fingerprint}`
+  const existing = inFlight.get(key)
   if (existing) return existing.then(result =>
     result === 'unavailable' && current() && needsRefresh.has(fingerprint) ? 'failed' : result)
   const attempt = (async (): Promise<SetupResult> => {
@@ -81,7 +83,7 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
     } catch {
       return current() ? 'failed' : 'unavailable'
     }
-  })().finally(() => inFlight.delete(fingerprint))
-  inFlight.set(fingerprint, attempt)
+  })().finally(() => inFlight.delete(key))
+  inFlight.set(key, attempt)
   return attempt
 }

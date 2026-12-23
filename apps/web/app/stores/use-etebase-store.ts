@@ -2874,9 +2874,9 @@ async function queueSealedFavoriteUpdate(
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, getState())
   if (!knownRevision(base.revision)) return false
   const admissionRevision = base.revision
-  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
+  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
   assertGuard()
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return false
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch, guard.accountFingerprint)) return false
   assertGuard()
   const core = await import('@silentsuite/core')
   assertGuard()
@@ -3152,6 +3152,19 @@ async function queueSealedNoteUpdate(
 }
 
 /**
+ * A step in the local cache. Refused because another tab signed in to another account, whose cache it is
+ * now, it fails as any other step does, with the same message: this tab's account goes on. Whether this
+ * tab's account ended is for the caller's catch to check.
+ */
+async function cacheStep<T>(step: Promise<T>): Promise<T> {
+  try {
+    return await step
+  } catch (err) {
+    throw err instanceof AccountBoundaryChangedError ? new Error('The local cache belongs to another account') : err
+  }
+}
+
+/**
  * Queues an update for replay when it cannot be applied now. With
  * `persistEncryptedOfflineContent` the body goes to the encrypted local cache
  * and the queue entry stays content free; otherwise the content rides in the
@@ -3184,23 +3197,23 @@ async function queueOfflineUpdate(
       return await queueSealedNoteUpdate(type, itemUid, collectionUid, content, meta, options, offlineQueueGuard, accountEpoch, getState)
     }
     if (options?.persistEncryptedOfflineContent) {
-      await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+      await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       // The encrypted envelope commit validates the account fingerprint
       // meta record. Seed that record first so a cold, flag-disabled
       // cache can safely persist this content-free replay payload.
-      const encryptedEnvelopeReady = await cacheEnsureEncryptedEnvelope(accountEpoch)
+      const encryptedEnvelopeReady = await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       if (!encryptedEnvelopeReady) return false
       const cacheContent = await toCacheContent(type, itemUid, collectionUid, content, meta)
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
-      await cachePutItem({
+      await cacheStep(cachePutItem({
         itemUid,
         collectionType: type,
         collectionUid,
         content: cacheContent,
         lastModified: Date.now(),
-      }, accountEpoch)
+      }, accountEpoch, offlineQueueGuard.accountFingerprint))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       const cachedItems = await cacheGetItemsByType(type)
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
@@ -4334,9 +4347,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       try {
         await cacheEnsureFingerprint(accountFingerprint, accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
-        cacheIsThisAccounts = true
-        await cacheEnsureEncryptedEnvelope(accountEpoch)
+        await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, accountFingerprint))
         assertCurrentAccountEpoch(accountEpoch)
+        cacheIsThisAccounts = true
         const auth = useAuthStore.getState()
         if (auth.hostedPlan === 'free' && auth.isDegraded()) {
           await restoreFreeChoices(accountFingerprint, accountEpoch).catch(() => undefined)
@@ -4349,6 +4362,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         logger.warn('[etebase-store] Cache fingerprint check failed', err)
       }
 
+      // They stay kept for a later start, and this one goes on.
+      const keptNotRestored = (err: unknown) => {
+        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
+          throw new AccountBoundaryChangedError()
+        }
+        logger.warn('[etebase-store] Kept changes could not be restored', getSafeErrorDetails(err))
+      }
       // Changes kept when this account's last session ended return to the queue before
       // anything replays or reopens it; another account's kept changes are deleted (#1267).
       try {
@@ -4406,10 +4426,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
       } catch (err) {
-        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
-          throw new AccountBoundaryChangedError()
-        }
-        logger.warn('[etebase-store] Kept changes could not be restored', getSafeErrorDetails(err))
+        keptNotRestored(err)
       } finally {
         settleKeptChangesReturn(accountEpoch)
       }
@@ -4506,7 +4523,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
 
       if (!offline && optedIn) {
-        await session?.checkKept?.()
+        await session?.checkKept?.().catch(keptNotRestored)
         assertCurrent()
         set({ offlineReplayBlocked: undefined })
       }
@@ -6358,9 +6375,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         if (type === 'calendar' && tempId) {
           if (!canWriteCollection(collection)) return null
-          await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+          await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) throw new Error('Offline encryption unavailable')
+          if (!await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))) throw new Error('Offline encryption unavailable')
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           const sealed = await cacheSealQueuePayload(content,
             calendarCreateBinding(offlineQueueGuard.accountFingerprint, collection.uid, tempId), accountEpoch)
@@ -6739,8 +6756,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
             if (pending !== !!prior) return null
             beforeDispatch()
-            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
-            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint)) return null
             if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
             beforeDispatch()
             return cacheSealQueuePayload(JSON.stringify({ v: 1, collectionUid: collection.uid, expectedEtag: revision, content }),

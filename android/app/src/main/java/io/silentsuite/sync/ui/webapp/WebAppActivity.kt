@@ -251,14 +251,17 @@ class WebAppActivity : BaseActivity() {
     override fun onPause() {
         webView?.removeCallbacks(upgradeTimeout)
         settingsChannel?.pause()
-        // The web view writes cookies to disk only now and then. Without this, a
-        // sign-in refreshed just before the app is killed is lost and the next
-        // start cannot restore the session.
-        val view = webView
-        if (view != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            WebViewCompat.getProfile(view).cookieManager.flush()
-        }
+        saveCookies()
         super.onPause()
+    }
+
+    // The web view writes cookies to disk only now and then. Without this, a
+    // sign-in refreshed just before the app is killed is lost and the next
+    // start cannot restore the session.
+    private fun saveCookies() {
+        val view = webView ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            WebViewCompat.getProfile(view).cookieManager.flush()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -367,7 +370,12 @@ class WebAppActivity : BaseActivity() {
                         else stream
                     }
                     WebAppRequestPolicy.Request.MethodNotAllowed -> empty(405, "Method Not Allowed")
-                    WebAppRequestPolicy.Request.Network -> null
+                    WebAppRequestPolicy.Request.Network -> {
+                        // Its answer can replace the sign-in cookie, and the app can be killed without a pause.
+                        if (request.url.path?.startsWith("/auth/") == true)
+                            view.postDelayed({ if (webView === view) saveCookies() }, COOKIE_SAVE_DELAY_MS)
+                        null
+                    }
                     WebAppRequestPolicy.Request.Blocked -> blocked()
                 }
             }
@@ -663,6 +671,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
+        private const val COOKIE_SAVE_DELAY_MS = 3_000L
 
         internal fun newIntent(context: Context, account: Account, creationId: String?): Intent =
             Intent(context, WebAppActivity::class.java)

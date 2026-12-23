@@ -56,6 +56,7 @@ import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { useTabOnlySession } from '@/app/lib/tab-only-changes'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
@@ -532,6 +533,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // A move recreates the note in the other notebook, which needs a connection. The reason is
   // offered only where the picker would otherwise work; read-only, one-notebook and moving pickers keep their own state.
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const moveNeedsConnection = !isOnline && canWrite && notebooks.length >= 2 && !moving && !moveRunning && copy !== 'running'
   // Latest typed values, and the last values the store accepted. While they
   // differ the draft is unsaved and a refresh of this note must not clobber it.
@@ -1089,7 +1091,9 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   }
 
   // Where a queued save's text is and why it waits; a label for it never says a bare Saved.
-  const queuedLabel = isOnline ? t('saveStateQueuedOnline') : t('saveStateQueuedOffline')
+  const queuedLabel = tabOnly
+    ? t(isOnline ? 'saveStateQueuedOnlineTab' : 'saveStateQueuedOfflineTab')
+    : t(isOnline ? 'saveStateQueuedOnline' : 'saveStateQueuedOffline')
 
   const saveAnnouncement = !announcing
     ? ''

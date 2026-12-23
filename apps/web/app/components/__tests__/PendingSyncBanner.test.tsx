@@ -1,7 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PendingSyncBanner } from '../PendingSyncBanner'
+import { setSessionScope } from '@/app/lib/session-scope'
 
 const syncState = {
   pendingQueueCount: 2,
@@ -68,6 +69,30 @@ describe('PendingSyncBanner', () => {
         'text-orange-800',
         'dark:text-orange-200',
       )
+    })
+  })
+
+  describe('where the waiting changes are kept', () => {
+    afterEach(() => act(() => setSessionScope(null)))
+
+    it('says they are in this tab only when the device is not remembered', () => {
+      setSessionScope('tab')
+      renderWithIntl(<PendingSyncBanner />)
+      expect(screen.getByText(/kept in this tab only/)).toBeInTheDocument()
+    })
+
+    it.each(['device', null] as const)('does not say so when the scope is %s', (scope) => {
+      setSessionScope(scope)
+      renderWithIntl(<PendingSyncBanner />)
+      expect(screen.queryByText(/this tab only/)).toBeNull()
+    })
+
+    it('follows the scope while the banner is open', () => {
+      renderWithIntl(<PendingSyncBanner />)
+      act(() => setSessionScope('tab'))
+      expect(screen.getByText(/kept in this tab only/)).toBeInTheDocument()
+      act(() => setSessionScope('device'))
+      expect(screen.queryByText(/this tab only/)).toBeNull()
     })
   })
 })

@@ -299,6 +299,8 @@
     "saveStateSaved": "Saved",
     "saveStateQueuedOffline": "Saved on this device. Waiting for a connection.",
     "saveStateQueuedOnline": "Saved on this device. Waiting to sync.",
+    "saveStateQueuedOfflineTab": "Saved in this tab only. Keep it open until you are back online.",
+    "saveStateQueuedOnlineTab": "Saved in this tab only. Keep it open until this syncs.",
     "saveStateFailed": "Not saved",
     "closingSave": "Saving your last changes to this note…",
     "reopeningHeldText": "Checking this browser for text that was not saved…",
@@ -1067,6 +1069,7 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# change waiting to sync} other {# changes waiting to sync}}",
     "failedChanges": "{count} failed",
+    "keptInTabOnly": "kept in this tab only",
     "retry": "Retry",
     "discard": "Discard",
     "dismiss": "Dismiss",

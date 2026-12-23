@@ -299,6 +299,8 @@
     "saveStateSaved": "Gespeichert",
     "saveStateQueuedOffline": "Auf diesem Gerät gespeichert. Wartet auf eine Verbindung.",
     "saveStateQueuedOnline": "Auf diesem Gerät gespeichert. Wartet auf Synchronisierung.",
+    "saveStateQueuedOfflineTab": "Nur in diesem Tab gespeichert. Lass ihn offen, bis du wieder online bist.",
+    "saveStateQueuedOnlineTab": "Nur in diesem Tab gespeichert. Lass ihn offen, bis die Notiz synchronisiert ist.",
     "saveStateFailed": "Nicht gespeichert",
     "closingSave": "Deine letzten Änderungen an dieser Notiz werden gespeichert…",
     "reopeningHeldText": "Dieser Browser wird auf nicht gespeicherten Text geprüft…",
@@ -1067,6 +1069,7 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# Änderung wartet auf Synchronisierung} other {# Änderungen warten auf Synchronisierung}}",
     "failedChanges": "{count} fehlgeschlagen",
+    "keptInTabOnly": "nur in diesem Tab gespeichert",
     "retry": "Erneut versuchen",
     "discard": "Verwerfen",
     "dismiss": "Ausblenden",

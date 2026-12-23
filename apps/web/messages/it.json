@@ -299,6 +299,8 @@
     "saveStateSaved": "Salvata",
     "saveStateQueuedOffline": "Salvata su questo dispositivo. In attesa di connessione.",
     "saveStateQueuedOnline": "Salvata su questo dispositivo. In attesa di sincronizzazione.",
+    "saveStateQueuedOfflineTab": "Salvata solo in questa scheda. Tienila aperta finché non torni online.",
+    "saveStateQueuedOnlineTab": "Salvata solo in questa scheda. Tienila aperta fino alla sincronizzazione.",
     "saveStateFailed": "Non salvata",
     "closingSave": "Salvataggio delle ultime modifiche a questa nota…",
     "reopeningHeldText": "Ricerca in questo browser di testo non salvato…",
@@ -1067,6 +1069,7 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# modifica in attesa di sincronizzazione} other {# modifiche in attesa di sincronizzazione}}",
     "failedChanges": "{count, plural, one {# non riuscita} other {# non riuscite}}",
+    "keptInTabOnly": "conservate solo in questa scheda",
     "retry": "Riprova",
     "discard": "Scarta",
     "dismiss": "Ignora",

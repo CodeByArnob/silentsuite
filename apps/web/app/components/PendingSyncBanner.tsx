@@ -28,6 +28,7 @@ import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChanges
 import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isDisplayOnlyNotebook } from '@/app/lib/display-only-notebooks'
+import { useTabOnlySession } from '@/app/lib/tab-only-changes'
 
 type HeldReason = NonNullable<QueueEntry['held']>
 
@@ -71,6 +72,7 @@ export function PendingSyncBanner() {
   const pendingCount = useSyncStore((s) => s.pendingQueueCount)
   const failedCount = useSyncStore((s) => s.failedQueueCount)
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const replayOfflineQueue = useSyncStore((s) => s.replayOfflineQueue)
   const simulateSyncCycle = useSyncStore((s) => s.simulateSyncCycle)
   const account = useEtebaseStore((s) => s.account)
@@ -316,6 +318,12 @@ export function PendingSyncBanner() {
               <span className="text-red-700 dark:text-red-400">
                 {t('failedChanges', { count: failedCount })}
               </span>
+            )}
+            {tabOnly && (
+              <>
+                <span className="mx-1">&middot;</span>
+                <span>{t('keptInTabOnly')}</span>
+              </>
             )}
           </span>
         </div>

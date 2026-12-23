@@ -9,6 +9,7 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import * as core from '@silentsuite/core'
 import { deserializeContact, serializeContact } from '@silentsuite/core'
 import { contactSource } from '@/app/lib/contact-source'
+import { anotherAccountOwnsCache, browserCloses, stopTracking, trackConnections } from '@/app/lib/__tests__/closed-database'
 import { createWebPageConsumer } from '@/app/lib/sync-page-consumer'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
@@ -190,6 +191,28 @@ describe('#744 the contact store saves through the captured record base', () => 
     expect(second.map((record) => [record.type, record.rev])).toEqual([['sealed-update', 2]])
     expect(stored(item.uid).favorite).toBe(false)
     expect(JSON.stringify(second)).not.toContain(BASE_GIVEN)
+  })
+
+  it.each(['open', 'closed'])('leaves the local cache to the account that signed in since, and refuses an offline favorite (databases %s)', async (databases) => {
+    trackConnections()
+    try {
+      const { item } = await shownSavedContact()
+      await dataCache.ensureFingerprint(FINGERPRINT, getAccountEpoch())
+      expect(await dataCache.ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+      expect(await getAll(queueGuard())).toEqual([])
+      const expectTheirsKept = await anotherAccountOwnsCache('another account')
+      if (databases === 'closed') await browserCloses(['silentsuite-data-cache', 'silentsuite-offline-queue'])
+      server.offline = true
+
+      await expect(useContactStore.getState().setContactFavorite(item.uid, true)).resolves.toBe(false)
+
+      await expectTheirsKept()
+      expect(await getAll()).toEqual([])
+      expect(stored(item.uid).favorite).toBe(false)
+      expect(toastMock.showErrorToast.mock.calls).toEqual([['Failed to update favorite. Please try again.']])
+    } finally {
+      stopTracking()
+    }
   })
 
   it.each([false, true])('refuses an Android favorite while offline (navigator online: %s)', async (online) => {

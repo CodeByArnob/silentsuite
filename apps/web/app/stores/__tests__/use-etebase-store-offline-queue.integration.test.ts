@@ -3,6 +3,7 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { anotherAccountOwnsCache, browserCloses, stopTracking, trackConnections } from '@/app/lib/__tests__/closed-database'
 import { installLocks, installNamedLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { taskEditBinding, holdReplayLock, _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
@@ -1595,6 +1596,28 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(await getItemsByType('tasks')).toEqual([])
       expect(useTaskStore.getState().tasks[0]?.title).toBe('Online')
       expect(toastMock.showErrorToast).toHaveBeenCalledOnce()
+    })
+
+    it.each(['open', 'closed'])('leaves the local cache to the account that signed in since, and refuses an offline task edit (databases %s)', async databases => {
+      trackConnections()
+      try {
+        const { task } = await existingTask()
+        await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
+        expect(await dataCache.ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+        expect(await getAll(queueGuard())).toEqual([])
+        const expectTheirsKept = await anotherAccountOwnsCache('another account')
+        if (databases === 'closed') await browserCloses(['silentsuite-data-cache', 'silentsuite-offline-queue'])
+        fault = 'offline-before-apply'
+
+        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Of this account' })).toBe(false)
+
+        await expectTheirsKept()
+        expect(await getAll()).toEqual([])
+        expect(useTaskStore.getState().tasks[0]?.title).toBe('Original')
+        expect(toastMock.showErrorToast.mock.calls).toEqual([['Failed to save task. Sync and try again.']])
+      } finally {
+        stopTracking()
+      }
     })
 
     it('accepts a second save on the exact bytes just written even if parsing normalizes them', async () => {

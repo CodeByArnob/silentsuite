@@ -12,7 +12,7 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 }))
 
 import {
-  anotherTabSignsIn, browserCloses, nextOpenThrows, removeDatabases, stopTracking, storedCacheItems, trackConnections,
+  anotherAccountOwnsCache, anotherTabSignsIn, browserCloses, nextOpenThrows, removeDatabases, stopTracking, storedCacheItems, trackConnections,
 } from '@/app/lib/__tests__/closed-database'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -241,5 +241,24 @@ describe('an offline edit made after the browser closed the databases', () => {
     await reload()
     await sendQueue()
     expect(await calendar.sent()).toBe(event('Edited'))
+  })
+})
+
+describe('an offline save after another account signed in in another tab', () => {
+  it.each([
+    ['an edited', 'open', 'save'],
+    ['an edited', 'closed', 'save'],
+    ['a new', 'open', 'create'],
+    ['a new', 'closed', 'create'],
+  ] as const)('of %s calendar event is refused with a message, and that account keeps its cache (databases %s)', async (_state, databases, action) => {
+    const calendar = await openEvent()
+    const expectTheirsKept = await anotherAccountOwnsCache('another account')
+    if (databases === 'closed') await browserCloses([CACHE, QUEUE])
+
+    expect(await calendar[action]('Of this account')).toBe(action === 'save' ? false : null)
+
+    await expectTheirsKept()
+    expect(await getAll()).toEqual([])
+    expect(vi.mocked(showErrorToast).mock.calls).toEqual([['Failed to save event for offline sync. Please try again.']])
   })
 })

@@ -953,7 +953,7 @@ export async function clearAll(current?: () => boolean): Promise<void> {
  * the cache survived the check (callers can use it), false if it was wiped.
  *
  * With `takeOver: false`, another account's cache, key and pins stay and this throws
- * AccountBoundaryChangedError: a note writer in a tab left open must not replace the account that
+ * AccountBoundaryChangedError: an edit saved in a tab left open must not replace the account that
  * signed in since in another tab, whose unsynced edits only that key opens. A cache that names no
  * account is still seeded, and any pins left there are kept for the next sign-in to check.
  */

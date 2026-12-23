@@ -124,16 +124,51 @@ function openLocalCache(): Promise<IDBDatabase> {
   })
 }
 
-/** The local cache's item records as stored, opened with no key. */
-export async function storedCacheItems(): Promise<unknown[]> {
+/** The local cache's records as stored, opened with no key. */
+async function storedCacheRows(store: 'items' | 'meta' | 'crypto' | 'collections'): Promise<unknown[]> {
   const db = await openLocalCache()
   const rows = await new Promise<unknown[]>((resolve, reject) => {
-    const request = db.transaction('items').objectStore('items').getAll()
+    const request = db.transaction(store).objectStore(store).getAll()
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
   db.close()
   return rows
+}
+
+export const storedCacheItems = () => storedCacheRows('items')
+
+/**
+ * `account` signed in in another tab before this tab saves: the local cache, which must exist, holds
+ * its item, key and list key fingerprint. Resolves a check that they are all still there.
+ */
+export async function anotherAccountOwnsCache(account: string): Promise<() => Promise<void>> {
+  const algorithm = { name: 'AES-GCM', iv: crypto.getRandomValues(new Uint8Array(12)) }
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const sealed = await crypto.subtle.encrypt(algorithm, key, new TextEncoder().encode('their text'))
+  const item = { itemUid: 'their-item', collectionType: 'calendar', collectionUid: 'their-list', iv: [1], ct: [2], lastModified: 3 }
+  const meta = { accountFingerprint: account, cacheSchemaVersion: 5, lastInvalidatedAt: null }
+  const pin = { collectionUid: 'their-list', account, fingerprint: 'their-pin' }
+  const db = await openLocalCache()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['items', 'meta', 'crypto', 'collections'], 'readwrite')
+    for (const store of Array.from(tx.objectStoreNames)) tx.objectStore(store).clear()
+    tx.objectStore('items').put(item)
+    tx.objectStore('meta').put(meta, 'singleton')
+    tx.objectStore('crypto').put(key, 'envelope-key')
+    tx.objectStore('collections').put(pin)
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
+  })
+  db.close()
+  return async () => {
+    expect(await storedCacheRows('items')).toEqual([item])
+    expect(await storedCacheRows('meta')).toEqual([meta])
+    expect(await storedCacheRows('collections')).toEqual([pin])
+    const keys = await storedCacheRows('crypto') as CryptoKey[]
+    expect(keys).toHaveLength(1)
+    expect(new TextDecoder().decode(await crypto.subtle.decrypt(algorithm, keys[0]!, sealed))).toBe('their text')
+  }
 }
 
 /**

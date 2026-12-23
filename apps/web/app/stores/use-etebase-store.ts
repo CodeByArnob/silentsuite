@@ -2873,7 +2873,7 @@ async function queueSealedFavoriteUpdate(
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, getState())
   if (!knownRevision(base.revision)) return false
   const admissionRevision = base.revision
-  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
+  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
   assertGuard()
   if (!await cacheEnsureEncryptedEnvelope(accountEpoch, guard.accountFingerprint)) return false
   assertGuard()
@@ -3196,7 +3196,7 @@ async function queueOfflineUpdate(
       return await queueSealedNoteUpdate(type, itemUid, collectionUid, content, meta, options, offlineQueueGuard, accountEpoch, getState)
     }
     if (options?.persistEncryptedOfflineContent) {
-      await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+      await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       // The encrypted envelope commit validates the account fingerprint
       // meta record. Seed that record first so a cold, flag-disabled
@@ -6371,7 +6371,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         if (type === 'calendar' && tempId) {
           if (!canWriteCollection(collection)) return null
-          await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+          await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           if (!await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))) throw new Error('Offline encryption unavailable')
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
@@ -6752,7 +6752,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
             if (pending !== !!prior) return null
             beforeDispatch()
-            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
             if (!await cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint)) return null
             if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
             beforeDispatch()

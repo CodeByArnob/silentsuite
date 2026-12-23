@@ -109,10 +109,6 @@ type Kind = keyof typeof KEYS
 
 const savedCopies = (kind: Kind) => [localStorage, sessionStorage].flatMap((storage) => storage.getItem(KEYS[kind]) ?? [])
 
-/** Every saved copy with a name of account A, unless it says it is A's. */
-const copiesOfAWithoutItsOwner = (kind: Kind) => savedCopies(kind)
-  .filter((copy) => copy.includes('Account A') && JSON.parse(copy).owner !== USERS.A.id)
-
 const CHOSEN = { hidden: ['A-1'], default: 'A-2' }
 
 /** Account A signs in, sees its lists, hides the first one and makes the second one the default. */
@@ -192,6 +188,7 @@ describe.each(['notebooks', 'taskLists', 'contactLists'] as const)('the saved ch
       billingAnswers('B', rememberDevice)
       await page.auth.getState().restoreSession()
       expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+      expect(savedCopies(kind).join()).not.toContain('Account A')
       page[kind].fromServer('B')
       expect(seen).toEqual([])
       expect(page[kind].choices()).toEqual({ hidden: [], default: 'all' })
@@ -324,7 +321,7 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
       expect(runs).toEqual([stillA])
       expect(page.auth.getState().user?.id).toBe(USERS.B.id)
       expect(page[kind].names()).not.toContain('Account A')
-      expect(copiesOfAWithoutItsOwner(kind)).toEqual([])
+      expect(savedCopies(kind).join()).not.toContain('Account A')
       // The second account's own choices are saved again from here on.
       page[kind].fromServer('B')
       page[kind].hide('B-1')
@@ -377,6 +374,68 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(copy).not.toBe(saved)
   })
 
+  it('gives up a change of account when an older answer for the first one arrives meanwhile', async () => {
+    const page = await signInAndChoose(kind, true)
+    let answerSubscription = (_response: Response) => {}
+    const subscription = new Promise<Response>((resolve) => { answerSubscription = resolve })
+    const answers = [USERS.A, USERS.B]
+    billing.mockImplementation(async (url) => (url.endsWith('/subscription') ? subscription : json({ ...answers.shift()!, rememberDevice: true })))
+    const mixed: string[] = []
+    page.auth.subscribe(({ user }) => {
+      if (user?.id === USERS.B.id && page[kind].names().includes('Account A')) mixed.push(page[kind].names())
+    })
+    const retry = page.auth.getState().retryBillingConnection()
+    await vi.waitFor(() => expect(billing.mock.calls.filter(([url]) => url.endsWith('/subscription'))).toHaveLength(1))
+
+    // The refresh is answered with the second account. While it removes the first one's stored session the
+    // retry goes on with its older answer, up to where it moves the scope back to the first account.
+    const scopes: unknown[] = []
+    const { setSessionScope } = page.scope
+    const movedBack = new Promise<void>((resolve) => {
+      vi.spyOn(page.scope, 'setSessionScope').mockImplementation((scope, owner) => {
+        setSessionScope(scope, owner)
+        scopes.push(owner)
+        if (owner === USERS.A.id) resolve()
+      })
+    })
+    const storage = await import('@/app/lib/secure-storage')
+    const { secureRemoveIfEqual } = storage
+    vi.spyOn(storage, 'secureRemoveIfEqual').mockImplementationOnce(async (...args) => {
+      await secureRemoveIfEqual(...args)
+      answerSubscription(json({ status: 'active' }))
+      await movedBack
+    })
+    const refresh = page.auth.getState().refreshSession()
+    const results = await Promise.all([retry, refresh])
+    expect(scopes).toEqual([USERS.B.id, USERS.A.id])
+    expect(mixed).toEqual([])
+    expect(results).toEqual([true, false])
+    expect(page.auth.getState().user?.id).toBe(USERS.A.id)
+    expect(page[kind].choices()).toEqual(CHOSEN)
+  })
+
+  it('reads the saved choices once a reset that failed is followed by an answer for the same account', async () => {
+    await signInAndChoose(kind, true)
+    const saved = localStorage.getItem(KEYS[kind])
+    const page = await loadPage()
+    const { usePreferencesStore: preferences } = await import('../use-preferences-store')
+    const { resetSyncedPreferences } = preferences.getState()
+    const full = vi.fn(() => {
+      preferences.setState({ resetSyncedPreferences })
+      throw new DOMException('synthetic: full', 'QuotaExceededError')
+    })
+    preferences.setState({ resetSyncedPreferences: full })
+    await page.auth.getState().restoreSession()
+    expect(full).toHaveBeenCalledTimes(1)
+    expect(page.auth.getState()).toMatchObject({ user: { id: USERS.A.id }, subscriptionStatus: 'billing_unavailable' })
+    page[kind].fromServer('A')
+    expect(localStorage.getItem(KEYS[kind])).toBe(saved)
+    expect(await page.auth.getState().retryBillingConnection()).toBe(true)
+    page[kind].fromServer('A')
+    expect(page[kind].choices()).toEqual(CHOSEN)
+    expect(JSON.parse(localStorage.getItem(KEYS[kind])!).owner).toBe(USERS.A.id)
+  })
+
   it.each(DEVICE_AND_TAB)('keeps the choices on %s when Billing cannot be reached during a reload', async (_name, rememberDevice) => {
     await signInAndChoose(kind, rememberDevice)
     const page = await loadPage()
@@ -401,6 +460,89 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     page[kind].hide('A-2')
     expect(await page.auth.getState().refreshSession()).toBe(true)
     expect(page[kind].choices().hidden).toEqual(['A-1', 'A-2'])
+  })
+})
+
+describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)('a sign-in without a Log out, %s', (kind) => {
+  /** Where a page can show the sign-in form while the saved choices of the last sign-in are still there. */
+  const signInPages = {
+    'still signed in': async (page: Page) => {
+      expect(page.auth.getState().user?.id).toBe(USERS.A.id)
+      expect(page.scope.getSessionScope()).not.toBeNull()
+      return page
+    },
+    'signed out by a Billing outage': async () => {
+      const page = await loadPage()
+      billingFails()
+      await page.auth.getState().restoreSession()
+      expect(page.auth.getState().user).toBeNull()
+      expect(page.scope.getSessionScope()).toBeNull()
+      return page
+    },
+  }
+
+  describe.each(Object.keys(signInPages) as (keyof typeof signInPages)[])('%s', (state) => {
+    it.each([[true, true], [true, false], [false, true], [false, false]])('keeps the same account\'s choices, "Keep me signed in" %s and then %s', async (before, now) => {
+      const chosen = await signInAndChoose(kind, before)
+      chosen.labelColors.setState({ colors: { synthetic: '#ef4444' } })
+      const page = await signInPages[state](chosen)
+      billingAnswers('A', now)
+      await page.auth.getState().login(USERS.A.email, 'synthetic-password', undefined, now)
+      expect(page.auth.getState().user).toMatchObject({ id: USERS.A.id, rememberDevice: now })
+      page[kind].fromServer('A')
+      expect(page[kind].choices()).toEqual(CHOSEN)
+      expect(page.labelColors.getState().colors).toEqual({ synthetic: '#ef4444' })
+      expect((now ? localStorage : sessionStorage).getItem(KEYS[kind])).toContain('Account A')
+      expect((now ? sessionStorage : localStorage).getItem(KEYS[kind])).toBeNull()
+    })
+
+    it.each(DEVICE_AND_TAB)('removes another account\'s names on %s', async (_name, rememberDevice) => {
+      const page = await signInPages[state](await signInAndChoose(kind, rememberDevice))
+      billingAnswers('B', rememberDevice)
+      await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, rememberDevice)
+      expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+      expect(page[kind].names()).not.toContain('Account A')
+      expect(savedCopies(kind).join()).not.toContain('Account A')
+    })
+  })
+
+  it('keeps the choices when the session cannot be saved on the device', async () => {
+    const page = await signInAndChoose(kind, true)
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('synthetic: full', 'QuotaExceededError') })
+    await page.auth.getState().login(USERS.A.email, 'synthetic-password', undefined, true)
+    expect(page.auth.getState().user?.id).toBe(USERS.A.id)
+    expect(page.scope.getSessionScope()).toBe('tab')
+    page[kind].fromServer('A')
+    expect(page[kind].choices()).toEqual(CHOSEN)
+  })
+
+  it('leaves the choices of the account that never logged out when another sign-in fails after its password', async () => {
+    const page = await signInPages['signed out by a Billing outage'](await signInAndChoose(kind, true))
+    const seen = watchFor(page, kind, 'A')
+    const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+    vi.mocked(issueBillingLinkProof).mockRejectedValueOnce(new Error('synthetic: no answer'))
+    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
+    expect(page.auth.getState().user).toBeNull()
+    expect(page.auth.getState().error).toBeTruthy()
+    expect(seen).toEqual([])
+    billingAnswers('A', true)
+    const reloaded = await loadPage()
+    await reloaded.auth.getState().restoreSession()
+    reloaded[kind].fromServer('A')
+    expect(reloaded[kind].choices()).toEqual(CHOSEN)
+  })
+
+  it('keeps the choices over an unlock on a self-hosted server', async () => {
+    const page = await signInAndChoose(kind, true, CUSTOM_SERVER)
+    await page.auth.getState().unlockEtebaseSession(USERS.A.email, 'synthetic-password', CUSTOM_SERVER)
+    expect(page.auth.getState()).toMatchObject({ user: { id: 'self-hosted' }, isLoading: false, error: null })
+    page[kind].fromServer('A')
+    expect(JSON.parse(localStorage.getItem(KEYS[kind])!)).not.toHaveProperty('owner')
+    const reloaded = await loadPage()
+    await reloaded.auth.getState().restoreSession()
+    expect(reloaded.auth.getState().user?.id).toBe('self-hosted')
+    reloaded[kind].fromServer('A')
+    expect(reloaded[kind].choices()).toEqual(CHOSEN)
   })
 })
 

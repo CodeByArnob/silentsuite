@@ -14,7 +14,7 @@ import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { holdOwnedPreferences, removeOtherSavedLists, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { carrySavedCopies, holdOwnedPreferences, removeOtherSavedCopies, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
@@ -1006,6 +1006,19 @@ function settleSessionMaterial(outcome: SessionOutcome): void {
 }
 
 /**
+ * Settles this tab's session for the account Billing just answered. If another account is shown, the names
+ * of the two must not mix until a reset has emptied the stores, so they are held. An answer for the account
+ * shown lets go. A reset that failed before may have left the stores empty: the saved names are then read
+ * again, before the empty ones can be saved over them.
+ */
+function settleAnsweredAccount(answered: string, outcome: SessionOutcome): void {
+  const changes = useAuthStore.getState().user?.id !== answered
+  const wasHeld = holdOwnedPreferences(changes)
+  settleSessionMaterial(outcome)
+  if (wasHeld && !changes) rereadScopedStores()
+}
+
+/**
  * A hosted, remembered restore may read only a durable copy saved for the user
  * Billing just confirmed. A copy saved for someone else, or by an older version
  * that recorded no owner, is deleted (only while unchanged), so the unlock
@@ -1257,9 +1270,11 @@ function accountStoreResets(
     preferencesSync,
     sync,
   ]: AccountStores,
-  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
+  reason: 'restore' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
 ): Array<() => void> {
-  const resetPreference = (reset: () => void) => reason === 'restore' ? resetOwnedPreferencesInMemory(reset) : reset()
+  // A hosted saved copy names its owner and may be the arriving account's own, so nothing is saved over it.
+  // Copies of other accounts are removed once Billing has confirmed who arrived.
+  const resetPreference = (reset: () => void) => reason === 'restore' || reason === 'hosted-login' ? resetOwnedPreferencesInMemory(reset) : reset()
   // A store whose module did not load has no entry here.
   const resets = [
     calendar && (() => calendar.useCalendarStore.setState({
@@ -1309,7 +1324,7 @@ function accountStoreResets(
     // A toast can quote the departing account's note titles or contact names.
     () => clearToasts(),
     // The stores hold no account's names now, so they may be saved and read again.
-    () => holdOwnedPreferences(false),
+    () => { holdOwnedPreferences(false) },
   ]
   if (reason === 'restore') {
     resets.push(
@@ -1362,7 +1377,7 @@ async function resetAccountStoresElsewhere(current: () => boolean): Promise<void
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
-  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
+  reason: 'restore' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth',
   current: () => boolean = () => true,
   owner: AccountBoundaryOwner = { epoch: 0, etebaseDestroyed: false },
 ): Promise<boolean> {
@@ -3343,15 +3358,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // boundary so a partial restore cannot retain the prior account's data.
       owner.epoch = getAccountEpoch()
       const current = () => stillAttempting() && boundary() && getAccountEpoch() === owner.epoch
-      if (!(await resetInMemoryAccountState('login', current, owner)) || !current()) return
+      const hostedLogin = !isSelfHosted && !isCustomServer(serverUrl)
+      if (!(await resetInMemoryAccountState(hostedLogin ? 'hosted-login' : 'login', current, owner)) || !current()) return
       if (!isAndroidBundle) {
         if (accountFingerprint) await clearOtherAccountsOfflineQueue(accountFingerprint, undefined, current)
         else await clearOfflineQueue(current)
       }
       if (!current()) return
-      if (!isSelfHosted && !isCustomServer(serverUrl)) clearHostedValidationMarkers()
+      if (hostedLogin) clearHostedValidationMarkers()
       // Before the scope moves to the device, which reads saved copies that name no owner.
-      else removeOtherSavedLists(null)
+      else removeOtherSavedCopies(null)
       // Hosted: tab only until the token exchange confirms "Keep me signed in".
       await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       try {
@@ -3428,15 +3444,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = await res.json()
       const confirmedRememberDevice = data.rememberDevice === true
       if (!current()) return
-      removeOtherSavedLists(data.id)
-      if (confirmedRememberDevice) {
-        await secureSet('etebase_session', savedSession, { persist: true, owner: data.id, current })
-      } else {
-        bindTabSession(data.id, savedSession)
-        // This tab's copy names its account only now; a remembered sign-in reads when its scope moves.
-        rereadScopedStores()
-        await dropDurableMaterialAfterConfirmedTabOnly(current)
-      }
+      removeOtherSavedCopies(data.id)
+      if (confirmedRememberDevice) await secureSet('etebase_session', savedSession, { persist: true, owner: data.id, current })
+      else bindTabSession(data.id, savedSession)
+      if (!current()) return
+      // Only now does this tab's session name its account and where its saved names are read.
+      carrySavedCopies()
+      rereadScopedStores()
+      if (!confirmedRememberDevice) await dropDurableMaterialAfterConfirmedTabOnly(current)
       // A newer sign-in in this tab may have started while the session was saved.
       if (!current()) return
       const isAdmin = data.isAdmin === true
@@ -3542,7 +3557,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Billing confirmed this device's sign-in.
       await secureSet('etebase_session', savedSession, {
         persist: keepsSessionOnDevice(serverUrl, unlockingUser?.rememberDevice),
-        owner: unlockingUser?.id ?? null,
+        // As at a self-hosted sign-in: no owner, so a reload reads the names saved from here on.
+        owner: hostedOwner ? unlockingUser.id : null,
         ...(identity ? { identity } : {}),
         current,
       })
@@ -3706,19 +3722,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       }
       // Decide where this tab may read its session before anything is published.
-      holdOwnedPreferences(get().user?.id !== data.id)
-      settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : refreshUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
+      settleAnsweredAccount(data.id, rememberDevice ? { kind: 'device', owner: data.id } : refreshUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
+      const settled = sessionScopeVersion()
       if (rememberDevice) await dropForeignStoredSession(data.id, current)
       else await dropDurableMaterialAfterConfirmedTabOnly(current)
       if (!current()) return false
       const isAdmin = data.isAdmin === true
       if (get().user?.id !== data.id) {
+        // An older answer for the account shown can have moved the scope back to it meanwhile.
+        if (sessionScopeVersion() !== settled) return false
         const owner: AccountBoundaryOwner = { epoch, etebaseDestroyed: false }
         const owned = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
         if (!(await resetInMemoryAccountState('restore', owned, owner)) || !owned()) return false
       }
       syncAdminCookie(isAdmin, rememberDevice)
+      if (rememberDevice) removeOtherSavedCopies(data.id)
       markHostedValidation(data.id, rememberDevice)
       set({ user: { id: data.id, email: data.email ?? '', planId: data.planId ?? 'free', isAdmin, emailVerified: data.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(data.etebasePrincipal), onboardedAt: data.onboardedAt ?? null }, isAuthenticated: true, ...tupleForIdentity(get().user, data.id) })
       // Learn a login name changed elsewhere; never blocks or fails the refresh.
@@ -3864,8 +3883,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }
         }
         // Decide where this tab may read its session before anything is published.
-        holdOwnedPreferences(get().user?.id !== data.id)
-        settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : restoreUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
+        settleAnsweredAccount(data.id, rememberDevice ? { kind: 'device', owner: data.id } : restoreUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
         if (rememberDevice) await dropForeignStoredSession(data.id, current)
         else await dropDurableMaterialAfterConfirmedTabOnly(current)
         if (!current()) return
@@ -3873,6 +3891,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
         if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
         syncAdminCookie(isAdmin, rememberDevice)
+        if (rememberDevice) removeOtherSavedCopies(data.id)
         markHostedValidation(data.id, rememberDevice)
         set({
           user: {
@@ -4115,13 +4134,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // `owner` and checks request ownership at every checkpoint, so a newer read stops it
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
-      holdOwnedPreferences(get().user?.id !== refreshData.id)
-      settleSessionMaterial(rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
+      settleAnsweredAccount(refreshData.id, rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
       if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
       if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)
       else await dropDurableMaterialAfterConfirmedTabOnly(ownedLatest)
       if (!ownedLatest()) return false
       syncAdminCookie(isAdmin, rememberDevice)
+      if (rememberDevice) removeOtherSavedCopies(refreshData.id)
       markHostedValidation(refreshData.id, rememberDevice)
       rememberFreeLimit(refreshData.id, subData.hostedPlan === 'free')
       set({

@@ -291,8 +291,10 @@ export function publishPrivateNames(names: PrivateNames) {
 const SAVED_LIST_KEYS: readonly string[] = ['silentsuite-task-lists', 'silentsuite-contact-lists', 'silentsuite-notebooks']
 
 /** Saved copies that name the account they belong to, and are read back only for that account. */
+const OWNED_KEYS: readonly string[] = ['silentsuite-calendar-lists', 'silentsuite-label-colors', ...SAVED_LIST_KEYS]
+
 function hasOwner(name: string) {
-  return !isDesktopBundle && (name === 'silentsuite-calendar-lists' || name === 'silentsuite-label-colors' || SAVED_LIST_KEYS.includes(name))
+  return !isDesktopBundle && OWNED_KEYS.includes(name)
 }
 
 function preferenceOwner() {
@@ -317,19 +319,41 @@ export function ownedPreference(name: string, value: string, owner: string | nul
 }
 
 /**
- * A sign-in removes the task lists, address books and notebooks saved for any other account, or by an
- * older version that named none. Null, for a self-hosted or custom server, removes every copy: those
- * name no owner, so nothing tells one account's from another's.
+ * Once `owner` is the confirmed account, removes what was saved for any other one, or by an older version
+ * that named none. Null, for a sign-in to a self-hosted or custom server, removes every copy of the task
+ * lists, address books and notebooks: those name no owner, so nothing tells one account's from another's.
  */
-export function removeOtherSavedLists(owner: string | null): void {
+export function removeOtherSavedCopies(owner: string | null): void {
   for (const storage of [deviceStorage(), tabStorage()]) {
-    for (const name of SAVED_LIST_KEYS) {
+    for (const name of owner === null ? SAVED_LIST_KEYS : OWNED_KEYS) {
       try {
         const raw = storage?.getItem(name)
         if (raw && !(owner !== null && savedOwner(raw) === owner)) storage?.removeItem(name)
       } catch {
-        // Best effort; a copy is read only for its own account.
+        // Best effort.
       }
+    }
+  }
+}
+
+/**
+ * The same account can sign in again with "Keep me signed in" changed. Its saved copies are then in the
+ * storage this tab no longer reads, and move to the one it does.
+ */
+export function carrySavedCopies(): void {
+  const owner = preferenceOwner()
+  const onDevice = sessionScope === 'device'
+  const target = onDevice ? deviceStorage() : tabStorage()
+  const other = onDevice ? tabStorage() : deviceStorage()
+  if (!owner || !target || offlineGeneration()) return
+  for (const name of OWNED_KEYS) {
+    try {
+      const raw = other?.getItem(name)
+      if (!raw || savedOwner(raw) !== owner) continue
+      if (!target.getItem(name)) target.setItem(name, raw)
+      other?.removeItem(name)
+    } catch {
+      // Best effort; the lists then start again as the server sends them.
     }
   }
 }
@@ -346,9 +370,14 @@ function savedOwner(raw: string): string | null {
 // hold the old one's names. Saving or reading then would mix the two, so neither happens.
 let ownedPreferencesHeld = false
 
-/** Held before the scope moves to another account than the one shown; every account reset lets go. */
-export function holdOwnedPreferences(held: boolean): void {
+/**
+ * Held before the scope moves to another account than the one shown; every account reset lets go.
+ * Returns whether they were held before.
+ */
+export function holdOwnedPreferences(held: boolean): boolean {
+  const previous = ownedPreferencesHeld
   ownedPreferencesHeld = held
+  return previous
 }
 
 // Zustand persists setState synchronously. An account reset must clear memory

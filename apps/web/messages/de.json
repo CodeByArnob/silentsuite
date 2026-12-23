@@ -110,7 +110,9 @@
     "connectionHelp": "Prüfe deine Verbindung und die Serveradresse. Wenn du einen eigenen Server betreibst, musst du dort möglicherweise den Zugriff für die Desktop-App erlauben.",
     "checkAgain": "Erneut prüfen",
     "finishInBrowser": "Im Browser abschließen",
-    "logOut": "Abmelden"
+    "logOut": "Abmelden",
+    "offline": "Du bist weiterhin angemeldet. SilentSuite öffnet sich, sobald die Verbindung wieder da ist.",
+    "logOutOffline": "Abmelden? Nicht synchronisierte Änderungen werden gelöscht."
   },
   "KeptChanges": {
     "title": "Änderungen auf diesem Gerät aufbewahrt",

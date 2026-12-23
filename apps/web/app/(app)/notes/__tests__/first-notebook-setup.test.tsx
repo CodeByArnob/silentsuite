@@ -269,9 +269,10 @@ describe('an account that cannot create its first notebook yet', () => {
     expect(calls.create).not.toHaveBeenCalled()
   })
 
-  it('names the first notebook "blocco appunti" in every Italian setup line, like the rest of Notes', () => {
+  it('keeps "taccuino" in the two Italian lines Android already had and says "blocco appunti" in the new ones', () => {
     const it = getMessagesForLocale('it').AndroidNotes as Record<string, string>
-    for (const key of ['setupOffline', 'setupFailed', 'setupReadOnly', 'setupListFailed', 'setupNotConfirmed']) {
+    for (const key of ['setupOffline', 'setupFailed']) expect(it[key], key).toMatch(/primo taccuino/)
+    for (const key of ['setupReadOnly', 'setupListFailed', 'setupNotConfirmed']) {
       expect(it[key], key).toMatch(/primo blocco appunti/)
       expect(it[key], key).not.toMatch(/taccuino/)
     }

@@ -35,6 +35,8 @@ _START_TIMEOUT = 30.0
 _POLL_SECONDS = 0.25
 LOG_FILE_NAME = "bridge.log"
 TEMP_DIR_NAME = "temp"
+# Carries the user's own TEMP and TMP to the background copy.
+_USER_TEMP_PREFIX = "SILENTSUITE_USER_"
 # A copy that is still unpacking has no open files yet, so leave new folders alone.
 _UNPACK_GRACE_SECONDS = 600
 
@@ -90,7 +92,23 @@ def _own_unpack_dir(env: dict) -> None:
     except OSError:
         return
     _remove_stale_unpack_dirs(temp_dir)
-    env["TEMP"] = env["TMP"] = temp_dir
+    for name in ("TEMP", "TMP"):
+        env[_USER_TEMP_PREFIX + name] = env.get(name, "")
+        env[name] = temp_dir
+
+
+def restore_user_temp() -> None:
+    """Undo _own_unpack_dir once this copy is unpacked.
+
+    Otherwise a browser opened by the bridge would inherit the bridge's folder
+    and leave its own temporary files there.
+    """
+    for name in ("TEMP", "TMP"):
+        value = os.environ.pop(_USER_TEMP_PREFIX + name, None)
+        if value:
+            os.environ[name] = value
+        elif value is not None:
+            os.environ.pop(name, None)
 
 
 def _probe_address() -> tuple[str, int]:

@@ -169,6 +169,23 @@ def test_release_binary_gives_the_background_copy_its_own_unpacked_files(bg, mon
     assert (bg / "temp").is_dir()
 
 
+def test_background_copy_returns_to_the_users_temp_folder(bg, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("TEMP", "user-temp")
+    monkeypatch.delenv("TMP", raising=False)
+    popen = FakePopen()
+    wb.start_background(BINARY, popen=popen, listener_answers=answers_after(1), sleep=lambda _s: None)
+    env = popen.calls[0][2]["env"]
+    for name in ("TEMP", "TMP", "SILENTSUITE_USER_TEMP", "SILENTSUITE_USER_TMP"):
+        monkeypatch.setenv(name, env[name])
+
+    wb.restore_user_temp()
+
+    assert os.environ["TEMP"] == "user-temp"
+    assert "TMP" not in os.environ
+    assert "SILENTSUITE_USER_TEMP" not in os.environ
+
+
 def test_background_removes_only_old_unpacked_files(bg, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     temp = bg / "temp"

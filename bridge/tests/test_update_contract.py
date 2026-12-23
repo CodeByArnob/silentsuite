@@ -1636,7 +1636,7 @@ def test_windows_helper_validates_plan_and_bounds_wait(tmp_path):
     assert (content.index("Stop-Process -InputObject $process")
             < content.index("Move-Item -Force -Path $Target -Destination $Backup"))
     # The rollback backup survives until process creation succeeds, and a
-    # failed restart restores it before giving the target-only instruction.
+    # failed restart restores it and starts it again.
     start_index = content.rindex("    Start-InstalledBridge\n")
     remove_backup_index = content.index("Remove-Item -Force -Path $Backup")
     restart_restore_index = content.rindex(
@@ -1644,6 +1644,9 @@ def test_windows_helper_validates_plan_and_bounds_wait(tmp_path):
     )
     assert remove_backup_index > start_index
     assert restart_restore_index > start_index
+    assert content.rindex("Restart-PreviousBridge") > restart_restore_index
+    # Creating the process is not enough: --background reports a failed start.
+    assert "$starter.ExitCode -ne 0" in content
 
 
 def test_windows_plan_and_helper_are_private_files(tmp_path):

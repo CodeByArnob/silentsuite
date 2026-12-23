@@ -561,7 +561,8 @@ requires a frozen release binary (installed via the official installer or a
 GitHub download) in a writable location. Source and editable installs are
 refused; update those manually with git or pip. Same-version replacement
 and downgrades are always refused. After replacement, the updater attempts
-to restart the bridge through systemd (Linux), launchd (macOS), or prints
+to restart the bridge through systemd (Linux), launchd (macOS) or in the
+background (Windows), or prints
 an exact manual restart command when automatic restart is unavailable.
 
 ### What happens to the running process during update
@@ -571,7 +572,9 @@ an exact manual restart command when automatic restart is unavailable.
   via systemd or launchd.
 - **Windows:** The running `.exe` is never overwritten in-process. A verified
   candidate is staged and a PowerShell helper script is launched to complete
-  the swap after the old process exits, preserving a backup. If the helper
+  the swap after the old process exits, preserving a backup. The helper stops
+  a running Bridge and starts the new version in the background. If the new
+  version does not start, it restores and starts the previous one. If the helper
   cannot be launched, the updater prints an exact manual recovery instruction.
 
 Autostart continues to reference the same installed executable path; it is

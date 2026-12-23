@@ -11,6 +11,10 @@ const syncState = {
   replayOfflineQueue: vi.fn(),
 }
 
+const getAll = vi.hoisted(() => vi.fn())
+/** A sealed note edit that replay held. */
+const HELD = { id: 'held-1', rev: 1, itemUid: 'note-1', collectionType: 'notes', collectionUid: 'notes-1', sealed: {}, held: 'retry-exhausted' }
+
 const etebaseState = {
   account: {},
   accountFingerprint: 'account-fingerprint',
@@ -24,6 +28,7 @@ vi.mock('@/app/stores/use-sync-store', () => ({
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: (selector: (state: typeof etebaseState) => unknown) => selector(etebaseState),
+  isNotebookKnownDeleted: () => false,
 }))
 
 vi.mock('@/app/lib/offline-queue', () => ({
@@ -32,7 +37,7 @@ vi.mock('@/app/lib/offline-queue', () => ({
   retryFailed: vi.fn(),
   getStaleEntries: vi.fn().mockResolvedValue([{}]),
   // No held or legacy records here; the #744 notices have their own rendered test.
-  getAll: vi.fn().mockResolvedValue([]),
+  getAll: getAll.mockResolvedValue([]),
   onCountChange: vi.fn(() => () => {}),
   isLegacyEntry: () => false,
   casStub: vi.fn(),
@@ -85,6 +90,23 @@ describe('PendingSyncBanner', () => {
       setSessionScope(scope)
       renderWithIntl(<PendingSyncBanner />)
       expect(screen.queryByText(/this tab only/)).toBeNull()
+    })
+
+    it('says so above held changes when nothing else waits', async () => {
+      syncState.pendingQueueCount = 0
+      syncState.failedQueueCount = 0
+      getAll.mockResolvedValue([HELD])
+      try {
+        setSessionScope('tab')
+        renderWithIntl(<PendingSyncBanner />)
+        expect(await screen.findByText('These changes are kept in this tab only.')).toBeInTheDocument()
+        act(() => setSessionScope('device'))
+        expect(screen.queryByText(/this tab only/)).toBeNull()
+      } finally {
+        syncState.pendingQueueCount = 2
+        syncState.failedQueueCount = 1
+        getAll.mockResolvedValue([])
+      }
     })
 
     it('follows the scope while the banner is open', () => {

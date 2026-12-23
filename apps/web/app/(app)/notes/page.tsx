@@ -1512,6 +1512,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const deleteNote = useNoteStore((s) => s.deleteNote)
   const canWriteNote = useNoteStore((s) => s.canWriteNote)
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const webKitStorageCap = useWebKitStorageCap()
   const notebooks = useNotebookStore((s) => s.lists)
   const activeListId = useNotebookStore((s) => s.activeListId)
@@ -2064,7 +2065,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span><span id={offlineNoticeId}>{t('offlineMessage')}</span>
+            <span><span id={offlineNoticeId}>{t(tabOnly ? 'offlineMessageTab' : 'offlineMessage')}</span>
               {webKitStorageCap && ` ${t('storageWarningOffline')}`}
             </span>
           </div>

@@ -501,6 +501,17 @@ describe('Notes announcements', () => {
       expect(state.textContent).toBe('Saved on this device. Waiting for a connection.')
     })
 
+    it.each([
+      ['tab', 'Edits to an open note are saved encrypted in this tab only'],
+      ['device', 'Edits to an open note are saved encrypted on this device'],
+    ] as const)('says in the offline notice where edits are kept (scope %s)', async (scope, words) => {
+      storeMock.syncState.isOnline = false
+      setSessionScope(scope)
+      loaded([note('n1', { title: 'Original' })])
+      renderWithIntl(<NotesPage />)
+      expect(screen.getByTestId('offline-live-region')).toHaveTextContent(words)
+    })
+
     it('follows the scope while the note is open', async () => {
       storeMock.syncState.isOnline = false
       setSessionScope('device')

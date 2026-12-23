@@ -372,8 +372,12 @@ class WebAppActivity : BaseActivity() {
                     WebAppRequestPolicy.Request.MethodNotAllowed -> empty(405, "Method Not Allowed")
                     WebAppRequestPolicy.Request.Network -> {
                         // Its answer can replace the sign-in cookie, and the app can be killed without a pause.
-                        if (request.url.path?.startsWith("/auth/") == true)
-                            view.postDelayed({ if (webView === view) saveCookies() }, COOKIE_SAVE_DELAY_MS)
+                        // The web view does not report the answer, so save soon and again after the web app's timeout.
+                        val path = request.url.path.orEmpty()
+                        if (path.startsWith("/auth/") || path == "/account/password")
+                            COOKIE_SAVE_DELAYS_MS.forEach { delay ->
+                                view.postDelayed({ if (webView === view) saveCookies() }, delay)
+                            }
                         null
                     }
                     WebAppRequestPolicy.Request.Blocked -> blocked()
@@ -671,7 +675,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
-        private const val COOKIE_SAVE_DELAY_MS = 3_000L
+        private val COOKIE_SAVE_DELAYS_MS = longArrayOf(3_000L, 16_000L)
 
         internal fun newIntent(context: Context, account: Account, creationId: String?): Intent =
             Intent(context, WebAppActivity::class.java)

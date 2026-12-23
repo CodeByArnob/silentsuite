@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "NowFree": {
+    "title": "SilentSuite ora è gratuito",
+    "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",
+    "limits": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note, una raccolta condivisa con te e 25 MB di spazio. Le tue altre raccolte e note rimangono leggibili. Le altre raccolte condivise con te vengono sospese, le tue condivisioni con altri terminano e per collegare app tramite Bridge serve Premium.",
+    "trial": "La tua prova resta attiva fino alla scadenza.",
+    "continue": "Continua con Free",
+    "switching": "Passaggio in corso…",
+    "notNow": "Non ora",
+    "failed": "Non ha funzionato. Riprova.",
+    "close": "Chiudi"
+  },
   "CollectionLoad": {
     "calendar": "Impossibile caricare il calendario",
     "contacts": "Impossibile caricare i contatti",
@@ -770,6 +781,8 @@
     "error": "Impossibile salvare le viste del calendario. Riprova."
   },
   "CalendarWorkspace": {
+    "offline": "Sei offline. La maggior parte delle modifiche verrà sincronizzata quando ti riconnetterai.",
+    "offlineNotLoaded": "Sei offline. Il tuo calendario comparirà qui quando tornerai online.",
     "today": "Oggi",
     "previous": "Indietro",
     "next": "Avanti",
@@ -1293,7 +1306,8 @@
     "saveFailed": "Impossibile salvare l’attività. Riprova.",
     "createNotSaved": "Attività non salvata. Riprova.",
     "createUnconfirmed": "Impossibile confermare che questa attività sia stata salvata. Se compare nel tuo elenco dopo la prossima sincronizzazione, non aggiungerla di nuovo.",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai.",
+    "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
+    "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
     "invalidDateFormat": "Usa il formato {dateExample}"
   },
   "TasksLists": {
@@ -1466,7 +1480,7 @@
     "organizationLabel": "Organizzazione:",
     "titleLabel": "Qualifica:",
     "otherFields": "Altri campi",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai."
+    "offline": "Sei offline. Per i nuovi contatti e le modifiche serve una connessione. Preferiti ed eliminazioni si sincronizzano più tardi."
   },
   "ContactsMap": {
     "loadFailed": "Impossibile caricare i dati della mappa. Ricarica la pagina e riprova.",

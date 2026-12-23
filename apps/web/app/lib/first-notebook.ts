@@ -7,7 +7,7 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 
 // 'list-failed': the fresh notebook listing failed and no create was sent. 'failed': a create was not confirmed.
 export type SetupResult = 'ready' | 'read-only' | 'offline' | 'unavailable' | 'list-failed' | 'failed'
-const inFlight = new Map<string, Promise<SetupResult>>()
+const inFlight = new Map<string, { epoch: number, result: Promise<SetupResult> }>()
 const needsRefresh = new Set<string>()
 // A listing that never answers would hold the browser lock and keep syncing paused.
 const LISTING_PAGE_TIMEOUT_MS = 30_000
@@ -43,13 +43,14 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
 
   const initial = check()
   if (initial) return Promise.resolve(initial)
-  // Signing out and in again keeps this module: the new session must not be handed the old one's attempt.
-  const key = isAndroidBundle ? fingerprint : `${epoch}:${fingerprint}`
-  const existing = inFlight.get(key)
-  if (existing) return existing.then(result =>
+  const existing = inFlight.get(fingerprint)
+  // Signing out and in again keeps this module. Outside Android the new session is not handed the old one's
+  // attempt: it starts its own once that one has settled, so a create still out is never sent a second time.
+  if (existing && (isAndroidBundle || existing.epoch === epoch)) return existing.result.then(result =>
     result === 'unavailable' && current() && needsRefresh.has(fingerprint) ? 'failed' : result)
-  const attempt = (async (): Promise<SetupResult> => {
+  const attempt: Promise<SetupResult> = (async (): Promise<SetupResult> => {
     try {
+      if (existing) await existing.result
       return await inBrowserLock(fingerprint, async () => {
         // The tab can switch accounts while it waits for another tab's turn; list nothing for the new account.
         if (!current()) return 'unavailable'
@@ -83,7 +84,9 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
     } catch {
       return current() ? 'failed' : 'unavailable'
     }
-  })().finally(() => inFlight.delete(key))
-  inFlight.set(key, attempt)
+  })().finally(() => {
+    if (inFlight.get(fingerprint)?.result === attempt) inFlight.delete(fingerprint)
+  })
+  inFlight.set(fingerprint, { epoch, result: attempt })
   return attempt
 }

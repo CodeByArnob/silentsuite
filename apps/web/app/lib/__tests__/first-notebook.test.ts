@@ -9,6 +9,7 @@ const shared = vi.hoisted(() => ({
   createArgs: [] as unknown[][],
   listings: 0,
   failListing: false,
+  createGate: null as Promise<void> | null,
 }))
 
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return shared.android } }))
@@ -39,7 +40,7 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
     },
     createCollection: async (...args: unknown[]) => {
       shared.createArgs.push(args)
-      await later()
+      await (shared.createGate ?? later())
       shared.creates += 1
       const notebook = { uid: `notebook-${shared.creates}` }
       shared.serverNotebooks.push(notebook)
@@ -72,7 +73,7 @@ async function openTab() {
 }
 
 beforeEach(() => {
-  Object.assign(shared, { android: false, serverNotebooks: [], creates: 0, createArgs: [], listings: 0, failListing: false })
+  Object.assign(shared, { android: false, serverNotebooks: [], creates: 0, createArgs: [], listings: 0, failListing: false, createGate: null })
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   Object.defineProperty(navigator, 'locks', { configurable: true, value: fakeLocks() })
 })
@@ -125,6 +126,24 @@ describe('the first notebook in two tabs of one browser', () => {
     expect(shared.listings).toBe(1)
     bumpAccountEpoch()
     const after = ensure('account-a', false, 'Personal Notes')
+    await expect(Promise.all([before, after])).resolves.toEqual(['unavailable', 'ready'])
+    expect(shared.creates).toBe(1)
+  })
+
+  it('sends no second create when a session signs in again while a create is still out, without Web Locks', async () => {
+    Reflect.deleteProperty(navigator, 'locks')
+    let commit!: () => void
+    shared.createGate = new Promise<void>((resolve) => { commit = resolve })
+    const ensure = await openTab()
+    const { bumpAccountEpoch } = await import('@/app/lib/account-epoch')
+    const before = ensure('account-a', false, 'Personal Notes')
+    await vi.waitFor(() => expect(shared.createArgs).toHaveLength(1))
+    bumpAccountEpoch()
+    const after = ensure('account-a', true, 'Personal Notes')
+    // Long enough for a second listing and create, were they sent.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(shared.createArgs).toHaveLength(1)
+    commit()
     await expect(Promise.all([before, after])).resolves.toEqual(['unavailable', 'ready'])
     expect(shared.creates).toBe(1)
   })

@@ -76,6 +76,7 @@ import {
   useNoteStore,
 } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
+import { heldEditRetried, useSyncStore } from '../use-sync-store'
 import { useAuthStore } from '../use-auth-store'
 import { EtebaseRequest, FINGERPRINT, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, serverText } from './web744-sdk-fixture'
 import { SharingServer, openRecordPayload } from './read-only-sharing-server'
@@ -156,6 +157,24 @@ describe('an editor save that runs across the replay holding its note as read-on
   async function recordNow() {
     const [record] = await getAll(queueGuard())
     return { record, payload: await openRecordPayload(record, FINGERPRINT) }
+  }
+
+  /** The queued edit reaches the server, but its answer does not reach this device: it stays queued. */
+  async function landWithItsAnswerLost({ account, shared, item }: Awaited<ReturnType<typeof queuedEdit>>) {
+    const answered = EtebaseRequest.default
+    let lost = 0
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const answer = await answered(url, options)
+      if (String(options?.method).toLowerCase() !== 'post' || !url.includes('/item/')) return answer
+      lost += 1
+      throw new TypeError('Network request failed')
+    }
+    await replayQueue()
+    EtebaseRequest.default = answered
+    // Preconditions: one write landed, and the edit is queued as before, not held.
+    expect([lost, await serverText(account, shared, item.uid)]).toEqual([1, DRAFT_BODY])
+    const { record, payload } = await recordNow()
+    expect([record.held, payload.v, payload.body.content]).toEqual([undefined, 1, DRAFT_BODY])
   }
 
   /** The editor's save of its typing, typed on the queued text; the replay runs inside it. */
@@ -377,6 +396,35 @@ describe('an editor save that runs across the replay holding its note as read-on
     expect(useNoteStore.getState().heldTextReopenedNotes).toEqual({})
   })
 
+  it.each([['its typing', null], ['nothing when another device typed over it', 'Typed on another device']] as const)('T14: a closing save on a queued edit that reached the server with its answer lost: write access back before the save reads the notebook saves %s', async (_case, elsewhere) => {
+    const opened = await queuedEdit()
+    const { account, shared, item } = opened
+    await landWithItsAnswerLost(opened)
+    beginClosingNoteSave(item.uid)
+    server.readOnly.add(shared.uid)
+    if (elsewhere !== null) {
+      const items = account.getCollectionManager().getItemManager(shared)
+      const landed = (await items.list()).data.find((candidate: any) => candidate.uid === item.uid)
+      server.onRefusedWrite = async () => {
+        server.readOnly.delete(shared.uid)
+        await landed.setContent(elsewhere)
+        await items.transaction([landed])
+        server.readOnly.add(shared.uid)
+      }
+    }
+
+    const { saved, refusedWith } = await saveAcrossReplay(
+      item.uid,
+      { base: { title: DRAFT_TITLE, content: DRAFT_BODY, revision: null } },
+      () => { server.readOnly.delete(shared.uid) },
+    )
+    endClosingNoteSave(item.uid)
+    await settleNoteTextForCount()
+
+    expect([saved, refusedWith]).toEqual(elsewhere === null ? [true, null] : [false, 'unproved'])
+    expect(await serverText(account, shared, item.uid)).toBe(elsewhere ?? TYPED_AFTER)
+  })
+
   it('T14: a closing save: its typing is taken into the record once it ends', async () => {
     const { shared, item, payload } = await queuedEdit()
     beginClosingNoteSave(item.uid)
@@ -401,9 +449,11 @@ describe('an editor save that runs across the replay holding its note as read-on
 
   // The closing save's end starts two things: its held text is written into the note's record, and that record is
   // taken in. The write can land first: the record then holds the newer text, and the page already knows it.
+  // Usually the take-in ends first, and the text is stored from the record's base after it.
   describe.each([
     ['before the take-in', 'before'],
     ['inside the take-in, after its read of the record', 'inside'],
+    ['after the take-in', 'after'],
   ] as const)('T14: a closing save whose text is stored %s', (_case, order) => {
     const TYPED_ON = { title: DRAFT_TITLE, content: DRAFT_BODY, revision: null }
     const DRAFT = { title: DRAFT_TITLE, content: TYPED_AFTER }
@@ -421,6 +471,14 @@ describe('an editor save that runs across the replay holding its note as read-on
         }
         landed = true
         endClosingNoteSave(id)
+      } else if (order === 'after') {
+        hook.beforeHeldWrite = async () => {
+          await vi.waitFor(() => expect(getHeldNoteDraft(id)?.base.digestOnly).toBeDefined())
+          landed = true
+        }
+        hold(TYPED_AFTER)
+        endClosingNoteSave(id)
+        await settleNoteTextForCount()
       } else {
         // The write waits for the take-in's read of the record, and the take-in's next read waits for the write.
         let recordRead = () => {}
@@ -453,8 +511,9 @@ describe('an editor save that runs across the replay holding its note as read-on
     }
 
     /** A closing save of typing on the queued edit, refused as read-only; its notebook stays read-only. */
-    async function closedOverReadOnly(options?: { revisionKnown?: boolean }) {
+    async function closedOverReadOnly({ landed = false, ...options }: { revisionKnown?: boolean; landed?: boolean } = {}) {
       const opened = await queuedEdit(options)
+      if (landed) await landWithItsAnswerLost(opened)
       beginClosingNoteSave(opened.item.uid)
       server.readOnly.add(opened.shared.uid)
       const { saved, refusedWith } = await saveAcrossReplay(opened.item.uid, { base: TYPED_ON })
@@ -462,6 +521,15 @@ describe('an editor save that runs across the replay holding its note as read-on
       // Precondition: the save saw the queued edit, so the note owes a proof until its text moves on.
       expect(getNoteObligation(opened.item.uid)).toBeDefined()
       return { ...opened, refusedWith }
+    }
+
+    /** The banner's Retry (handleRetryHeld in PendingSyncBanner.tsx) on the note's record. */
+    async function retryHeld() {
+      const { record } = await recordNow()
+      const guard = queueGuard()
+      expect(await casStub(record.id, record.rev, { held: undefined, retryCount: 0 }, guard)).toBe(true)
+      heldEditRetried('notes', guard.accountEpoch)
+      await useSyncStore.getState().replayOfflineQueue()
     }
 
     /** The owner gives write access back, and the notebook is listed so. */
@@ -537,18 +605,74 @@ describe('an editor save that runs across the replay holding its note as read-on
       expect((await recordNow()).payload.body.content).toBe(TYPED_AFTER)
     })
 
-    it('leaves the page\'s text on its own base when the queued edit had no server revision', async () => {
-      const { item, payload, refusedWith } = await closedOverReadOnly({ revisionKnown: false })
-      expect(payload.base.revision).toBeNull()
+    it('sends the text with the banner\'s Retry when the queued edit had reached the server with its answer lost', async () => {
+      const { account, shared, item, refusedWith } = await closedOverReadOnly({ landed: true })
       await holdThenEnd(item.uid, refusedWith)
-      const owed = getNoteObligation(item.uid)
       await takeInEnded(item.uid)
+      writeAccessBack(shared.uid)
 
-      // That text can still be compared with the server's; the record's base, a digest with no revision, cannot.
-      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: DRAFT, failed: 'read-only' })
-      expect(getHeldNoteDraft(item.uid)?.base).toEqual(TYPED_ON)
-      expect(getNoteObligation(item.uid)).toBe(owed)
+      await retryHeld()
+      expect(await serverText(account, shared, item.uid)).toBe(TYPED_AFTER)
     })
+
+    it.each([['in the open page', false], ['after a reload', true]] as const)('saves the text when the queued edit had reached the server with its answer lost, %s', async (_when, reloaded) => {
+      const { account, shared, item, refusedWith } = await closedOverReadOnly({ landed: true })
+      await holdThenEnd(item.uid, refusedWith)
+      await takeInEnded(item.uid)
+      if (reloaded) await reload()
+      writeAccessBack(shared.uid)
+
+      expect(await saveHeld(item.uid)).toEqual({ saved: true, refusedWith: null })
+      expect(await serverText(account, shared, item.uid)).toBe(TYPED_AFTER)
+    })
+
+    it('still sends text typed after a reload on text whose queued edit had reached the server with its answer lost', async () => {
+      const typedLater = 'Typed after the reload, the notebook still read-only'
+      const { account, shared, item, refusedWith } = await closedOverReadOnly({ landed: true })
+      await holdThenEnd(item.uid, refusedWith)
+      await takeInEnded(item.uid)
+      await reload()
+      holdNoteDraft(item.uid, { ...getHeldNoteDraft(item.uid)!, draft: { title: DRAFT_TITLE, content: typedLater }, failed: 'read-only' })
+      await settleNoteTextForCount()
+      expect((await recordNow()).payload.body.content).toBe(typedLater)
+      writeAccessBack(shared.uid)
+
+      await retryHeld()
+      expect(await serverText(account, shared, item.uid)).toBe(typedLater)
+    })
+
+    it.each([['the banner\'s Retry', 'retry'], ['a save in the open page', 'page'], ['a save after a reload', 'reload']] as const)('never overwrites text typed on another device over a queued edit whose answer was lost: %s', async (_route, route) => {
+      const { account, shared, item, refusedWith } = await closedOverReadOnly({ landed: true })
+      await holdThenEnd(item.uid, refusedWith)
+      await takeInEnded(item.uid)
+      if (route === 'reload') await reload()
+      writeAccessBack(shared.uid)
+      const items = account.getCollectionManager().getItemManager(shared)
+      const landed = (await items.list()).data.find((candidate: any) => candidate.uid === item.uid)
+      await landed.setContent('Typed on another device')
+      await items.transaction([landed])
+
+      if (route === 'retry') await retryHeld()
+      else expect((await saveHeld(item.uid)).saved).toBe(false)
+      expect(await serverText(account, shared, item.uid)).toBe('Typed on another device')
+      expect((await recordNow()).payload.body.content).toBe(TYPED_AFTER)
+    })
+
+    // A take-in that ends first takes in both of the texts below.
+    if (order !== 'after') {
+      it('leaves the page\'s text on its own base when the queued edit had no server revision', async () => {
+        const { item, payload, refusedWith } = await closedOverReadOnly({ revisionKnown: false })
+        expect(payload.base.revision).toBeNull()
+        await holdThenEnd(item.uid, refusedWith)
+        const owed = getNoteObligation(item.uid)
+        await takeInEnded(item.uid)
+
+        // That text can still be compared with the server's; the record's base, a digest with no revision, cannot.
+        expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: DRAFT, failed: 'read-only' })
+        expect(getHeldNoteDraft(item.uid)?.base).toEqual(TYPED_ON)
+        expect(getNoteObligation(item.uid)).toBe(owed)
+      })
+    }
 
     /** A closing save that owed a proof and lost its connection once replay had held the edit: refused as not proved. */
     async function closedNotProved() {
@@ -583,14 +707,16 @@ describe('an editor save that runs across the replay holding its note as read-on
       expect(await serverText(account, shared, item.uid)).toBe(TYPED_AFTER)
     })
 
-    it('never takes in text refused because the note changed: it stays so, here and in its record', async () => {
-      const { item } = await closedOverReadOnly()
-      await holdThenEnd(item.uid, 'changed')
-      await takeInEnded(item.uid)
+    if (order !== 'after') {
+      it('never takes in text refused because the note changed: it stays so, here and in its record', async () => {
+        const { item } = await closedOverReadOnly()
+        await holdThenEnd(item.uid, 'changed')
+        await takeInEnded(item.uid)
 
-      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: DRAFT, failed: 'changed' })
-      expect((await recordNow()).record.held).toBe('base-changed')
-    })
+        expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: DRAFT, failed: 'changed' })
+        expect((await recordNow()).record.held).toBe('base-changed')
+      })
+    }
 
     if (order === 'before') {
       it('keeps that base when the note is typed on again before the take-in', async () => {

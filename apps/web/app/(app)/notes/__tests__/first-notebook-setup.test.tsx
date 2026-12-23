@@ -86,6 +86,24 @@ describe('first notebook name', () => {
     await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b', QUIET))
   })
 
+  it('creates nothing when a notebook was listed, its items failed, and the last notebook then goes away', async () => {
+    useEtebaseStore.setState((state) => ({
+      collections: { ...state.collections, notes: [{ uid: 'existing' }] },
+      domainLoadState: { ...state.domainLoadState, notes: 'failed' },
+    }))
+    const fingerprint = useEtebaseStore.getState().accountFingerprint as string
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />)
+    await act(async () => {
+      useEtebaseStore.setState((state) => ({
+        collections: { ...state.collections, notes: [] },
+        domainLoadState: { ...state.domainLoadState, notes: 'loaded' },
+      }))
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(calls.create).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('uses the language of the screen on the retry button too', async () => {
     calls.create.mockResolvedValueOnce(null)
     const fingerprint = useEtebaseStore.getState().accountFingerprint as string

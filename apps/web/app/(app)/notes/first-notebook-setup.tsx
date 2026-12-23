@@ -24,8 +24,8 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   // In browsers the first notebook is made only when Notes opens with none. Once this page has shown a notebook,
   // the count dropping to zero (deleted on another device, or access ended) creates nothing, so open tabs cannot
   // each make one; opening Notes again does. The Android app keeps creating it whenever there is none.
-  const hasNotebook = useEtebaseStore(state => state.isInitialized && state.domainLoadState.notes === 'loaded' &&
-    state.collections.notes.length > 0)
+  // A listed notebook counts even when its items failed to load.
+  const hasNotebook = useEtebaseStore(state => state.isInitialized && state.collections.notes.length > 0)
   const [sawNotebook, setSawNotebook] = useState(false)
   useEffect(() => { if (hasNotebook) setSawNotebook(true) }, [hasNotebook])
   const openOnly = !isAndroidBundle && sawNotebook

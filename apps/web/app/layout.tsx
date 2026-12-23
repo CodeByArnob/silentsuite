@@ -51,7 +51,7 @@ export default async function RootLayout({
   return (
     <html lang={locale} className={interVariables} suppressHydrationWarning>
       <head>
-        {/* Turns off DNS prefetching. A tag, so it also reaches the static builds, which send no headers. */}
+        {/* Turns off DNS prefetching. A tag, because headers in next.config.js do not reach the static builds. */}
         <meta httpEquiv="x-dns-prefetch-control" content="off" />
       </head>
       <body className="font-sans">

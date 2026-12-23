@@ -145,7 +145,6 @@
     <string name="dashboard_detail_network">SilentSuite versucht es erneut, sobald eine Verbindung besteht.</string>
     <string name="dashboard_detail_authentication">Öffne die Kontoeinstellungen und wähle „Erneut anmelden“.</string>
     <string name="sign_in_again">Erneut anmelden</string>
-    <string name="web_sign_in">Mit der Web-App anmelden</string>
     <string name="shared_session_sign_in_again">Melde dich ab und dann wieder an.</string>
     <string name="shared_session_password_in_web">Ändere dein Passwort unter Einstellungen › Sicherheit.</string>
     <string name="sign_in_again_summary">Deine lokalen Änderungen bleiben erhalten, wenn du dieses Konto wieder verbindest.</string>
@@ -305,6 +304,7 @@
     <string name="account_choice_title">Privat mit Android-Apps synchronisieren</string>
     <string name="account_choice_privacy">Die Synchronisierung ist Ende-zu-Ende-verschlüsselt, und deine Schlüssel bleiben auf diesem Gerät.</string>
     <string name="account_choice_sign_in">Anmelden</string>
+    <string name="account_choice_native">Eigener Server oder klassische App</string>
     <string name="account_choice_calendar">Synchronisierte Termine erscheinen in kompatiblen Kalender-Apps auf diesem Gerät.</string>
     <string name="account_choice_contacts">Synchronisierte Kontakte erscheinen in kompatiblen Kontakte-Apps auf diesem Gerät.</string>
     <string name="account_choice_tasks">Synchronisierte Aufgaben erscheinen in Tasks.org oder OpenTasks, wenn installiert.</string>
@@ -587,6 +587,7 @@
     <string name="post_login_skip_for_now">Vorerst überspringen</string>
     <string name="post_login_setup_remove_incomplete">Entfernen und erneut anmelden</string>
     <string name="post_login_setup_done">Synchronisierungsübersicht öffnen</string>
+    <string name="post_login_open_home">SilentSuite öffnen</string>
     <string name="post_login_setup_limit_master_sync">Die globale Android-Synchronisierung ist ausgeschaltet.</string>
     <string name="post_login_setup_limit_calendar">Die Kalenderberechtigung wurde nicht erteilt.</string>
     <string name="post_login_setup_limit_contacts">Die Kontaktberechtigung wurde nicht erteilt.</string>

@@ -57,11 +57,19 @@ class WebSignInActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EngineHost.webActivityCreated()
+        // A recreated page has lost its sign-in. After process death the login screen may also restart
+        // without taking this result (Android's Add account), so the sign-in starts again from there.
+        if (savedInstanceState != null) return finish()
         val bundle = WebCalendar.get().bundle()
         if (!entryAllowed() || bundle == null) return finish()
         deleteStaleProfiles()
         val name = PROFILE_PREFIX + UUID.randomUUID().toString().replace("-", "")
-        val view = WebView(this)
+        val view = try {
+            WebView(this)
+        } catch (_: RuntimeException) {
+            // The provider can go missing or fail between the check above and this call.
+            return finish()
+        }
         try {
             WebViewCompat.setProfile(view, name)
             WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
@@ -249,11 +257,19 @@ class WebSignInActivity : BaseActivity() {
         private const val BRIDGE = "silentSuiteAndroidSetup"
         private const val PROFILE_PREFIX = "websignin-"
 
-        /** Debug builds only, until sign-out ends the shared session everywhere. */
-        fun entryAllowed(): Boolean =
-            BuildConfig.DEBUG && WebHomeBuildFlag.allowsEntry() &&
-                WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
+        /** Tests choose the entry without depending on the device's WebView or the packaged bundle. */
+        @Volatile
+        internal var entryAllowedForTesting: Boolean? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** False without the bundle or with a missing, broken or outdated WebView: the native form signs in then. */
+        fun entryAllowed(): Boolean = entryAllowedForTesting ?: runCatching {
+            WebHomeBuildFlag.allowsEntry() && WebCalendar.get().bundle() != null && WebCalendar.supportsProfiles() &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        }.getOrDefault(false)
 
         fun newIntent(context: Context) = Intent(context, WebSignInActivity::class.java)
     }

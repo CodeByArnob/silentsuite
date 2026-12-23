@@ -188,6 +188,7 @@ function reportSkipped(label: string, skipped: number) {
   if (skipped > 0) {
     showWarningToast(
       `${skipped} ${label}${skipped === 1 ? '' : 's'} were skipped because they couldn't be serialized.`,
+      { stay: true },
     )
   }
 }
@@ -519,10 +520,8 @@ export default function ExportPage() {
       // since signed out is downloaded.
       if (!isCurrentAccountEpoch(accountEpoch)) return
       downloadFile(blob, 'silentsuite-export.zip', 'application/zip')
-      // The warning that stays goes up first: raised second, with two such warnings already open, it
-      // would push the other one off the stack before that one is drawn.
-      reportUnreadableNotes(unreadableNotes)
       reportSkipped('item', eventsResult.skipped + tasksResult.skipped + contactsResult.skipped)
+      reportUnreadableNotes(unreadableNotes)
     } catch (err) {
       if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
       if (includeNotes) reportNotesFailure('ZIP build', err)

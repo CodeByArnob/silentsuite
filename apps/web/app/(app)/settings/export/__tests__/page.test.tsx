@@ -516,7 +516,7 @@ describe('ExportPage', () => {
     expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
     expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2)
     expect(text).not.toContain('UID:three')
-    expect(showWarningToast).toHaveBeenCalledWith(expect.stringContaining('1 event'))
+    expect(showWarningToast).toHaveBeenCalledWith(expect.stringContaining('1 event'), { stay: true })
   })
 
   it('verifies calendar export has text/calendar MIME type', () => {
@@ -584,9 +584,11 @@ describe('ExportPage', () => {
     expect(clickedLink!.download).toBe('silentsuite-calendar.ics')
     expect(showWarningToast).toHaveBeenCalledWith(
       expect.stringContaining('1 event'),
+      { stay: true },
     )
     expect(showWarningToast).not.toHaveBeenCalledWith(
       expect.stringContaining('browser console'),
+      expect.anything(),
     )
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('Meeting')
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('PRIVATE_EVENT_TITLE')
@@ -1336,8 +1338,8 @@ describe('ExportPage Notes export', () => {
       await vi.waitFor(() => expect(showWarningToast).toHaveBeenCalledTimes(2))
       expect(realToasts.useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
         'Second open warning',
-        "1 note couldn't be read on this device and was left out of the export.",
         expect.stringContaining("skipped because they couldn't be serialized"),
+        "1 note couldn't be read on this device and was left out of the export.",
       ])
     } finally {
       vi.mocked(showWarningToast).mockReset()

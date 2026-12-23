@@ -587,6 +587,7 @@
     <string name="post_login_skip_for_now">Vorerst überspringen</string>
     <string name="post_login_setup_remove_incomplete">Entfernen und erneut anmelden</string>
     <string name="post_login_setup_done">Synchronisierungsübersicht öffnen</string>
+    <string name="post_login_open_home">SilentSuite öffnen</string>
     <string name="post_login_setup_limit_master_sync">Die globale Android-Synchronisierung ist ausgeschaltet.</string>
     <string name="post_login_setup_limit_calendar">Die Kalenderberechtigung wurde nicht erteilt.</string>
     <string name="post_login_setup_limit_contacts">Die Kontaktberechtigung wurde nicht erteilt.</string>

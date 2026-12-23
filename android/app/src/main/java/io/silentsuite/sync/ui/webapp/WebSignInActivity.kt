@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.webkit.RenderProcessGoneDetail
@@ -102,6 +103,7 @@ class WebSignInActivity : BaseActivity() {
             saveFormData = false
         }
         val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
+        val languageMarker = WebBundleResponses.languageMarker(this)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val load = if (request.isForMainFrame) loads.incrementAndGet() else null
@@ -112,7 +114,7 @@ class WebSignInActivity : BaseActivity() {
                         // A leading comment keeps the doctype and the hashed scripts unchanged.
                         val marker = "android-setup-${UUID.randomUUID()}"
                         servedMarker = load to marker
-                        SequenceInputStream("<!--$marker-->".byteInputStream(), stream)
+                        SequenceInputStream("$languageMarker<!--$marker-->".byteInputStream(), stream)
                     }
                     WebAppRequestPolicy.Request.NotFound -> WebBundleResponses.bundled(bundle, bundle.notFoundPath, 404, "Not Found")
                     WebAppRequestPolicy.Request.MethodNotAllowed -> WebBundleResponses.empty(405, "Method Not Allowed")
@@ -273,7 +275,8 @@ class WebSignInActivity : BaseActivity() {
 
         /** False without the bundle or with a missing, broken or outdated WebView: the native form signs in then. */
         fun entryAllowed(): Boolean = entryAllowedForTesting ?: runCatching {
-            WebHomeBuildFlag.allowsEntry() && WebCalendar.get().bundle() != null && WebCalendar.supportsProfiles() &&
+            // Password sign-in needs 256 MiB in the page, more than a 32-bit WebView can reliably allocate.
+            Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && WebHomeBuildFlag.allowsEntry() && WebCalendar.get().bundle() != null && WebCalendar.supportsProfiles() &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }.getOrDefault(false)
 

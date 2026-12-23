@@ -693,6 +693,7 @@
     <string name="post_login_skip_for_now">Skip for now</string>
     <string name="post_login_setup_remove_incomplete">Remove and sign in again</string>
     <string name="post_login_setup_done">Open sync overview</string>
+    <string name="post_login_open_home">Open SilentSuite</string>
     <string name="post_login_setup_limit_master_sync">Android master sync is off.</string>
     <string name="post_login_setup_limit_calendar">Calendar permission is not granted.</string>
     <string name="post_login_setup_limit_contacts">Contacts permission is not granted.</string>

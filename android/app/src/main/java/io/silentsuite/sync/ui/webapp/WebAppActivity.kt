@@ -39,8 +39,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.app.LocaleManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -345,17 +343,7 @@ class WebAppActivity : BaseActivity() {
             return unsupportedWebView(row)
         }
         settingsChannel = channel
-        // Read the preferred language before Android falls back to matching native resources.
-        val preferredLanguage = AppCompatDelegate.getApplicationLocales()[0]
-            ?: LocaleManagerCompat.getSystemLocales(this)[0]
-        val webLanguage = when (preferredLanguage?.language) {
-            "de" -> "de"
-            "it" -> "it"
-            else -> "en"
-        }
-
-        // A comment preserves the exported HTML and its CSP script hashes.
-        val languageMarker = "<!--android-web-language:$webLanguage-->".toByteArray()
+        val languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
 
         var pageFailed = false
         view.webViewClient = object : WebViewClient() {

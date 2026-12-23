@@ -67,7 +67,9 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
           }
         }
         needsRefresh.add(fingerprint)
-        const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b')
+        // Browsers say what failed themselves; the Android app keeps the store's toast.
+        const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b',
+          ...(isAndroidBundle ? [] : [{ suppressErrorToast: true }] as const))
         if (!current()) return 'unavailable'
         if (!uid) return 'failed'
         needsRefresh.delete(fingerprint)

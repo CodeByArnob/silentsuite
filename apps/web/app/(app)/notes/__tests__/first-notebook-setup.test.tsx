@@ -26,6 +26,9 @@ vi.mock('@/app/stores/use-sync-store', async () => {
   return { useSyncStore: create(() => ({ isOnline: true })) }
 })
 
+// The browser says what failed itself, so the store adds no toast of its own.
+const QUIET = { suppressErrorToast: true }
+
 // One account per case: the setup keeps a per-account record of attempts.
 let accountCounter = 0
 
@@ -55,7 +58,7 @@ describe('first notebook name', () => {
   ])('creates the first notebook in %s as %s', async (locale, name) => {
     const fingerprint = useEtebaseStore.getState().accountFingerprint as string
     renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />, { locale })
-    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b'))
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b', QUIET))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -80,7 +83,7 @@ describe('first notebook name', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     view.unmount()
     renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />)
-    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b', QUIET))
   })
 
   it('uses the language of the screen on the retry button too', async () => {
@@ -90,7 +93,7 @@ describe('first notebook name', () => {
     const retry = await screen.findByRole('button', { name: /Riprova/i })
     retry.click()
     await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(2))
-    expect(calls.create).toHaveBeenLastCalledWith('notes', 'Note personali', '#f59e0b')
+    expect(calls.create).toHaveBeenLastCalledWith('notes', 'Note personali', '#f59e0b', QUIET)
   })
 })
 
@@ -106,7 +109,7 @@ describe('an account that cannot create its first notebook yet', () => {
     expect(calls.create).not.toHaveBeenCalled()
     calls.canWrite.mockReturnValue(true)
     act(() => useAuthStore.setState({}))
-    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b', QUIET))
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
 
@@ -135,7 +138,7 @@ describe('an account that cannot create its first notebook yet', () => {
       'Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none.')
     expect(calls.create).not.toHaveBeenCalled()
     act(() => screen.getByRole('button', { name: 'Retry' }).click())
-    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b', QUIET))
     expect(calls.reconcile).toHaveBeenCalledTimes(2)
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })

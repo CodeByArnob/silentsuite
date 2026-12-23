@@ -6,6 +6,7 @@ const shared = vi.hoisted(() => ({
   android: false,
   serverNotebooks: [] as { uid: string }[],
   creates: 0,
+  createArgs: [] as unknown[][],
   listings: 0,
   failListing: false,
 }))
@@ -36,7 +37,8 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
       if (shared.failListing) throw new Error('listing failed')
       store.setState({ collections: { notes: [...shared.serverNotebooks] } })
     },
-    createCollection: async () => {
+    createCollection: async (...args: unknown[]) => {
+      shared.createArgs.push(args)
       await later()
       shared.creates += 1
       const notebook = { uid: `notebook-${shared.creates}` }
@@ -70,7 +72,7 @@ async function openTab() {
 }
 
 beforeEach(() => {
-  Object.assign(shared, { android: false, serverNotebooks: [], creates: 0, listings: 0, failListing: false })
+  Object.assign(shared, { android: false, serverNotebooks: [], creates: 0, createArgs: [], listings: 0, failListing: false })
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   Object.defineProperty(navigator, 'locks', { configurable: true, value: fakeLocks() })
 })
@@ -127,6 +129,8 @@ describe('the first notebook in two tabs of one browser', () => {
     await expect(ensure('account-a', false, 'Personal Notes')).resolves.toBe('ready')
     expect(shared.creates).toBe(1)
     expect(shared.listings).toBe(0)
+    // The store's own error toast stays there, as before.
+    expect(shared.createArgs).toEqual([['notes', 'Personal Notes', '#f59e0b']])
     expect((navigator as Navigator & { locks: ReturnType<typeof fakeLocks> }).locks.request).not.toHaveBeenCalled()
   })
 })

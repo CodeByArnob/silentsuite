@@ -23,7 +23,7 @@ import {
   getPendingCount,
   replay,
 } from '@/app/lib/offline-queue'
-import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { _resetForTests as resetDataCache, sealedPayloadDigest } from '@/app/lib/data-cache'
 import { serializeContact } from '@silentsuite/core'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), showWarningToast: vi.fn() }))
@@ -286,7 +286,7 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     // Its typing was on the record's text: it goes on from the record's base, and names that text as replaced on it.
     expect(lineage.base).toEqual({
       title: '', content: '', revision: queued.payload.base.revision, digestOnly: queued.payload.base.digest,
-      prior: [...queued.payload.prior, expect.stringMatching(/^[0-9a-f]{64}$/)],
+      prior: [...queued.payload.prior, await sealedPayloadDigest(['note', DRAFT_TITLE, LATER_BODY])],
     })
 
     // The list shows the notebook read-only before the editor's next save, as the reconcile makes it.

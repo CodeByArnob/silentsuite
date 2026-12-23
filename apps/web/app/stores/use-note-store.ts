@@ -1363,7 +1363,11 @@ async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
     markHeldTextRuns(id, text, false)
     knowHeldRecordPayload(record.ref)
     const known = getHeldNoteRecord(id)
-    if (known?.ref.id === record.ref.id) heldNoteRecords.set(id, { ref: record.ref, collectionUid: known.collectionUid, stored: text, accountEpoch })
+    if (known?.ref.id === record.ref.id) {
+      // The queued text this page's own write found there stays known: later writes keep the base it was typed on.
+      const ref: HeldNoteRecordRef = { ...record.ref, ...(known.ref.queued ? { queued: known.ref.queued } : {}) }
+      heldNoteRecords.set(id, { ref, collectionUid: known.collectionUid, stored: text, accountEpoch })
+    }
     syncUnloadGuard()
     return true
   }

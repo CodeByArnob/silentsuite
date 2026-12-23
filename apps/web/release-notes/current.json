@@ -5,10 +5,11 @@
       "Set up two-factor authentication under Settings › Security, if your server offers it.",
       "If you cancelled and your plan is still running, you can keep it under Settings › Subscription.",
       "If “Keep me signed in” is off, the app asks before you close a tab with changes that have not synced.",
+      "When you are offline, Calendar, Tasks and Contacts say which changes sync later and which need a connection.",
       "After a reload, hidden task lists, address books and notebooks stay hidden, and your default ones are kept."
     ],
     "experimental": [
-      { "text": "With an encrypted offline copy, add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
+      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
       { "text": "In Notes, your cursor stays with its text when a newer version syncs in. If a notebook becomes read-only, you can save unsaved text as a copy.", "href": "/settings/experimental#enable-notes" },
       { "text": "Find External sharing in its own tab under Settings › Sharing. The server can read what you share there.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
@@ -18,10 +19,11 @@
       "Attiva l’autenticazione a due fattori in Impostazioni › Sicurezza, se il tuo server la offre.",
       "Se hai annullato ma il piano è ancora attivo, puoi mantenerlo in Impostazioni › Subscription.",
       "Se non hai scelto di restare connesso, l’app chiede conferma prima di chiudere una scheda con modifiche non ancora sincronizzate.",
+      "Quando sei offline, Calendario, Attività e Contatti indicano quali modifiche si sincronizzano più tardi e quali richiedono una connessione.",
       "Dopo un ricaricamento, gli elenchi di attività, le rubriche e i blocchi appunti nascosti restano nascosti e quelli predefiniti non cambiano."
     ],
     "experimental": [
-      { "text": "Con una copia offline cifrata puoi aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
       { "text": "In Note, il cursore resta al suo posto nel testo quando arriva una versione più recente. Se un blocco appunti diventa di sola lettura, puoi salvare il testo non salvato come copia.", "href": "/settings/experimental#enable-notes" },
       { "text": "La condivisione esterna ora ha una sua scheda in Impostazioni › Condivisione. Il server può leggere ciò che condividi lì.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
@@ -31,10 +33,11 @@
       "Richte die Zwei-Faktor-Authentifizierung unter Einstellungen › Sicherheit ein, wenn dein Server sie anbietet.",
       "Wenn du gekündigt hast und dein Tarif noch läuft, kannst du ihn unter Einstellungen › Subscription behalten.",
       "Wenn du nicht angemeldet bleibst, fragt die App nach, bevor du einen Tab mit nicht synchronisierten Änderungen schließt.",
+      "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, welche Änderungen später synchronisiert werden und welche eine Verbindung brauchen.",
       "Nach dem Neuladen bleiben ausgeblendete Aufgabenlisten, Adressbücher und Notizbücher ausgeblendet und deine Standardlisten erhalten."
     ],
     "experimental": [
-      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du Termine ohne Verbindung anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
       { "text": "In Notizen bleibt dein Cursor an seiner Textstelle, wenn eine neuere Version ankommt. Wird ein Notizbuch schreibgeschützt, kannst du ungespeicherten Text als Kopie speichern.", "href": "/settings/experimental#enable-notes" },
       { "text": "Externe Freigaben haben jetzt einen eigenen Tab unter Einstellungen › Freigaben. Was du dort teilst, kann der Server lesen.", "href": "/settings/experimental#external-calendar-sharing" }
     ]

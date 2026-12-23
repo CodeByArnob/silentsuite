@@ -719,6 +719,32 @@ describe('an editor save that runs across the replay holding its note as read-on
     }
 
     if (order === 'before') {
+      it.each([['before its write', false], ['after its write', true]] as const)('moves the page\'s text onto that base when the note is typed on again while the take-in runs, which ends %s', async (_when, stored) => {
+        const typedAgain = 'Typed again while the take-in runs'
+        const { item, payload, refusedWith } = await closedOverReadOnly()
+        // The take-in has read the record, with the text before this one, and reads the queue once more.
+        let heldAgain = false
+        const again = () => holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: typedAgain }, base: TYPED_ON, failed: refusedWith as any })
+        holdNoteDraft(item.uid, { draft: DRAFT, base: TYPED_ON, failed: refusedWith as any })
+        await settleNoteTextForCount()
+        hook.beforeNextRead = async () => {
+          again()
+          if (stored) await settleNoteTextForCount()
+          heldAgain = true
+        }
+        endClosingNoteSave(item.uid)
+        await vi.waitFor(() => expect(heldAgain).toBe(true))
+
+        await vi.waitFor(() => expect(getHeldNoteDraft(item.uid)).toMatchObject({
+          draft: { content: typedAgain }, failed: 'read-only', base: { revision: payload.base.revision, digestOnly: payload.base.digest },
+        }))
+        expect(getNoteObligation(item.uid)).toBeUndefined()
+        await settleNoteTextForCount()
+        const { record, payload: now } = await recordNow()
+        expect([record.held, now.body.content]).toEqual(['retry-exhausted', typedAgain])
+        expect(now.base).toEqual(payload.base)
+      })
+
       it('keeps that base when the note is typed on again before the take-in', async () => {
         const typedAgain = 'Typed again before the take-in'
         const { item, payload, refusedWith } = await closedOverReadOnly()

@@ -1887,9 +1887,12 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
     }
     const heldHere = getHeldNoteDraft(id)
     if (heldHere) {
+      const known = getHeldNoteRecord(id)
+      // The base this page's own write kept when it found the queued text in this record.
+      const kept = known?.ref.id === record.ref.id ? known.ref.queued : undefined
       // Text a save held while replay held the record (the save ran across it): typed on exactly
       // the record's text, it goes on from the record's base and is stored in that record.
-      if (refusal === 'read-only' && !getHeldNoteRecord(id) && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
+      if (refusal === 'read-only' && !known && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
         heldNoteDrafts.set(id, { held: { ...heldHere, base: typedOnRecordBase, failed: 'read-only' }, accountEpoch })
         knowRecord()
         releaseObligation()
@@ -1898,17 +1901,15 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
         if (editor && from && typedOnRecord(from)) editor.rebase?.(from, typedOnRecordBase)
         void storeHeldText(id)
       } else if (
-        refusal === 'read-only' && getHeldNoteRecord(id)?.ref.id === record.ref.id && !heldHere.copy && !record.copy
-        && heldHere.failed !== 'changed' && record.base.revision !== null
-        && heldHere.base.digestOnly === undefined && heldHere.base.revision === null
-        && (typedOnRecord(heldHere.base) || sameText(record.draft, heldHere.draft))
+        refusal === 'read-only' && kept && kept.base.revision !== null && !heldHere.copy && !record.copy
+        && heldHere.failed !== 'changed' && heldHere.base.digestOnly === undefined && heldHere.base.revision === null
       ) {
         // That text's own write went into the record first (writeHeldNoteRecord), before or since the record
-        // was read here: the page moves onto the record's base all the same, and keeps the record it knows,
-        // which may be newer than the one read. Never onto a base with no revision, which nothing proves.
+        // was read here: the page moves onto the base that write kept all the same, also when the note was typed
+        // on again meanwhile, and keeps the record it knows, which may be newer than the one read. Never onto a
+        // base with no revision, which nothing proves.
         const queuedText = heldHere.base
-        // Read after that write, the record names the queued text among those replaced already.
-        const base = typedOnRecord(queuedText) ? typedOnRecordBase : recordBase
+        const base: SealedEditingBase = { title: '', content: '', revision: kept.base.revision, digestOnly: kept.base.digest, prior: kept.prior }
         heldNoteDrafts.set(id, { held: { ...heldHere, base, failed: 'read-only' }, accountEpoch })
         releaseObligation()
         const editor = getMountedNoteEditor(id)

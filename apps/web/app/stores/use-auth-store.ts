@@ -14,7 +14,7 @@ import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { carrySavedCopies, holdOwnedPreferences, removeOtherSavedCopies, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, rememberTabPlace, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { carrySavedCopies, holdOwnedPreferences, releaseOwnedPreferences, removeOtherSavedCopies, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, rememberTabPlace, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
@@ -1089,6 +1089,18 @@ function clearHostedValidationMarkers() {
   }
 }
 
+/** Puts back the marker that a sign-in cleared, with its own date, when that sign-in stopped halfway. */
+function restoreHostedValidationMarker(marker: HostedValidationMarker) {
+  try {
+    const target = marker.rememberDevice ? localStorage : sessionStorage
+    const key = marker.rememberDevice ? HOSTED_VALIDATION_REMEMBERED_KEY : HOSTED_VALIDATION_SESSION_KEY
+    if (target.getItem(key)) return
+    target.setItem(key, JSON.stringify(marker))
+    localStorage.setItem(HOSTED_VALIDATION_INITIALIZED_KEY, 'true')
+    if (!marker.rememberDevice && useAuthStore.getState().user?.id === marker.userId) startHostedActiveTabHeartbeat(marker.userId)
+  } catch { /* Without it the next answer from Billing decides, as after any cleared marker. */ }
+}
+
 /**
  * Etebase rejects an unknown user ("User not found") and a wrong password
  * ("Wrong password for user.") with the same UnauthorizedError (HTTP 401).
@@ -1278,7 +1290,7 @@ function accountStoreResets(
   const resets = [
     // A hosted saved copy names its owner and may be the arriving account's own, so nothing is saved over it.
     // On a page still signed in the scope names the last account until the sign-in moves it, so login() lets go.
-    // If a step before that fails, the names stay held until Billing answers for the account shown.
+    // If a step before that fails, login() gives the account shown its names back.
     () => { if (reason === 'hosted-login') holdOwnedPreferences(true) },
     calendar && (() => calendar.useCalendarStore.setState({
       events: [],
@@ -3340,7 +3352,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
     const mfaAttempt = captureMfaAttempt()
-    let dropUnconfirmedSession: ReturnType<typeof rememberTabPlace> | undefined
+    let dropUnconfirmedSession: ((shown: string | undefined) => void) | undefined
     set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
@@ -3370,14 +3382,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         else await clearOfflineQueue(current)
       }
       if (!current()) return
-      if (hostedLogin) clearHostedValidationMarkers()
+      if (hostedLogin) {
+        const marker = readHostedValidationMarker()
+        clearHostedValidationMarkers()
+        const goBack = rememberTabPlace(savedSession)
+        dropUnconfirmedSession = (shown) => { if (goBack(shown) && marker) restoreHostedValidationMarker(marker) }
+      }
       // Before the scope moves to the device, which reads saved copies that name no owner.
       else removeOtherSavedCopies(null)
-      if (hostedLogin) dropUnconfirmedSession = rememberTabPlace(savedSession)
       // Hosted: tab only until the token exchange confirms "Keep me signed in".
       await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       // The scope of a hosted sign-in names no account until Billing confirms one, so nothing is saved meanwhile.
       if (current()) holdOwnedPreferences(false)
+      const waiting = sessionScopeVersion()
       try {
         const persistedSession = await secureGet('etebase_session')
         createLoginSessionPersistenceDiagnostics({
@@ -3452,11 +3469,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = await res.json()
       const confirmedRememberDevice = data.rememberDevice === true
       if (!current()) return
+      if (sessionScopeVersion() !== waiting) {
+        // An answer for the last account moved the scope back to it meanwhile, and read its names again.
+        if (!(await resetInMemoryAccountState('hosted-login', current, owner)) || !current()) return
+        await secureSet('etebase_session', savedSession, { persist: false, current })
+        if (!current()) return
+      }
       removeOtherSavedCopies(data.id)
       if (confirmedRememberDevice) await secureSet('etebase_session', savedSession, { persist: true, owner: data.id, current })
       else bindTabSession(data.id, savedSession)
       if (!current()) return
       // Only now does this tab's session name its account and where its saved names are read.
+      holdOwnedPreferences(false)
       carrySavedCopies()
       rereadScopedStores()
       if (!confirmedRememberDevice) await dropDurableMaterialAfterConfirmedTabOnly(current)
@@ -3476,7 +3500,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (err) {
       if (!stillAttempting()) return
       // The page may still show another account, which must not open this session or lend it its names.
-      dropUnconfirmedSession?.(get().user?.id)
+      const shown = get().user?.id
+      dropUnconfirmedSession?.(shown)
+      releaseOwnedPreferences(shown)
+      // The reset also ended the binding by which this page hears a Log out in another tab.
+      if (shown && !boundLogoutGeneration()) establishLogoutGeneration(readLogoutGeneration())
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })

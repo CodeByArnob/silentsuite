@@ -241,20 +241,21 @@ export function removeTabSession(): void {
 /**
  * Taken before a sign-in puts `session` in this tab, which names no account yet. If Billing never says whose it
  * is, the returned function drops it: the tab goes back to its own session and saved names when they belong to
- * `shown`, the account the page still shows, and otherwise has none until an unlock or a sign-in.
+ * `shown`, the account the page still shows, and otherwise has none until an unlock or a sign-in. It returns
+ * false when it left the tab alone.
  */
-export function rememberTabPlace(session: string): (shown: string | undefined) => void {
+export function rememberTabPlace(session: string): (shown: string | undefined) => boolean {
   const scope = sessionScope
   const owner = preferenceOwner()
   const record = readTabRecord()
   return (shown) => {
     // Billing confirmed the session, or something else has settled the scope or saved another one since.
     const found = readTabRecord()
-    if (sessionScope !== 'tab' || (found && (found.owner !== null || found.session !== session))) return
+    if (sessionScope !== 'tab' || (found && (found.owner !== null || found.session !== session))) return false
     removeTabSession()
     if (owner !== shown) {
       setSessionScope(null)
-      return
+      return true
     }
     try {
       if (scope === 'tab' && record) writeTabSession(record.session, owner, record.identity ?? null, record.generation)
@@ -263,6 +264,7 @@ export function rememberTabPlace(session: string): (shown: string | undefined) =
     }
     setSessionScope(scope, owner)
     if (scope === 'tab') rereadScopedStores()
+    return true
   }
 }
 
@@ -406,6 +408,17 @@ export function holdOwnedPreferences(held: boolean): boolean {
   const previous = ownedPreferencesHeld
   ownedPreferencesHeld = held
   return previous
+}
+
+/**
+ * Lets go after a sign-in that stopped while the names were held, and reads those of `shown`, the account the
+ * page still shows. When the scope already names another account, that account's reset lets go instead.
+ */
+export function releaseOwnedPreferences(shown: string | undefined): void {
+  const owner = preferenceOwner()
+  if (!ownedPreferencesHeld || (sessionScope && owner && owner !== shown)) return
+  ownedPreferencesHeld = false
+  rereadScopedStores()
 }
 
 // Zustand persists setState synchronously. An account reset must clear memory

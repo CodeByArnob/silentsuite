@@ -2,6 +2,7 @@
 
 import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
@@ -4274,7 +4275,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       diagnostics.startPhase('sessionRead')
       const desktopAuth = isDesktopBundle ? await import('@/app/stores/use-auth-store') : null
       const admission = desktopAuth?.getAdmittedDesktopSession()
-      const savedSession = isDesktopBundle ? admission?.savedSession : await secureGet('etebase_session')
+      // While a hosted sign-in waits for Billing, this tab holds a session that is not the shown account's.
+      const shown = useAuthStore.getState().user?.id
+      const unconfirmed = !!shown && shown !== 'self-hosted' && getSessionScope() === 'tab' && readTabSessionOwner() !== shown
+      const savedSession = isDesktopBundle ? admission?.savedSession : unconfirmed ? null : await secureGet('etebase_session')
       assertCurrent()
       diagnostics.completePhase('sessionRead', {
         session: classifySessionPersistence(savedSession),

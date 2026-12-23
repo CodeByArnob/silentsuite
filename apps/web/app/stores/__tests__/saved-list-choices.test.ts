@@ -546,9 +546,11 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(page[kind].choices()).toEqual(CHOSEN)
   })
 
-  it.each(['a full browser storage', 'the offline queue'])('keeps the choices when a sign-in on a page still signed in stops at %s', async (cause) => {
-    const page = await signInAndChoose(kind, true)
-    const saved = localStorage.getItem(KEYS[kind])
+  it.each([
+    ['a full browser storage', undefined], ['the offline queue', undefined], ['the offline queue', CUSTOM_SERVER],
+  ])('keeps the choices when a sign-in on a page still signed in stops at %s (server %s)', async (cause, server) => {
+    const page = await signInAndChoose(kind, true, server)
+    const shown = page.auth.getState().user
     const refused = () => { throw new DOMException('synthetic: refused', 'QuotaExceededError') }
     const { usePreferencesStore: preferences } = await import('../use-preferences-store')
     const failing = cause === 'the offline queue'
@@ -556,15 +558,12 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
       : vi.spyOn(preferences.getState(), 'resetSyncedPreferences').mockImplementationOnce(refused)
     await page.auth.getState().login(USERS.A.email, 'synthetic-password', undefined, true)
     expect(failing).toHaveBeenCalledTimes(1)
-    expect(page.auth.getState()).toMatchObject({ user: { id: USERS.A.id }, isLoading: false, error: expect.any(String) })
+    expect(page.auth.getState()).toMatchObject({ user: { id: shown!.id }, isLoading: false, error: expect.any(String) })
     // Back in the app the server's lists arrive, which know no choices.
     page[kind].fromServer('A')
-    expect(localStorage.getItem(KEYS[kind])).toBe(saved)
-    expect(await page.auth.getState().refreshSession()).toBe(true)
-    page[kind].fromServer('A')
     expect(page[kind].choices()).toEqual(CHOSEN)
-    page[kind].makeDefault('A-1')
-    expect(localStorage.getItem(KEYS[kind])).not.toBe(saved)
+    page[kind].hide('A-2')
+    expect(localStorage.getItem(KEYS[kind])!.match(/"visible":false/g)).toHaveLength(2)
   })
 
   /** Where a sign-in can stop once its password was accepted, before Billing says whose session it is. */
@@ -595,6 +594,47 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
       expect([page.scope.getSessionScope(), page.scope.getDeviceOwner()]).toEqual(place)
       page[kind].fromServer('A')
       expect(page[kind].choices()).toEqual(CHOSEN)
+      // A reload decides by the page's own Billing marker: in this tab only always, else while Billing is out of reach.
+      if (rememberDevice) billingUnreachable()
+      else billingAnswers('A', false)
+      const reloaded = await loadPage()
+      await reloaded.auth.getState().restoreSession()
+      expect(reloaded.auth.getState().user?.id).toBe(USERS.A.id)
+      reloaded[kind].fromServer('A')
+      expect(reloaded[kind].choices()).toEqual(CHOSEN)
+    })
+
+    it('a Log out in another tab still ends the page after another sign-in stopped', async () => {
+      const page = await signInAndChoose(kind, rememberDevice)
+      const { watchSignedOutElsewhere } = await import('../use-auth-store')
+      const { LOGOUT_GENERATION_KEY, writeLogoutGeneration } = await import('@/app/lib/account-epoch')
+      const stopWatching = watchSignedOutElsewhere()
+      await signInOfBStops(page, 'the link proof')
+      window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: writeLogoutGeneration() }))
+      await vi.dynamicImportSettled()
+      expect(page.auth.getState().user).toBeNull()
+      expect(page[kind].names()).not.toContain('Account A')
+      stopWatching()
+    })
+
+    it('an answer for the first account while another one signs in leaves nothing of the first', async () => {
+      const page = await signInAndChoose(kind, true)
+      page.labelColors.setState({ colors: { synthetic: '#ef4444' } })
+      const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+      const { secureGet } = await import('@/app/lib/secure-storage')
+      vi.mocked(issueBillingLinkProof).mockImplementationOnce(async () => {
+        expect(await page.auth.getState().refreshSession()).toBe(true)
+        expect(page[kind].names()).toContain('Account A')
+        billingAnswers('B', rememberDevice)
+        return 'synthetic-link-proof'
+      })
+      await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, rememberDevice)
+      expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+      expect(await secureGet('etebase_session')).toBe('SYNTHETIC-SESSION-LOGIN')
+      expect(page[kind].names()).not.toContain('Account A')
+      expect(page.labelColors.getState().colors).toEqual({})
+      page[kind].fromServer('B')
+      expect(JSON.parse((rememberDevice ? localStorage : sessionStorage).getItem(KEYS[kind])!).owner).toBe(USERS.B.id)
     })
   })
 
@@ -660,6 +700,14 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     reloaded[kind].fromServer('A')
     expect(reloaded[kind].choices()).toEqual(CHOSEN)
   })
+})
+
+it('keeps the names held while the scope names another account than the one shown', async () => {
+  const { scope } = await loadPage()
+  scope.setSessionScope('device', USERS.B.id)
+  scope.holdOwnedPreferences(true)
+  scope.releaseOwnedPreferences(USERS.A.id)
+  expect(scope.holdOwnedPreferences(false)).toBe(true)
 })
 
 it('keeps label colors when Billing cannot be reached during a reload in this tab only', async () => {

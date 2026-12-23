@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { redoDepth, undoDepth } from '@codemirror/commands'
-import { gotoLine } from '@codemirror/search'
+import { closeSearchPanel, gotoLine } from '@codemirror/search'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MarkdownEditor } from '../MarkdownEditor'
 
@@ -520,6 +520,25 @@ describe('MarkdownEditor', () => {
     expect(screen.getByRole('textbox', { name: 'Note body' })).toHaveAttribute('aria-readonly', 'false')
   })
 
+  it('asks Grammarly to stay out of the note text, also after read-only and back', () => {
+    const { container, rerender } = render(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" />)
+    const view = viewOf(container)
+    const expectAttributes = () => {
+      for (const name of ['data-gramm', 'data-gramm_editor', 'data-enable-grammarly']) {
+        expect(view.contentDOM).toHaveAttribute(name, 'false')
+      }
+    }
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'false')
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly={false} />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'true')
+    expectAttributes()
+  })
+
   it('continues a Markdown list when Enter is pressed at the end of an item', () => {
     const onChange = vi.fn()
     const { container } = render(<MarkdownEditor value="- item" onChange={onChange} ariaLabel="Note body" />)
@@ -658,6 +677,25 @@ describe('MarkdownEditor', () => {
     if (!field) throw new Error('find field missing')
     expect(winningFontSize(field, true)).toBe('1rem')
     expect(winningFontSize(field, false)).toBe('70%')
+  })
+
+  it('asks Grammarly and browser writing suggestions to stay out of Find and Replace, each time they open', () => {
+    const { container } = render(<MarkdownEditor value="a" onChange={() => {}} ariaLabel="Note body" />)
+    const view = viewOf(container)
+    for (let opening = 0; opening < 2; opening += 1) {
+      pressCtrl(view, 'f')
+      const fields = container.querySelectorAll('.cm-search input.cm-textfield')
+      expect(fields).toHaveLength(2)
+      for (const field of fields) {
+        expect(field).toHaveAttribute('spellcheck', 'false')
+        expect(field).toHaveAttribute('writingsuggestions', 'false')
+        expect(field).toHaveAttribute('data-gramm', 'false')
+      }
+      act(() => {
+        closeSearchPanel(view)
+      })
+      expect(container.querySelector('.cm-search')).toBeNull()
+    }
   })
 
   it('sets the go-to-line field to 16px on a phone too, and leaves the base 70% on a desktop', () => {

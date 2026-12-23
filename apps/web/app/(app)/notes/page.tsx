@@ -2157,7 +2157,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                   placeholder={t('searchPlaceholder')}
                   aria-label={t('searchLabel')}
                   spellCheck={false}
+                  // Not in React's attribute types yet.
+                  {...{ writingsuggestions: 'false' }}
                   autoComplete="off"
+                  data-gramm="false"
                   className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
                 />
               </div>}

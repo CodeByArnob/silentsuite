@@ -46,7 +46,7 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
 
   if (!needsNotebook || openOnly) return null
   // The iPhone build reopens offline as read-only before any access check has answered, so it asks for the
-  // connection first. An account a check already found read-only keeps the read-only line below.
+  // connection first. An account a check found read-only in this app run keeps the read-only line below.
   if (isIOSStore && !online && accessUnanswered) return <p role="status">{t('setupOffline')}</p>
   // The Android app keeps showing nothing here: released builds show Notes read-only, so the promise in this line
   // would not hold there.

@@ -516,20 +516,31 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(page[kind].choices()).toEqual(CHOSEN)
   })
 
-  it('leaves the choices of the account that never logged out when another sign-in fails after its password', async () => {
-    const page = await signInPages['signed out by a Billing outage'](await signInAndChoose(kind, true))
+  it.each(Object.keys(signInPages) as (keyof typeof signInPages)[])('leaves the choices of the account that never logged out when another sign-in fails after its password, %s', async (state) => {
+    const page = await signInPages[state](await signInAndChoose(kind, true))
+    const before = page.auth.getState().user
+    const saved = localStorage.getItem(KEYS[kind])
+    expect(JSON.parse(saved!).owner).toBe(USERS.A.id)
+    const shown = page[kind].names()
     const seen = watchFor(page, kind, 'A')
     const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
     vi.mocked(issueBillingLinkProof).mockRejectedValueOnce(new Error('synthetic: no answer'))
     await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
-    expect(page.auth.getState().user).toBeNull()
+    expect(page.auth.getState().user).toBe(before)
     expect(page.auth.getState().error).toBeTruthy()
-    expect(seen).toEqual([])
+    // The accepted sign-in emptied the stores, and what arrives now is saved for nobody.
+    expect(page[kind].names()).not.toContain('Account A')
+    expect(seen).toEqual(before ? [shown] : [])
+    page[kind].fromServer('B')
+    page[kind].hide('B-1')
+    expect(savedCopies(kind)).toEqual([saved])
     billingAnswers('A', true)
     const reloaded = await loadPage()
+    const seenOfB = watchFor(reloaded, kind, 'B')
     await reloaded.auth.getState().restoreSession()
     reloaded[kind].fromServer('A')
     expect(reloaded[kind].choices()).toEqual(CHOSEN)
+    expect(seenOfB).toEqual([])
   })
 
   it('keeps the choices over an unlock on a self-hosted server', async () => {

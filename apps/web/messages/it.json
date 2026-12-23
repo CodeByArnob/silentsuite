@@ -1280,7 +1280,7 @@
     "saveFailed": "Impossibile salvare l’attività. Riprova.",
     "createNotSaved": "Attività non salvata. Riprova.",
     "createUnconfirmed": "Impossibile confermare che questa attività sia stata salvata. Se compare nel tuo elenco dopo la prossima sincronizzazione, non aggiungerla di nuovo.",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai.",
+    "offline": "Sei offline. Per le nuove attività e alcune modifiche serve una connessione.",
     "invalidDateFormat": "Usa il formato {dateExample}"
   },
   "TasksLists": {
@@ -1453,7 +1453,7 @@
     "organizationLabel": "Organizzazione:",
     "titleLabel": "Qualifica:",
     "otherFields": "Altri campi",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai."
+    "offline": "Sei offline. Per i nuovi contatti e le modifiche serve una connessione."
   },
   "ContactsMap": {
     "loadFailed": "Impossibile caricare i dati della mappa. Ricarica la pagina e riprova.",

@@ -70,7 +70,7 @@ function formatSearchResultDate(
   allDay: boolean,
   locale: string,
 ): string {
-  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' })
+  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' }, formatLocale(locale))
   if (allDay) return dateLabel
 
   const timeLabel = date.toLocaleTimeString(locale, {
@@ -96,18 +96,27 @@ function formatDateRange(
   view: CalendarDateLabelView,
   dateFormat: import('@silentsuite/core').DateFormat,
   firstDay: import('@silentsuite/core').FirstDayOfWeek,
+  appLocale: string,
 ): string {
   const opts: Intl.DateTimeFormatOptions = { month: 'long', year: 'numeric' }
+  const locale = formatLocale(appLocale)
 
   if (view === 'month') {
-    return formatDate(date, dateFormat, opts)
+    return formatDate(date, dateFormat, opts, locale)
+  }
+
+  // The ranges below are written in English order.
+  if (appLocale !== 'en') {
+    const start = view === 'week' ? startOfWeek(date, firstDay) : date
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: view === 'week' ? 'long' : 'short', year: 'numeric' })
+      .formatRange(start, addDays(start, view === 'threeDay' ? 2 : 6))
   }
 
   if (view === 'threeDay' || view === 'sevenDay') {
     const rangeStart = new Date(date.getFullYear(), date.getMonth(), date.getDate())
     const rangeEnd = addDays(rangeStart, view === 'threeDay' ? 2 : 6)
-    const startMonth = formatDate(rangeStart, 'system', { month: 'short' })
-    const endMonth = formatDate(rangeEnd, 'system', { month: 'short' })
+    const startMonth = formatDate(rangeStart, 'system', { month: 'short' }, locale)
+    const endMonth = formatDate(rangeEnd, 'system', { month: 'short' }, locale)
 
     if (rangeStart.getFullYear() !== rangeEnd.getFullYear()) {
       return `${startMonth} ${rangeStart.getDate()}, ${rangeStart.getFullYear()} – ${endMonth} ${rangeEnd.getDate()}, ${rangeEnd.getFullYear()}`
@@ -123,8 +132,8 @@ function formatDateRange(
   const weekEnd = new Date(weekStart)
   weekEnd.setDate(weekStart.getDate() + 6)
 
-  const startMonth = formatDate(weekStart, 'system', { month: 'long' })
-  const endMonth = formatDate(weekEnd, 'system', { month: 'long' })
+  const startMonth = formatDate(weekStart, 'system', { month: 'long' }, locale)
+  const endMonth = formatDate(weekEnd, 'system', { month: 'long' }, locale)
 
   if (weekStart.getMonth() === weekEnd.getMonth()) {
     return `${startMonth} ${weekStart.getDate()}–${weekEnd.getDate()}, ${weekStart.getFullYear()}`
@@ -323,8 +332,8 @@ function CalendarPageBody() {
   const customLabel = custom && new Intl.DateTimeFormat(formatLocale(locale), { dateStyle: 'medium' })
     .formatRange(currentDate, addDays(currentDate, custom.days - 1))
   const dateLabel = useMemo(
-    () => formatDateRange(currentDate, currentView, dateFormat, firstDayOfWeek),
-    [currentDate, currentView, dateFormat, firstDayOfWeek],
+    () => formatDateRange(currentDate, currentView, dateFormat, firstDayOfWeek, locale),
+    [currentDate, currentView, dateFormat, firstDayOfWeek, locale],
   )
   const mobileDateLabel = useMemo(
     () => formatDateRange(
@@ -332,8 +341,9 @@ function CalendarPageBody() {
       mobileCalendarMode === 'agenda' ? currentView : mobileCalendarMode,
       dateFormat,
       firstDayOfWeek,
+      locale,
     ),
-    [currentDate, currentView, dateFormat, firstDayOfWeek, mobileCalendarMode],
+    [currentDate, currentView, dateFormat, firstDayOfWeek, locale, mobileCalendarMode],
   )
 
   const compactDateLabel = useMemo(() => {

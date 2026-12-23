@@ -34,7 +34,9 @@ const mocks = vi.hoisted(() => {
     dayStartHour: 7,
     dayEndHour: 23,
   }
+  const dayHeaders: Record<string, ((wrapper: HTMLElement, props: any) => void) | undefined> = {}
   const calendar = {
+    _setCustomComponentFn: (name: string, fn: any) => { dayHeaders[name] = fn },
     $app: {
       config: {
         locale: {
@@ -60,6 +62,7 @@ const mocks = vi.hoisted(() => {
   }
   return {
     calendar,
+    dayHeaders,
     calendarState,
     preferencesState,
     preferenceListeners,
@@ -289,6 +292,30 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.latestConfig?.locale).toBe('de-DE')
     expect(mocks.latestConfig?.weekOptions.timeAxisFormatOptions).toEqual({ hour: 'numeric', hour12: false })
     expect(mocks.localeAssignments).toEqual(['de-DE'])
+  })
+
+  it('keeps the weekday names in the app language with 12-hour time', () => {
+    const { unmount } = render(<CalendarGrid events={[]} />)
+    expect(mocks.dayHeaders.weekGridDate).toBeUndefined()
+    unmount()
+
+    mocks.preferencesState.timeFormat = '12h' as any
+    try {
+      render(
+        <NextIntlClientProvider locale="de" messages={deMessages}>
+          <CalendarGrid events={[]} />
+        </NextIntlClientProvider>,
+        { wrapper: undefined },
+      )
+      const week = document.createElement('div')
+      mocks.dayHeaders.weekGridDate!(week, { date: '2026-12-23' })
+      expect([...week.children].map(child => child.textContent)).toEqual(['Mi', '23'])
+      const month = document.createElement('div')
+      mocks.dayHeaders.monthGridDayName!(month, { day: 0 })
+      expect(month.textContent).toBe('So')
+    } finally {
+      mocks.preferencesState.timeFormat = '24h'
+    }
   })
 
   it.each([

@@ -62,12 +62,42 @@ const VIEW_MAP: Record<CalendarGridDisplayView, string> = {
  * Schedule-X 4.3.1 has no hour-cycle option for chip times and rejects `-u-hc-` locale tags
  * (it accepts only `xx-YY`), and custom chip components leak in @schedule-x/react 4.1.0, which
  * never unmounts them. With 24-hour time the app language is used (English: en-GB).
+ * dayHeaderRenderers puts the weekday names back into the app language for the 12-hour case.
  */
 export function scheduleXLocaleFor(appLocale: string, timeFormat: TimeFormat): string {
   if (timeFormat !== '24h') return 'en-US'
   if (appLocale === 'de') return 'de-DE'
   if (appLocale === 'it') return 'it-IT'
   return 'en-GB'
+}
+
+/**
+ * Weekday headers in the app language, for when scheduleXLocaleFor had to pick en-US. These are
+ * plain DOM renderers, so they avoid the leak of React chip components described above.
+ */
+export function dayHeaderRenderers(appLocale: string) {
+  const weekday = new Intl.DateTimeFormat(appLocale, { weekday: 'short', timeZone: 'UTC' })
+  const line = (className: string, text: string) => {
+    const element = document.createElement('div')
+    element.className = className
+    element.textContent = text
+    return element
+  }
+  return {
+    weekGridDate: (wrapper: HTMLElement, { date }: { date: string }) => {
+      const day = new Date(`${date}T00:00:00Z`)
+      wrapper.style.display = 'contents'
+      wrapper.replaceChildren(
+        line('sx__week-grid__day-name', weekday.format(day)),
+        line('sx__week-grid__date-number', String(day.getUTCDate())),
+      )
+    },
+    monthGridDayName: (wrapper: HTMLElement, { day }: { day: number }) => {
+      wrapper.style.display = 'contents'
+      // 4 January 2026 is a Sunday (day 0).
+      wrapper.replaceChildren(line('sx__month-grid-day__header-day-name', weekday.format(Date.UTC(2026, 0, 4 + day))))
+    },
+  }
 }
 
 function toScheduleXWeekday(date: Date): number {
@@ -585,10 +615,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       if (localeSignal && localeSignal.value !== scheduleXLocale) {
         localeSignal.value = scheduleXLocale
       }
+      const renderers = scheduleXLocale.startsWith(locale) ? undefined : dayHeaderRenderers(locale)
+      // Schedule-X reads these when it renders, which is after this layout effect.
+      for (const name of ['weekGridDate', 'monthGridDayName'] as const) {
+        (calendar as any)._setCustomComponentFn(name, renderers?.[name])
+      }
     } catch {
       // Schedule-X private configuration is guarded for the pinned integration.
     }
-  }, [calendar, scheduleXLocale])
+  }, [calendar, locale, scheduleXLocale])
 
   // Push timezone changes to the Schedule-X config signal so the grid re-renders
   // when the user updates their preference in Settings without a full page reload.

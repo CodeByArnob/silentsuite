@@ -33,7 +33,7 @@ import {
 } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { highlightSelectionMatches, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
 import { keyboardOpen, visibleTop } from './visible-area'
 
@@ -153,6 +153,16 @@ const editorTheme = EditorView.theme({
   '@media not all and (min-width: 768px)': {
     '.cm-content': { paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom))' },
   },
+})
+
+/** Asks Grammarly and the browser's spelling and writing suggestions to stay out of Find and Replace, which CodeMirror builds. */
+const quietFindFields = EditorView.updateListener.of((update) => {
+  if (searchPanelOpen(update.startState) || !searchPanelOpen(update.state)) return
+  for (const field of update.view.dom.querySelectorAll('.cm-search input.cm-textfield')) {
+    field.setAttribute('spellcheck', 'false')
+    field.setAttribute('writingsuggestions', 'false')
+    field.setAttribute('data-gramm', 'false')
+  }
 })
 
 /** Reads how far the caret reaches under the app's bottom nav, and scrolls by that much. */
@@ -965,6 +975,7 @@ export function MarkdownEditor({
           // Asks Grammarly to stay out of the note text.
           EditorView.contentAttributes.of({ 'data-gramm': 'false', 'data-gramm_editor': 'false', 'data-enable-grammarly': 'false' }),
           search({ top: true }),
+          quietFindFields,
           highlightSelectionMatches(),
           capsLockShift,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),

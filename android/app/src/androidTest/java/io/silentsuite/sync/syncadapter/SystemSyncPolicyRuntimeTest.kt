@@ -60,8 +60,10 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, choices))
         assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, choices))
         assertTrue("setup does not wait for Android to finish the change", PostLoginSyncConfigurator.configure(context, account))
-        awaitSystemSync("the three setup choices to finish configuring Android") {
-            policy.reconcile(account, generation) == Result.APPLIED
+        // Tasks keeps waiting on a device without a tasks app.
+        awaitSystemSync("the calendar and contacts choices to finish configuring Android") {
+            policy.reconcile(account, generation, Type.CALENDAR) == Result.APPLIED &&
+                policy.reconcile(account, generation, Type.CONTACTS) == Result.APPLIED
         }
         val snapshot = requireNotNull(SystemSyncPolicy(context).read(account, generation))
         assertEquals(3600L, snapshot.interval)

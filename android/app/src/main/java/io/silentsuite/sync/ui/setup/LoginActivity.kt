@@ -672,6 +672,14 @@ open class LoginActivity : BaseActivity() {
     // The web sign-in creates the account itself and returns its exact row.
     private val webSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         webSignInLaunching = false
+        when (result.resultCode) {
+            WebSignInActivity.RESULT_FAILED -> return@registerForActivityResult navigateToCredentials(fromCallback = false)
+            WebSignInActivity.RESULT_UNKNOWN -> {
+                // App start opens setup or recovery for an account that exists, and this screen for none.
+                startActivity(Intent(this, io.silentsuite.sync.ui.AccountActivity::class.java))
+                return@registerForActivityResult finish()
+            }
+        }
         val name = result.data?.getStringExtra(WebSignInActivity.EXTRA_ACCOUNT)
         val id = result.data?.getStringExtra(WebSignInActivity.EXTRA_CREATION_ID)
         if (result.resultCode != RESULT_OK || name == null || id == null) return@registerForActivityResult

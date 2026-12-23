@@ -294,7 +294,7 @@ class PostLoginSetupActivity : BaseActivity() {
             ownership = ownership,
             appOnlySetup = current == PostLoginSetupState.PERMISSIONS &&
                 ownership == PostLoginSetupOrchestrator.Ownership.EXACT &&
-                accountCreationId?.let { SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, it) } == true,
+                choseAppOnly(),
             bootstrapSucceeded = App.postLoginBootstrapSucceeded,
             syncConfiguration = model.syncConfigurationOutcome(),
             inventory = model.inventoryOutcome,
@@ -728,14 +728,13 @@ class PostLoginSetupActivity : BaseActivity() {
         findViewById<TextView>(R.id.setup_title).setText(titleResource(presentation.title))
         findViewById<TextView>(R.id.setup_body).text =
             bodyText(presentation.body, integrationsNamedFor(condition, permissions))
-        val row = accountCreationId?.let { ExactAccountIdentity(account.type, account.name, it) }
+        val homeRow = accountCreationId?.let { ExactAccountIdentity(account.type, account.name, it) }
         // The Ready text is about Android apps, which a SilentSuite-only setup does not use.
         findViewById<View>(R.id.setup_body).visibility = visible(
-            current != PostLoginSetupState.READY || row == null ||
-                !SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, row.creationId)
+            current != PostLoginSetupState.READY || !choseAppOnly()
         )
         findViewById<Button>(R.id.setup_done).setText(
-            if (row != null && WebHome.choice(this, row) == true) R.string.post_login_open_home
+            if (homeRow != null && WebHome.choice(this, homeRow) == true) R.string.post_login_open_home
             else R.string.post_login_setup_done
         )
         renderSetupStepper(presentation)
@@ -1181,9 +1180,12 @@ class PostLoginSetupActivity : BaseActivity() {
         PostLoginSetupPresentation.Body.AMBIGUOUS -> R.string.post_login_ambiguous_body
     }
 
+    private fun choseAppOnly(): Boolean =
+        accountCreationId?.let { SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, it) } == true
+
     private fun readySummary(): String {
         val limits = mutableListOf<String>()
-        if (!android.content.ContentResolver.getMasterSyncAutomatically()) {
+        if (!choseAppOnly() && !android.content.ContentResolver.getMasterSyncAutomatically()) {
             limits += getString(R.string.post_login_setup_limit_master_sync)
         }
         // A type kept in SilentSuite needs no Android access, so its missing access is no limit.

@@ -277,9 +277,10 @@ internal class SystemSyncPolicy(
 
     private fun switched(row: Row, type: Type, mode: Mode): Boolean = when {
         !mode.allowsAndroid -> targets(row, type).all { it.syncableValue() == 0 && !it.automatic() }
+        primary(row, type)?.let { it.syncable() && it.automatic() } == true -> true
         // Tasks waits for work of the other Tasks providers before its own switch is set.
-        type == Type.TASKS -> true
-        else -> primary(row, type)?.let { it.syncable() && it.automatic() } == true
+        else -> type == Type.TASKS && (active[RunKey(row, type)]?.isNotEmpty() == true ||
+            targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */

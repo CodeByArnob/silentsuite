@@ -86,19 +86,24 @@ class WebSignInBundleRuntimeTest {
             }
             assertEquals("\"object:true:true\"", probe)
 
-            val initial = awaitLanguage(scenario) { it.startsWith("\"android-web-language:") }
-            val original = AppCompatDelegate.getApplicationLocales()
-            try {
-                scenario.onActivity { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("de")) }
+            awaitLanguage(scenario) { it.startsWith("\"android-web-language:") }
+        }
+        val original = AppCompatDelegate.getApplicationLocales()
+        // The language only changes from a live screen; the next launch reads it.
+        fun choose(locales: LocaleListCompat) = ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
+            scenario.onActivity { AppCompatDelegate.setApplicationLocales(locales) }
+        }
+        try {
+            choose(LocaleListCompat.forLanguageTags("de"))
+            ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
                 awaitLanguage(scenario) { it == "\"android-web-language:de\"" }
-            } finally {
-                scenario.onActivity { AppCompatDelegate.setApplicationLocales(original) }
-                awaitLanguage(scenario) { it == initial }
             }
+        } finally {
+            choose(original)
         }
     }
 
-    /** The served document's language comment. A language change recreates the screen, so every read takes its current view. */
+    /** The served document's language comment. */
     private fun awaitLanguage(scenario: ActivityScenario<WebSignInActivity>, expected: (String) -> Boolean): String {
         val deadline = System.currentTimeMillis() + 30_000
         var language = ""
@@ -106,12 +111,11 @@ class WebSignInBundleRuntimeTest {
             val answered = CountDownLatch(1)
             var answer = ""
             scenario.onActivity { activity ->
-                val view = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? WebView
-                view?.evaluateJavascript(
+                val frame = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup
+                (frame?.getChildAt(0) as? WebView)?.evaluateJavascript(
                     "(Array.from(document.childNodes).find(n => n.nodeType === 8 && n.data.startsWith('android-web-language:')) || {}).data"
                 ) { answer = it; answered.countDown() }
             }
-            // A view replaced meanwhile never answers.
             if (answered.await(2, TimeUnit.SECONDS)) language = answer
             if (expected(language)) return language
             Thread.sleep(200)

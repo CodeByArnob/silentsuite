@@ -465,7 +465,8 @@ class WebAppActivity : BaseActivity() {
                 val url = view.url
                 val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
                 if (isSetup) {
-                    endSetup(SetupOutcome.CANCELLED)
+                    // Each setup screen is a history entry; Back on the first one cancels.
+                    if (view.canGoBack()) view.goBack() else endSetup(SetupOutcome.CANCELLED)
                 } else if (upgrading) {
                     openNativeDashboard(row, leaveWeb = true)
                 } else if (view.canGoBack()) {

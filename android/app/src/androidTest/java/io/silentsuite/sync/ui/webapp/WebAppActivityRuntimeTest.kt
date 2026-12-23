@@ -1442,7 +1442,8 @@ class WebAppActivityRuntimeTest {
 
             onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).perform(click())
             val second = setupPage(f)
-            onMain { second.onBackPressedDispatcher.onBackPressed() }
+            // What Back does when it cannot leave the app; leaving it would end this scenario's foreground.
+            onMain { second.endSetup(WebAppActivity.SetupOutcome.CANCELLED) }
             assertSetupDialog(failed = false)
             assertNothingConfigured(f)
             assertEquals(2, f.monitor.hits)

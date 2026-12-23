@@ -1,42 +1,42 @@
 {
-  "version": "0.5.27-beta",
+  "version": "0.6.0-beta",
   "en": {
     "changes": [
-      "Where the server and your session support it, the app renews an expired session instead of asking you to sign in again.",
-      "Changes to an existing event made offline are kept and sent when you reconnect.",
-      "The app opens with fewer server requests and catches up your calendars when you return to the tab.",
-      "Exported contacts now import into Apple Contacts."
+      "Set up two-factor authentication under Settings › Security, if your server offers it.",
+      "If you cancelled and your plan is still running, you can keep it under Settings › Subscription.",
+      "If “Keep me signed in” is off, the app asks before you close a tab with changes that have not synced.",
+      "After a reload, hidden task lists, address books and notebooks stay hidden, and your default ones are kept."
     ],
     "experimental": [
-      { "text": "Keep an encrypted offline copy on this device.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Create calendar views for 1 to 31 days, with only the calendars you choose.", "href": "/settings/experimental" },
-      { "text": "In Notes, choose which notebooks the list shows and pick the notebook for a new note.", "href": "/settings/experimental#enable-notes" }
+      { "text": "With an encrypted offline copy, add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
+      { "text": "In Notes, your cursor stays with its text when a newer version syncs in. If a notebook becomes read-only, you can save unsaved text as a copy.", "href": "/settings/experimental#enable-notes" },
+      { "text": "Find External sharing in its own tab under Settings › Sharing. The server can read what you share there.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "it": {
     "changes": [
-      "Se il server e la sessione lo supportano, l’app rinnova una sessione scaduta invece di chiederti di accedere di nuovo.",
-      "Le modifiche offline a un evento esistente vengono conservate e inviate quando torni online.",
-      "L’app si apre con meno richieste al server e aggiorna i calendari quando torni alla scheda.",
-      "I contatti esportati ora si importano in Contatti di Apple."
+      "Attiva l’autenticazione a due fattori in Impostazioni › Sicurezza, se il tuo server la offre.",
+      "Se hai annullato ma il piano è ancora attivo, puoi mantenerlo in Impostazioni › Subscription.",
+      "Se non hai scelto di restare connesso, l’app chiede conferma prima di chiudere una scheda con modifiche non ancora sincronizzate.",
+      "Dopo un ricaricamento, gli elenchi di attività, le rubriche e i blocchi appunti nascosti restano nascosti e quelli predefiniti non cambiano."
     ],
     "experimental": [
-      { "text": "Conserva una copia offline cifrata su questo dispositivo.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Crea viste del calendario da 1 a 31 giorni, solo con i calendari che scegli.", "href": "/settings/experimental" },
-      { "text": "In Note, scegli quali blocchi appunti mostra l’elenco e in quale creare una nuova nota.", "href": "/settings/experimental#enable-notes" }
+      { "text": "Con una copia offline cifrata puoi aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
+      { "text": "In Note, il cursore resta al suo posto nel testo quando arriva una versione più recente. Se un blocco appunti diventa di sola lettura, puoi salvare il testo non salvato come copia.", "href": "/settings/experimental#enable-notes" },
+      { "text": "La condivisione esterna ora ha una sua scheda in Impostazioni › Condivisione. Il server può leggere ciò che condividi lì.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "de": {
     "changes": [
-      "Wenn Server und Sitzung es unterstützen, erneuert die App eine abgelaufene Sitzung, statt dich erneut anmelden zu lassen.",
-      "Offline geänderte bestehende Termine bleiben erhalten und werden gesendet, sobald du wieder online bist.",
-      "Die App öffnet mit weniger Serveranfragen und holt deine Kalender nach, wenn du zum Tab zurückkehrst.",
-      "Exportierte Kontakte lassen sich jetzt in Apple Kontakte importieren."
+      "Richte die Zwei-Faktor-Authentifizierung unter Einstellungen › Sicherheit ein, wenn dein Server sie anbietet.",
+      "Wenn du gekündigt hast und dein Tarif noch läuft, kannst du ihn unter Einstellungen › Subscription behalten.",
+      "Wenn du nicht angemeldet bleibst, fragt die App nach, bevor du einen Tab mit nicht synchronisierten Änderungen schließt.",
+      "Nach dem Neuladen bleiben ausgeblendete Aufgabenlisten, Adressbücher und Notizbücher ausgeblendet und deine Standardlisten erhalten."
     ],
     "experimental": [
-      { "text": "Behalte eine verschlüsselte Offline-Kopie auf diesem Gerät.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Erstelle Kalenderansichten für 1 bis 31 Tage, nur mit den Kalendern deiner Wahl.", "href": "/settings/experimental" },
-      { "text": "Wähle in Notizen, welche Notizbücher die Liste zeigt und in welchem eine neue Notiz entsteht.", "href": "/settings/experimental#enable-notes" }
+      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du Termine ohne Verbindung anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
+      { "text": "In Notizen bleibt dein Cursor an seiner Textstelle, wenn eine neuere Version ankommt. Wird ein Notizbuch schreibgeschützt, kannst du ungespeicherten Text als Kopie speichern.", "href": "/settings/experimental#enable-notes" },
+      { "text": "Externe Freigaben haben jetzt einen eigenen Tab unter Einstellungen › Freigaben. Was du dort teilst, kann der Server lesen.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   }
 }

@@ -1,0 +1,3 @@
+New hosted sign-ins now go through the web app and open a new home. First, choose between your phone's calendar and contacts apps and SilentSuite itself. If you update, your sync settings stay the same. Self-hosted servers keep the classic app.
+
+When Android stops a sync partway, SilentSuite no longer shows an error. The next sync picks up where it left off. Debug info now lists the last sync results. It still leaves out account names and server addresses.

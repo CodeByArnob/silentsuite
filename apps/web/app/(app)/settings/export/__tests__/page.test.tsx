@@ -17,6 +17,9 @@ import { ORIGINAL_STATES, contrast, hexRgb, resolveTokens, tokenRgb } from '@/ap
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
 
+// Loaded here, before any test stubs URL.
+const realToasts = await vi.importActual<typeof import('@/app/stores/use-toast-store')>('@/app/stores/use-toast-store')
+
 // Mutable mock data so individual tests can configure collections + items.
 // `vi.hoisted` runs before the module mocks below are evaluated, which is
 // required because `vi.mock` factories are hoisted above the imports.
@@ -1313,6 +1316,33 @@ describe('ExportPage Notes export', () => {
       "1 note couldn't be read on this device and was left out of the export.",
       { stay: true },
     )
+  })
+
+  it('shows both ZIP warnings while two warnings that stay are already open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // The real stack, so what the cap does with the two warnings of one export is seen.
+    vi.mocked(showWarningToast).mockImplementation(realToasts.showWarningToast)
+    try {
+      realToasts.showWarningToast('First open warning', { stay: true })
+      realToasts.showWarningToast('Second open warning', { stay: true })
+      vi.mocked(serializeCalendarEvent).mockImplementationOnce(() => {
+        throw new Error('cannot serialize')
+      })
+      addNotebook('nb1', 'Work')
+      addNote('bad', 'nb1', noteItem(new Error('decrypt'), { name: 'Bad' }))
+      render(<ExportPage />)
+
+      fireEvent.click(button(/Export All Data/))
+      await vi.waitFor(() => expect(showWarningToast).toHaveBeenCalledTimes(2))
+      expect(realToasts.useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
+        'Second open warning',
+        "1 note couldn't be read on this device and was left out of the export.",
+        expect.stringContaining("skipped because they couldn't be serialized"),
+      ])
+    } finally {
+      vi.mocked(showWarningToast).mockReset()
+      realToasts.clearToasts()
+    }
   })
 
   it('disables and refuses Notes and the ZIP while Notes failed to load, when there is a notebook', () => {

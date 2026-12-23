@@ -519,8 +519,10 @@ export default function ExportPage() {
       // since signed out is downloaded.
       if (!isCurrentAccountEpoch(accountEpoch)) return
       downloadFile(blob, 'silentsuite-export.zip', 'application/zip')
-      reportSkipped('item', eventsResult.skipped + tasksResult.skipped + contactsResult.skipped)
+      // The warning that stays goes up first: raised second, with two such warnings already open, it
+      // would push the other one off the stack before that one is drawn.
       reportUnreadableNotes(unreadableNotes)
+      reportSkipped('item', eventsResult.skipped + tasksResult.skipped + contactsResult.skipped)
     } catch (err) {
       if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
       if (includeNotes) reportNotesFailure('ZIP build', err)

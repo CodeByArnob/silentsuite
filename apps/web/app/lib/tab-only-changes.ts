@@ -3,7 +3,7 @@
 /**
  * With "Keep me signed in on this device" off, the session lives only in this tab, and the changes
  * waiting in the offline queue are deleted once the tab is closed and the app is opened again. While
- * such a change waits, closing the tab asks first, and the screen says it is kept in this tab only.
+ * such a change waits, closing the tab asks first, and the screen asks to keep the tab open.
  * Both read memory only, so the leave listener can answer at once. In a browser only: not in the
  * Android, iOS or desktop apps.
  */
@@ -25,7 +25,7 @@ interface QueueCountStore {
 
 const isTabOnly = () => !isAndroidBundle && !isDesktopBundle && getSessionScope() === 'tab'
 
-/** Whether what this tab keeps for later is kept in this tab only. */
+/** Whether closing this tab can lose what it keeps to send later. */
 export function useTabOnlySession(): boolean {
   return useSyncExternalStore(subscribeSessionScope, isTabOnly, () => false)
 }

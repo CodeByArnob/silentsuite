@@ -485,9 +485,9 @@ describe('Notes announcements', () => {
     }
 
     it.each([
-      [false, 'Saved in this tab only. Keep it open until you are back online.'],
-      [true, 'Saved in this tab only. Keep it open until this syncs.'],
-    ] as const)('says it is in this tab only when the device is not remembered (online %s)', async (online, text) => {
+      [false, 'Not synced yet. Keep this tab open until you are back online.'],
+      [true, 'Not synced yet. Keep this tab open until this syncs.'],
+    ] as const)('asks to keep the tab open when the device is not remembered (online %s)', async (online, text) => {
       storeMock.syncState.isOnline = online
       setSessionScope('tab')
       const state = await queueAnEdit()
@@ -502,9 +502,9 @@ describe('Notes announcements', () => {
     })
 
     it.each([
-      ['tab', 'Edits to an open note are saved encrypted in this tab only'],
+      ['tab', 'Keep the tab open until then: they can be lost if you close it.'],
       ['device', 'Edits to an open note are saved encrypted on this device'],
-    ] as const)('says in the offline notice where edits are kept (scope %s)', async (scope, words) => {
+    ] as const)('words the offline notice for where the edits are (scope %s)', async (scope, words) => {
       storeMock.syncState.isOnline = false
       setSessionScope(scope)
       loaded([note('n1', { title: 'Original' })])
@@ -517,7 +517,7 @@ describe('Notes announcements', () => {
       setSessionScope('device')
       const state = await queueAnEdit()
       act(() => setSessionScope('tab'))
-      expect(state.textContent).toBe('Saved in this tab only. Keep it open until you are back online.')
+      expect(state.textContent).toBe('Not synced yet. Keep this tab open until you are back online.')
     })
   })
 

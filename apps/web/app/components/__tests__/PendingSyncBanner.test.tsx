@@ -80,10 +80,10 @@ describe('PendingSyncBanner', () => {
   describe('where the waiting changes are kept', () => {
     afterEach(() => act(() => setSessionScope(null)))
 
-    it('says they are in this tab only when the device is not remembered', () => {
+    it('asks to keep the tab open when the device is not remembered', () => {
       setSessionScope('tab')
       renderWithIntl(<PendingSyncBanner />)
-      expect(screen.getByText(/kept in this tab only/)).toBeInTheDocument()
+      expect(screen.getByText(/keep this tab open/)).toBeInTheDocument()
     })
 
     // Without a space on each side of the dot, the last word of the count and the first of the new words
@@ -91,13 +91,13 @@ describe('PendingSyncBanner', () => {
     it('leaves a place to wrap on both sides of the dot before those words', () => {
       setSessionScope('tab')
       renderWithIntl(<PendingSyncBanner />)
-      expect(screen.getByText(/kept in this tab only/).parentElement?.textContent).toContain(' · kept in this tab only')
+      expect(screen.getByText(/keep this tab open/).parentElement?.textContent).toContain(' · keep this tab open')
     })
 
     it.each(['device', null] as const)('does not say so when the scope is %s', (scope) => {
       setSessionScope(scope)
       renderWithIntl(<PendingSyncBanner />)
-      expect(screen.queryByText(/this tab only/)).toBeNull()
+      expect(screen.queryByText(/this tab/)).toBeNull()
     })
 
     it('says so above held changes when nothing else waits', async () => {
@@ -107,9 +107,9 @@ describe('PendingSyncBanner', () => {
       try {
         setSessionScope('tab')
         renderWithIntl(<PendingSyncBanner />)
-        expect(await screen.findByText('These changes are kept in this tab only.')).toBeInTheDocument()
+        expect(await screen.findByText('These changes can be lost if you close this tab.')).toBeInTheDocument()
         act(() => setSessionScope('device'))
-        expect(screen.queryByText(/this tab only/)).toBeNull()
+        expect(screen.queryByText(/this tab/)).toBeNull()
       } finally {
         syncState.pendingQueueCount = 2
         syncState.failedQueueCount = 1
@@ -120,9 +120,9 @@ describe('PendingSyncBanner', () => {
     it('follows the scope while the banner is open', () => {
       renderWithIntl(<PendingSyncBanner />)
       act(() => setSessionScope('tab'))
-      expect(screen.getByText(/kept in this tab only/)).toBeInTheDocument()
+      expect(screen.getByText(/keep this tab open/)).toBeInTheDocument()
       act(() => setSessionScope('device'))
-      expect(screen.queryByText(/this tab only/)).toBeNull()
+      expect(screen.queryByText(/this tab/)).toBeNull()
     })
   })
 })

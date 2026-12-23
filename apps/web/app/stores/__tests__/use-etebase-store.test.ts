@@ -1049,7 +1049,7 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     await useEtebaseStore.getState().initialize()
 
     expect(dataCacheMock.ensureFingerprint).toHaveBeenCalledWith('fingerprint', expect.any(Number))
-    expect(dataCacheMock.ensureEncryptedEnvelope).toHaveBeenCalledWith(expect.any(Number))
+    expect(dataCacheMock.ensureEncryptedEnvelope).toHaveBeenCalledWith(expect.any(Number), 'fingerprint')
     expect(dataCacheMock.ensureFingerprint.mock.invocationCallOrder[0]).toBeLessThan(dataCacheMock.ensureEncryptedEnvelope.mock.invocationCallOrder[0]!)
   })
 

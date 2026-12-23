@@ -14,6 +14,7 @@ import {
   putMeta, ensureFingerprint, CACHE_SCHEMA_VERSION, openQueuePayload,
   getItemsByType,
 } from '@/app/lib/data-cache'
+import * as dataCache from '@/app/lib/data-cache'
 import * as generation from '@/app/lib/offline-generation'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, changeAccountWhenQueuePutRuns, queueGuard, resetRealOfflineQueue } from './offline-queue-store-test-utils'
@@ -1735,7 +1736,10 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     it('replays the latest encrypted task after a display cache schema reset', async () => {
       const { task, serverTexts } = await existingTask()
       fault = 'offline-before-apply'
+      const keyReady = vi.spyOn(dataCache, 'ensureEncryptedEnvelope')
       expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local revision' })).toBe('queued')
+      // Only this account's key may seal it.
+      expect(keyReady.mock.calls).toEqual([[getAccountEpoch(), TEST_FINGERPRINT]])
       await useTaskStore.getState().toggleComplete(task.id)
       expect(JSON.stringify(await getAll())).not.toContain('Local revision')
       await putMeta({ accountFingerprint: TEST_FINGERPRINT, cacheSchemaVersion: CACHE_SCHEMA_VERSION - 1, lastInvalidatedAt: null })

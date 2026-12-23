@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay } from '@/app/lib/offline-queue'
+import * as dataCache from '@/app/lib/data-cache'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import * as core from '@silentsuite/core'
@@ -28,6 +29,7 @@ import { useContactListStore } from '../use-contact-list-store'
 import { useAuthStore } from '../use-auth-store'
 import {
   EtebaseRequest,
+  FINGERPRINT,
   ReferenceServer,
   deleteDatabase,
   installContactAccount,
@@ -172,9 +174,12 @@ describe('#744 the contact store saves through the captured record base', () => 
   it('#744 seals an own offline favorite and its descendant in custody, never plaintext', async () => {
     const { item } = await shownSavedContact()
     server.offline = true
+    const keyReady = vi.spyOn(dataCache, 'ensureEncryptedEnvelope')
 
     await useContactStore.getState().setContactFavorite(item.uid, true)
     const first = await readAllRecords('silentsuite-offline-queue', 'mutations')
+    // Only this account's key may seal it.
+    expect(keyReady.mock.calls).toEqual([[getAccountEpoch(), FINGERPRINT]])
 
     // 744 wired boundary
     expect(first.map((record) => [record.type, record.rev, Boolean(record.sealed)])).toEqual([['sealed-update', 1, true]])

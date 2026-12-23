@@ -302,7 +302,7 @@
     <string name="login_sign_in_and_connect">Anmelden und Synchronisierung einrichten</string>
     <string name="login_signup">Registrieren</string>
     <string name="account_choice_title">Kalender, Kontakte, Aufgaben und Notizen</string>
-    <string name="account_choice_privacy">Ende-zu-Ende-verschlüsselt. Deine Schlüssel bleiben auf diesem Gerät.</string>
+    <string name="account_choice_privacy">Die Synchronisierung ist Ende-zu-Ende-verschlüsselt. Deine Schlüssel bleiben auf diesem Gerät.</string>
     <string name="account_choice_sign_in">Anmelden</string>
     <string name="account_choice_native">Eigener Server oder klassische App</string>
     <string name="login_existing_account_heading">Bestehendes Konto</string>

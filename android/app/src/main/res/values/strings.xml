@@ -345,7 +345,7 @@
     <string name="login_sign_in_and_connect">Sign in and set up sync</string>
     <string name="login_signup">Sign up</string>
     <string name="account_choice_title">Calendar, contacts, tasks and notes</string>
-    <string name="account_choice_privacy">End-to-end encrypted. Your keys stay on this device.</string>
+    <string name="account_choice_privacy">Sync is end-to-end encrypted. Your keys stay on this device.</string>
     <string name="account_choice_sign_in">Sign in</string>
     <string name="account_choice_native">Own server or classic app</string>
     <string name="login_existing_account_heading">Existing account</string>

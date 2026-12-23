@@ -1602,11 +1602,11 @@
     "info": {
       "calendar": {
         "lead": "Sincronizzato con il calendario del telefono",
-        "detail": "I tuoi eventi SilentSuite compaiono nell’app calendario che usi già. Lì puoi vederli, aggiungerli, modificarli ed eliminarli."
+        "detail": "I tuoi eventi SilentSuite compaiono nell’app calendario che usi già. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso al calendario possono leggerli."
       },
       "contacts": {
         "lead": "Sincronizzati con i contatti del telefono",
-        "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli."
+        "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso ai contatti possono leggerli."
       },
       "tasks": {
         "lead": "Restano in SilentSuite",

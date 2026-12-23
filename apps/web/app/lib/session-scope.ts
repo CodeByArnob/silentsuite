@@ -238,6 +238,34 @@ export function removeTabSession(): void {
   }
 }
 
+/**
+ * Taken before a sign-in puts `session` in this tab, which names no account yet. If Billing never says whose it
+ * is, the returned function drops it: the tab goes back to its own session and saved names when they belong to
+ * `shown`, the account the page still shows, and otherwise has none until an unlock or a sign-in.
+ */
+export function rememberTabPlace(session: string): (shown: string | undefined) => void {
+  const scope = sessionScope
+  const owner = preferenceOwner()
+  const record = readTabRecord()
+  return (shown) => {
+    // Billing confirmed the session, or something else has settled the scope or saved another one since.
+    const found = readTabRecord()
+    if (sessionScope !== 'tab' || (found && (found.owner !== null || found.session !== session))) return
+    removeTabSession()
+    if (owner !== shown) {
+      setSessionScope(null)
+      return
+    }
+    try {
+      if (scope === 'tab' && record) writeTabSession(record.session, owner, record.identity ?? null, record.generation)
+    } catch {
+      // Without its session the tab reads no saved names, and the unlock banner asks for the password.
+    }
+    setSessionScope(scope, owner)
+    if (scope === 'tab') rereadScopedStores()
+  }
+}
+
 /** Remove this tab's session copy and decrypted names (not this tab's account any more). */
 export function removeTabMaterial(): void {
   removeTabSession()
@@ -371,7 +399,7 @@ function savedOwner(raw: string): string | null {
 let ownedPreferencesHeld = false
 
 /**
- * Held before the scope moves to another account than the one shown; every account reset lets go.
+ * Held before the scope moves to another account than the one shown; an account reset that completes lets go.
  * Returns whether they were held before.
  */
 export function holdOwnedPreferences(held: boolean): boolean {

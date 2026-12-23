@@ -332,9 +332,9 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     })
   })
 
-  it('reads the second account\'s saved names only once the first one\'s are cleared', async () => {
-    // What a sign-in to the second account in another tab saves. It is made first and put back below:
-    // two pages at once would share the modules that a reset imports.
+  /** Account A signed in to this tab, with what a sign-in to the second account in another tab saved. */
+  async function besideChoicesOfB() {
+    // The second account's are made first: two pages at once would share the modules that a reset imports.
     billingAnswers('B', true)
     const other = await loadPage()
     await other.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
@@ -346,6 +346,36 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
 
     const page = await signInAndChoose(kind, false)
     localStorage.setItem(KEYS[kind], savedByB)
+    return { page, savedByB }
+  }
+
+  it('reads nothing of the second account while a store that does not load stops the change', async () => {
+    const { page, savedByB } = await besideChoicesOfB()
+    billingAnswers('B', true)
+    vi.doMock('../use-sync-store', () => { throw new Error('synthetic chunk load failure') })
+    await expect(import('../use-sync-store')).rejects.toThrow()
+    expect(await page.auth.getState().refreshSession()).toBe(false)
+    vi.doUnmock('../use-sync-store')
+    expect([page.auth.getState().user?.id, page.scope.getDeviceOwner()]).toEqual([USERS.A.id, USERS.B.id])
+    expect(page[kind].names()).not.toContain('Account')
+    page[kind].fromServer('A')
+    expect(localStorage.getItem(KEYS[kind])).toBe(savedByB)
+  })
+
+  it.each(CHECKS)('%s removes what another account left in this tab only', async (action) => {
+    const page = await signInAndChoose(kind, false)
+    const left = sessionStorage.getItem(KEYS[kind])!
+    billingAnswers('B', false)
+    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, false)
+    // As a sign-up leaves it, which removes no saved copy.
+    sessionStorage.setItem(KEYS[kind], left)
+    expect(await page.auth.getState()[action]()).toBe(checked(action))
+    expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+    expect(savedCopies(kind)).toEqual([])
+  })
+
+  it('reads the second account\'s saved names only once the first one\'s are cleared', async () => {
+    const { page } = await besideChoicesOfB()
     const runs = onceTheScopeIsB(page, () => {})
     billingAnswers('B', true)
     expect(await page.auth.getState().refreshSession()).toBe(true)
@@ -516,21 +546,96 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(page[kind].choices()).toEqual(CHOSEN)
   })
 
-  it.each(Object.keys(signInPages) as (keyof typeof signInPages)[])('leaves the choices of the account that never logged out when another sign-in fails after its password, %s', async (state) => {
-    const page = await signInPages[state](await signInAndChoose(kind, true))
-    const before = page.auth.getState().user
+  it.each(['a full browser storage', 'the offline queue'])('keeps the choices when a sign-in on a page still signed in stops at %s', async (cause) => {
+    const page = await signInAndChoose(kind, true)
+    const saved = localStorage.getItem(KEYS[kind])
+    const refused = () => { throw new DOMException('synthetic: refused', 'QuotaExceededError') }
+    const { usePreferencesStore: preferences } = await import('../use-preferences-store')
+    const failing = cause === 'the offline queue'
+      ? vi.spyOn(await import('@/app/lib/offline-queue'), 'clearAll').mockImplementationOnce(refused)
+      : vi.spyOn(preferences.getState(), 'resetSyncedPreferences').mockImplementationOnce(refused)
+    await page.auth.getState().login(USERS.A.email, 'synthetic-password', undefined, true)
+    expect(failing).toHaveBeenCalledTimes(1)
+    expect(page.auth.getState()).toMatchObject({ user: { id: USERS.A.id }, isLoading: false, error: expect.any(String) })
+    // Back in the app the server's lists arrive, which know no choices.
+    page[kind].fromServer('A')
+    expect(localStorage.getItem(KEYS[kind])).toBe(saved)
+    expect(await page.auth.getState().refreshSession()).toBe(true)
+    page[kind].fromServer('A')
+    expect(page[kind].choices()).toEqual(CHOSEN)
+    page[kind].makeDefault('A-1')
+    expect(localStorage.getItem(KEYS[kind])).not.toBe(saved)
+  })
+
+  /** Where a sign-in can stop once its password was accepted, before Billing says whose session it is. */
+  const STOPS = ['the link proof', 'an unreadable answer from Billing'] as const
+  /** Account B's sign-in stops there. Returns the session the tab reads afterwards. */
+  async function signInOfBStops(page: Page, stop: typeof STOPS[number]) {
+    const { etebaseLogIn, issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+    const { secureGet } = await import('@/app/lib/secure-storage')
+    vi.mocked(etebaseLogIn).mockResolvedValueOnce({ authToken: 'synthetic-token', savedSession: 'SYNTHETIC-SESSION-B', accountFingerprint: null })
+    let inTab: string | null = null
+    vi.mocked(issueBillingLinkProof).mockImplementationOnce(async () => {
+      inTab = await secureGet('etebase_session')
+      if (stop === 'the link proof') throw new Error('synthetic: no answer')
+      return 'synthetic-link-proof-value-with-at-least-43-characters'
+    })
+    billing.mockImplementation(async () => new Response('not JSON'))
+    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
+    expect(inTab).toBe('SYNTHETIC-SESSION-B')
+    expect(page.auth.getState()).toMatchObject({ isLoading: false, error: expect.any(String) })
+    return secureGet('etebase_session')
+  }
+
+  describe.each(DEVICE_AND_TAB)('on a page still signed in on %s', (_name, rememberDevice) => {
+    it.each(STOPS)('another sign-in that stops at %s gives the session and the choices back', async (stop) => {
+      const page = await signInAndChoose(kind, rememberDevice)
+      const place = [page.scope.getSessionScope(), page.scope.getDeviceOwner()]
+      expect(await signInOfBStops(page, stop)).toBe('SYNTHETIC-SESSION-LOGIN')
+      expect([page.scope.getSessionScope(), page.scope.getDeviceOwner()]).toEqual(place)
+      page[kind].fromServer('A')
+      expect(page[kind].choices()).toEqual(CHOSEN)
+    })
+  })
+
+  it('keeps the session of another sign-in that fails once Billing confirmed it', async () => {
+    const page = await signInAndChoose(kind, true)
+    billingAnswers('B', true)
+    page.auth.subscribe(({ user, error }) => { if (user?.id === USERS.B.id && !error) throw new Error('synthetic: a listener') })
+    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
+    expect(page.auth.getState()).toMatchObject({ user: { id: USERS.B.id }, error: expect.any(String) })
+    expect([page.scope.getSessionScope(), page.scope.getDeviceOwner()]).toEqual(['device', USERS.B.id])
+  })
+
+  it('leaves a session that something else saved in the tab before the sign-in stopped', async () => {
+    const page = await signInAndChoose(kind, true)
+    const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+    const { secureGet, secureSet } = await import('@/app/lib/secure-storage')
+    vi.mocked(issueBillingLinkProof).mockImplementationOnce(async () => {
+      await secureSet('etebase_session', 'SYNTHETIC-SESSION-SIGN-UP')
+      throw new Error('synthetic: no answer')
+    })
+    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
+    expect(await secureGet('etebase_session')).toBe('SYNTHETIC-SESSION-SIGN-UP')
+  })
+
+  it('leaves no session on a page of another server when a sign-in stops, and an unlock reads the choices', async () => {
+    const page = await signInAndChoose(kind, true, CUSTOM_SERVER)
+    expect(await signInOfBStops(page, 'the link proof')).toBeNull()
+    await page.auth.getState().unlockEtebaseSession(USERS.A.email, 'synthetic-password', CUSTOM_SERVER)
+    page[kind].fromServer('A')
+    expect(page[kind].choices()).toEqual(CHOSEN)
+  })
+
+  it.each(STOPS)('leaves the choices of the account that never logged out when another sign-in stops at %s', async (stop) => {
+    const page = await signInPages['signed out by a Billing outage'](await signInAndChoose(kind, true))
     const saved = localStorage.getItem(KEYS[kind])
     expect(JSON.parse(saved!).owner).toBe(USERS.A.id)
-    const shown = page[kind].names()
     const seen = watchFor(page, kind, 'A')
-    const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
-    vi.mocked(issueBillingLinkProof).mockRejectedValueOnce(new Error('synthetic: no answer'))
-    await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, true)
-    expect(page.auth.getState().user).toBe(before)
-    expect(page.auth.getState().error).toBeTruthy()
-    // The accepted sign-in emptied the stores, and what arrives now is saved for nobody.
-    expect(page[kind].names()).not.toContain('Account A')
-    expect(seen).toEqual(before ? [shown] : [])
+    expect(await signInOfBStops(page, stop)).toBeNull()
+    // Nobody is signed in, and what arrives now is saved for nobody.
+    expect([page.auth.getState().user, page.scope.getSessionScope()]).toEqual([null, null])
+    expect(seen).toEqual([])
     page[kind].fromServer('B')
     page[kind].hide('B-1')
     expect(savedCopies(kind)).toEqual([saved])

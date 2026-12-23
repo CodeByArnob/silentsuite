@@ -23,9 +23,9 @@ class LoginMaterial3ContractTest {
         val loginActivity = manifest.substringAfter("android:name=\".ui.setup.LoginActivity\"")
             .substringBefore("</activity>")
 
-        assertTrue(loginActivity.contains("android:theme=\"@style/AppTheme.Material3\""))
+        assertTrue(loginActivity.contains("android:theme=\"@style/AppTheme.Material3.FirstRun\""))
         assertTrue(menu.contains("android:icon=\"@drawable/ic_help_light\""))
-        assertTrue(menu.contains("app:iconTint=\"@color/semantic_on_system_bar\""))
+        assertTrue(menu.contains("app:iconTint=\"@color/semantic_on_surface\""))
         assertTrue(choiceLayout.contains("android:id=\"@+id/account_choice_brand_mark\""))
         assertTrue(choiceLayout.contains("android:src=\"@drawable/ic_silentsuite_arrows\""))
         assertTrue(choiceLayout.contains("@style/TextAppearance.AppTheme.FirstRun.Title"))

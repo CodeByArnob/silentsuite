@@ -20,6 +20,9 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   const canWrite = useAuthStore(state => state.canWrite())
   const online = useSyncStore(state => state.isOnline)
   const [failure, setFailure] = useState<Failure | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  // Counts answered retries: it keys the alert, so a repeated failure is a new element and is announced again.
+  const [retries, setRetries] = useState(0)
 
   // In browsers the first notebook is made only when Notes opens with none. Once this page has shown a notebook,
   // the count dropping to zero (deleted on another device, or access ended) creates nothing, so open tabs cannot
@@ -47,14 +50,23 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   if (!failure) return null
   // Browsers name what failed; the Android app keeps its line.
   const message = isAndroidBundle ? 'setupFailed' : failure === 'list-failed' ? 'setupListFailed' : 'setupNotConfirmed'
+  const retry = () => {
+    if (retrying) return
+    // The Android app hides the line while the attempt runs. Browsers keep it and the button, so focus stays.
+    if (isAndroidBundle) setFailure(null)
+    else setRetrying(true)
+    void ensureFirstNotebook(fingerprint, true, firstNotebookName).then(result => {
+      setFailure(failureOf(result))
+      setRetrying(false)
+      setRetries(count => count + 1)
+    })
+  }
   return (
     <div>
-      <p role="alert">{t(message)}</p>
+      <p key={retries} role="alert">{t(message)}</p>
       <ReportFailureLink code="notebook_setup_failed" />
-      <button type="button" className="touch-target underline" onClick={() => {
-        setFailure(null)
-        void ensureFirstNotebook(fingerprint, true, firstNotebookName).then(result => setFailure(failureOf(result)))
-      }}>{t('retry')}</button>
+      <button type="button" className="touch-target underline aria-disabled:cursor-default aria-disabled:opacity-50"
+        aria-disabled={retrying || undefined} onClick={retry}>{t('retry')}</button>
     </div>
   )
 }

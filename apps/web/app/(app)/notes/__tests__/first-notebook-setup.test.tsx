@@ -181,6 +181,33 @@ describe('an account that cannot create its first notebook yet', () => {
     expect(calls.create).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the line and the focused Retry button while the attempt runs, and says a repeated failure again', async () => {
+    let answer: (uid: string | null) => void = () => {}
+    calls.create.mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => new Promise<string | null>((resolve) => { answer = resolve }))
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    const first = await screen.findByRole('alert')
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    expect(retry).not.toHaveAttribute('aria-disabled')
+    retry.focus()
+    act(() => retry.click())
+    await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('alert')).toBe(first)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry)
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    act(() => retry.click())
+    expect(calls.reconcile).toHaveBeenCalledTimes(2)
+    await act(async () => { answer(null) })
+    // A new element, so a screen reader announces the same sentence again.
+    await waitFor(() => expect(screen.getByRole('alert')).not.toBe(first))
+    expect(screen.getByRole('alert')).toHaveTextContent(first.textContent as string)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry)
+    expect(retry).toHaveFocus()
+    expect(retry).not.toHaveAttribute('aria-disabled')
+    expect(calls.create).toHaveBeenCalledTimes(2)
+  })
+
   const TRY_AGAIN: Record<AppLocale, RegExp> = { en: /try again/i, de: /erneut/i, it: /riprova/i }
   it.each(SUPPORTED_LOCALES.flatMap(locale => [[locale, 'listing'], [locale, 'create']] as const))(
     'names the cause in %s, with no generic try again, when the %s fails', async (locale, step) => {

@@ -962,6 +962,8 @@ export function MarkdownEditor({
           // Draw the caret and selection here rather than with the browser's own
           // caret, which sits above the placeholder text on an empty note.
           drawSelection(),
+          // Asks Grammarly to stay out of the note text.
+          EditorView.contentAttributes.of({ 'data-gramm': 'false', 'data-gramm_editor': 'false', 'data-enable-grammarly': 'false' }),
           search({ top: true }),
           highlightSelectionMatches(),
           capsLockShift,

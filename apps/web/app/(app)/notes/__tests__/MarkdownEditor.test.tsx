@@ -300,6 +300,25 @@ describe('MarkdownEditor', () => {
     expect(screen.getByRole('textbox', { name: 'Note body' })).toHaveAttribute('aria-readonly', 'false')
   })
 
+  it('asks Grammarly to stay out of the note text, also after read-only and back', () => {
+    const { container, rerender } = render(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" />)
+    const view = viewOf(container)
+    const expectAttributes = () => {
+      for (const name of ['data-gramm', 'data-gramm_editor', 'data-enable-grammarly']) {
+        expect(view.contentDOM).toHaveAttribute(name, 'false')
+      }
+    }
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'false')
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly={false} />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'true')
+    expectAttributes()
+  })
+
   it('continues a Markdown list when Enter is pressed at the end of an item', () => {
     const onChange = vi.fn()
     const { container } = render(<MarkdownEditor value="- item" onChange={onChange} ariaLabel="Note body" />)

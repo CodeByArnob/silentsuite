@@ -906,6 +906,12 @@ export interface HeldNoteRecordRef {
    * page writes that same text, the record stays held as not confirmed.
    */
   unconfirmed?: string
+  /**
+   * Set once this page's write found the queued text its own was typed on in the record: a digest of that
+   * queued text, and the record's own base, which the write kept. This page's later writes of text typed on
+   * that same queued text keep it too.
+   */
+  queued?: { digest: string; base: SealedNotePayload['base'] }
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -983,11 +989,14 @@ export async function writeHeldNoteRecord(
     base.content,
   ])
   assertGuard()
+  const revision = knownRevision(base.revision) ? base.revision : null
+  // Typed on the queued text an earlier write of this page found in the record: the record keeps its own base.
+  const queued = known?.queued
   const payload: SealedNotePayload = {
     v: 2,
     kind: 'note',
     body: { content: draft.content, meta: { name: String(meta.name), mtime: Number(meta.mtime) } },
-    base: { revision: knownRevision(base.revision) ? base.revision : null, digest },
+    base: revision === null && queued?.digest === digest ? queued.base : { revision, digest },
     prior: [],
     ...(copy ? { copy } : {}),
   }
@@ -1000,12 +1009,13 @@ export async function writeHeldNoteRecord(
   assertGuard()
   const stillUnconfirmed = known?.unconfirmed !== undefined && known.unconfirmed === unconfirmed
   const held: HeldTextReason = stillUnconfirmed ? 'base-changed' : reason
-  const mark = stillUnconfirmed ? { unconfirmed } : {}
+  const mark = { ...(stillUnconfirmed ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const seal = (text: string) => cacheSealQueuePayload(text, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const sealed = await seal(plaintext)
   assertGuard()
   if (!sealed) return known ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
@@ -1052,7 +1062,7 @@ export async function writeHeldNoteRecord(
       const nextHeld = current.held === 'target-missing' ? 'target-missing' : keep ? 'base-changed' : reason
       if (!await casStub(current.id, current.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}) }
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
     }
   }
   // This page knows no record, and the text was typed on queued text (no server revision): the
@@ -1060,8 +1070,10 @@ export async function writeHeldNoteRecord(
   // of this browser (openHeldNoteRecords) before this page's save went on as it. A record of the
   // note's own held text that opens to exactly that text, with no prepared copy, is updated in place
   // at the revision read, as a save replaces the queued text it was typed on, so the newer text is
-  // not left only in this page; a 'target-missing' mark stays. One that opens to any other text, or
-  // carries a copy, was stored by another tab: it is never replaced, and the insert below takes none.
+  // not left only in this page; a 'target-missing' mark stays. The record keeps its own base: the version
+  // the queued text was typed on, which a later save can prove, and which this page's base does not name.
+  // One that opens to any other text, or carries a copy, was stored by another tab: it is never replaced,
+  // and the insert below takes none.
   if (!known && base.digestOnly === undefined && base.revision === null) {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertGuard()
@@ -1073,9 +1085,16 @@ export async function writeHeldNoteRecord(
     if (typedOn?.v === 2 && !typedOn.copy && record && typeof record.rev === 'number'
       && normTitle(typedOn.body.meta.name) === normTitle(base.title) && typedOn.body.content === base.content) {
       const held = record.held === 'target-missing' ? 'target-missing' : reason
-      const updated = await casStub(record.id, record.rev, { sealed, held }, guard, { newNoteText: true })
+      const onRecordBase = JSON.stringify({ ...payload, base: typedOn.base })
+      const resealed = await seal(onRecordBase)
       assertGuard()
-      if (updated) return { id: record.id, rev: record.rev + 1, payload: written }
+      // Of the text sealed here, so this page's next write knows the record as its own. Taken before the write:
+      // nothing may run between it and the page knowing the record.
+      const holds = await heldRecordPayloadDigest(onRecordBase)
+      assertGuard()
+      const updated = resealed !== null && await casStub(record.id, record.rev, { sealed: resealed, held }, guard, { newNoteText: true })
+      assertGuard()
+      if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, queued: { digest, base: typedOn.base } }
     }
   }
   const inserted = await insertIfNoOutstanding(

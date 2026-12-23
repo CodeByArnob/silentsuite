@@ -745,6 +745,45 @@ describe('an editor save that runs across the replay holding its note as read-on
         expect(now.base).toEqual(payload.base)
       })
 
+      it('moves an editor that opened on the held text before the take-in onto that base too', async () => {
+        const { item, payload, refusedWith } = await closedOverReadOnly()
+        holdNoteDraft(item.uid, { draft: DRAFT, base: TYPED_ON, failed: refusedWith as any })
+        await settleNoteTextForCount()
+        const lineage: { base: any } = { base: getHeldNoteDraft(item.uid)!.base }
+        unregister.push(registerNoteEditor(item.uid, {
+          periodGen: () => 0,
+          isClean: () => true,
+          chainIdle: () => true,
+          base: () => lineage.base,
+          draft: () => DRAFT,
+          rebase: (from, to) => {
+            if (lineage.base !== from) return false
+            lineage.base = to
+            return true
+          },
+          flushAndWait: async () => {},
+        }))
+        expect(lineage.base).toEqual(TYPED_ON)
+        endClosingNoteSave(item.uid)
+        await takeInEnded(item.uid)
+
+        expect(lineage.base).toMatchObject({ revision: payload.base.revision, digestOnly: payload.base.digest })
+        expect(lineage.base).toEqual(getHeldNoteDraft(item.uid)?.base)
+      })
+
+      it('takes nothing from a record held because the note changed in a page that did not write it', async () => {
+        const { item } = await closedOverReadOnly()
+        await holdThenEnd(item.uid, 'changed')
+        const { record } = await recordNow()
+        expect(record.held).toBe('base-changed')
+        // Another tab, which holds no text of the note and knows no record of it.
+        resetNoteLifecycle()
+        await heldNoteRecordReadOnly(item.uid, { id: record.id })
+
+        expect(getHeldNoteDraft(item.uid)).toBeUndefined()
+        expect((await recordNow()).record).toEqual(record)
+      })
+
       it('keeps that base when the note is typed on again before the take-in', async () => {
         const typedAgain = 'Typed again before the take-in'
         const { item, payload, refusedWith } = await closedOverReadOnly()

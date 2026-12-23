@@ -548,7 +548,7 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       })
 
       it('stores text typed after a Retry of that record in it too, never taking it for another tab\'s', async () => {
-        const { collection, item, record } = await convertedElsewhere()
+        const { collection, item, record, converted } = await convertedElsewhere()
         await typedInThisTab(item, collection)
         const [stored] = await getAll(queueGuard())
         await retryHeld(item.uid)
@@ -563,6 +563,11 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
         expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual([record.id])
         expect((await recordPayload(item.uid)).body.content).toBe(`${LATER_BODY} again`)
         expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(false)
+        // The write after that one keeps the converted edit's base too.
+        await typedInThisTab(item, collection, `${LATER_BODY} once more`)
+        const now = await recordPayload(item.uid)
+        expect(now.body.content).toBe(`${LATER_BODY} once more`)
+        expect(now.base).toEqual(converted.base)
       })
 
       it('never replaces a record that holds another tab\'s text: the text stays only in this page', async () => {

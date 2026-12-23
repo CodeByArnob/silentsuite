@@ -1577,8 +1577,6 @@
     "notesDetail": "Notizen bleiben in SilentSuite. Sie sind experimentell: Aktiviere sie in den Einstellungen.",
     "savingTitle": "Neues hinzufügen",
     "savingDetail": "Speichere in deinen anderen Apps im SilentSuite-Konto.",
-    "accessTitle": "Zugriff erlauben",
-    "accessDetail": "Erlaube ihn, wenn Android fragt. Andere Apps mit diesem Zugriff können dieselben Daten lesen.",
     "footer": "Du kannst das später in den Einstellungen ändern.",
     "failed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
     "back": "Zurück",

@@ -52,7 +52,7 @@ describe('Android first-open sync choice', () => {
   const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   const title = () => screen.getByRole('heading').textContent
 
-  it('preselects the recommended setup and saves it after two short screens', async () => {
+  it('preselects the recommended setup and saves it after one short tip', async () => {
     const bridge = install(true)
     renderSetup()
     expect(title()).toBe('Welcome to SilentSuite')
@@ -60,9 +60,6 @@ describe('Android first-open sync choice', () => {
     expect(screen.getByRole('radio', { name: 'Use your usual apps' })).toBeChecked()
     next()
     expect(title()).toBe('Adding something new')
-    next()
-    expect(title()).toBe('Allow access')
-    expect(screen.getByText(/can read the same data/)).toBeTruthy()
     expect(bridge.commands).toHaveLength(0)
     next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
@@ -97,8 +94,7 @@ describe('Android first-open sync choice', () => {
     expect(title()).toBe('Notes')
     expect(screen.queryByRole('radio')).toBeNull()
     next()
-    next()
-    expect(title()).toBe('Allow access')
+    expect(title()).toBe('Adding something new')
     next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
     expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'webOnly', tasks: 'androidOnly' })
@@ -143,7 +139,6 @@ describe('Android first-open sync choice', () => {
   it('stays on the page with a retry message when Android refuses or is absent', async () => {
     install(false)
     renderSetup()
-    next()
     next()
     next()
     expect((await screen.findByRole('alert')).textContent).toBe('Could not save. Try again.')

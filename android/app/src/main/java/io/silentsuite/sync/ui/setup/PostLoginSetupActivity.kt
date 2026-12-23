@@ -945,6 +945,8 @@ class PostLoginSetupActivity : BaseActivity() {
             ),
         ).forEach { (integration, viewId, outcome) ->
             val row = findViewById<TextView>(viewId)
+            // A type kept in SilentSuite needs no access and does not reach an Android app.
+            row.visibility = visible(integration in permissions)
             val access = integrationAccessFor(permissions[integration])
             if (access == null) {
                 row.setText(outcome)

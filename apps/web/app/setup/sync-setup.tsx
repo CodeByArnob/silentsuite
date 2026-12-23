@@ -2,23 +2,23 @@
 
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CalendarDays, CheckSquare, CircleUserRound, ShieldCheck, SlidersHorizontal, StickyNote, Users, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, CalendarDays, CheckSquare, CircleUserRound, SlidersHorizontal, StickyNote, Users, type LucideIcon } from 'lucide-react'
 import { connectAndroidSettings, integrationTypes, type AndroidSettingsArgs, type SetupMode } from '@/app/lib/android-settings-channel'
 
 type Modes = AndroidSettingsArgs['saveSetupModes']
 type Type = keyof Modes
-type Step = 'welcome' | Type | 'notes' | 'saving' | 'access'
+type Step = 'welcome' | Type | 'notes' | 'saving'
 type Progress = { step: number; custom: boolean; modes: Modes }
 
 const recommended: Modes = { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' }
 const icons: Record<Exclude<Step, 'welcome'>, LucideIcon> = {
-  contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, saving: CircleUserRound, access: ShieldCheck,
+  contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, saving: CircleUserRound,
 }
 const muted = 'leading-6 text-[rgb(var(--muted))]'
 
 function stepsFor(custom: boolean, modes: Modes): Step[] {
   const inApps = !custom || integrationTypes.some(type => modes[type] === 'androidOnly')
-  return ['welcome', ...(custom ? ['contacts', 'calendar', 'tasks', 'notes'] as const : []), ...(inApps ? ['saving', 'access'] as const : [])]
+  return ['welcome', ...(custom ? ['contacts', 'calendar', 'tasks', 'notes'] as const : []), ...(inApps ? ['saving'] as const : [])]
 }
 
 export function AndroidSyncSetup() {

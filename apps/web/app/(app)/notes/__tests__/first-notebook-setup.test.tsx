@@ -9,6 +9,11 @@ import { SUPPORTED_LOCALES, type AppLocale } from '@/i18n/locale'
 import { FirstNotebookSetup } from '../first-notebook-setup'
 
 const calls = vi.hoisted(() => ({ create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn() }))
+const platform = vi.hoisted(() => ({ ios: false }))
+vi.mock('@/app/lib/ios-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/ios-store')>(),
+  get isIOSStore() { return platform.ios },
+}))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')
   return { useAuthStore: create(() => ({ canWrite: calls.canWrite })) }
@@ -34,6 +39,7 @@ let accountCounter = 0
 
 beforeEach(() => {
   accountCounter += 1
+  platform.ios = false
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   calls.canWrite.mockReturnValue(true)
   calls.reconcile.mockReset().mockResolvedValue(undefined)
@@ -221,6 +227,16 @@ describe('an account that cannot create its first notebook yet', () => {
     })
 
   it('asks for a connection while offline and creates nothing', async () => {
+    useSyncStore.setState({ isOnline: false })
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(screen.getByRole('status')).toHaveTextContent('Connect to create your first notebook.')
+    await Promise.resolve()
+    expect(calls.create).not.toHaveBeenCalled()
+  })
+
+  it('asks for a connection, not write access, when the iPhone build reopens offline and read-only', async () => {
+    platform.ios = true
+    calls.canWrite.mockReturnValue(false)
     useSyncStore.setState({ isOnline: false })
     renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
     expect(screen.getByRole('status')).toHaveTextContent('Connect to create your first notebook.')

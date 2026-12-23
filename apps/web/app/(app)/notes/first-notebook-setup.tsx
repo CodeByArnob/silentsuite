@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { ensureFirstNotebook, type SetupResult } from '@/app/lib/first-notebook'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -43,6 +44,8 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   }, [fingerprint, needsNotebook, openOnly, canWrite, online, firstNotebookName])
 
   if (!needsNotebook || openOnly) return null
+  // The iPhone build reopens offline as read-only, so it asks for the connection first.
+  if (isIOSStore && !online) return <p role="status">{t('setupOffline')}</p>
   // The Android app keeps showing nothing here: released builds show Notes read-only, so the promise in this line
   // would not hold there.
   if (!canWrite) return isAndroidBundle ? null : <p role="status">{t('setupReadOnly')}</p>

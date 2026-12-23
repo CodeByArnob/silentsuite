@@ -169,7 +169,6 @@
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
     <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
     <string name="sign_in_again">Sign in again</string>
-    <string name="web_sign_in">Sign in with the web app</string>
     <string name="shared_session_sign_in_again">Sign out, then sign in again.</string>
     <string name="shared_session_password_in_web">Change your password in Settings › Security.</string>
     <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
@@ -345,12 +344,10 @@
     <string name="login_password_required">Password required</string>
     <string name="login_sign_in_and_connect">Sign in and set up sync</string>
     <string name="login_signup">Sign up</string>
-    <string name="account_choice_title">Sync privately with Android apps</string>
-    <string name="account_choice_privacy">Sync is end-to-end encrypted, and your keys stay on this device.</string>
+    <string name="account_choice_title">Calendar, contacts, tasks and notes</string>
+    <string name="account_choice_privacy">Sync is end-to-end encrypted. Your keys stay on this device.</string>
     <string name="account_choice_sign_in">Sign in</string>
-    <string name="account_choice_calendar">Synced events appear in compatible calendar apps on this device.</string>
-    <string name="account_choice_contacts">Synced contacts appear in compatible contacts apps on this device.</string>
-    <string name="account_choice_tasks">Synced tasks appear in Tasks.org or OpenTasks when installed.</string>
+    <string name="account_choice_native">Own server or classic app</string>
     <string name="login_existing_account_heading">Existing account</string>
     <string name="login_signup_action">Create an account on the web</string>
     <string name="login_finish">Finish</string>
@@ -647,13 +644,12 @@
     <string name="post_login_collections_failed_body">SilentSuite will recheck your account before creating anything else.</string>
     <string name="post_login_permissions_loading_title">Checking Android integrations…</string>
     <string name="post_login_permissions_loading_body">Confirming which Android apps this account can use.</string>
-    <string name="post_login_permissions_title">Show synced data in Android apps</string>
-    <string name="post_login_permissions_body">Allow access so SilentSuite can keep local copies up to date on this device.</string>
+    <string name="post_login_permissions_title">Allow access</string>
+    <string name="post_login_permissions_body">Other apps with this access can read the same data.</string>
     <string name="post_login_calendar_outcome">Events appear in Android Calendar.</string>
     <string name="post_login_contacts_outcome">Contacts appear in Android Contacts.</string>
     <string name="post_login_tasks_outcome">Tasks appear in Tasks.org or OpenTasks when a compatible app is installed.</string>
-    <string name="post_login_recommended_apps">For recommended local Android apps, see our docs.</string>
-    <string name="post_login_permission_privacy">These permissions apply to data on this device. Sync remains end-to-end encrypted.</string>
+    <string name="post_login_recommended_apps">Recommended apps</string>
     <string name="post_login_allow_and_continue">Allow access and continue</string>
     <string name="post_login_no_task_provider">Android has no built-in task provider. Install Tasks.org or OpenTasks later to sync tasks on this device.</string>
     <string name="post_login_permission_denied_title">Android access wasn\'t allowed</string>
@@ -678,7 +674,7 @@
     <string name="post_login_initial_sync_title">Starting your first sync…</string>
     <string name="post_login_initial_sync_body">Android will continue this work in the background.</string>
     <string name="post_login_ready_title">SilentSuite is ready</string>
-    <string name="post_login_ready_body">Your first encrypted sync has been requested and may continue in the background. Synchronized data appears in Android apps where access and a compatible app are available.</string>
+    <string name="post_login_ready_body">Your first sync was requested and can finish in the background.</string>
     <string name="post_login_ready_notifications">Allow notifications so SilentSuite can tell you when sync needs attention.</string>
     <string name="post_login_open_sync_overview">Open sync overview</string>
     <string name="post_login_complete_title">Opening sync overview…</string>
@@ -693,6 +689,7 @@
     <string name="post_login_skip_for_now">Skip for now</string>
     <string name="post_login_setup_remove_incomplete">Remove and sign in again</string>
     <string name="post_login_setup_done">Open sync overview</string>
+    <string name="post_login_open_home">Open SilentSuite</string>
     <string name="post_login_setup_limit_master_sync">Android master sync is off.</string>
     <string name="post_login_setup_limit_calendar">Calendar permission is not granted.</string>
     <string name="post_login_setup_limit_contacts">Contacts permission is not granted.</string>
@@ -749,7 +746,7 @@
     <string name="overview_upgrade_message">Tap the menu at the top left to open the drawer and switch between your apps.</string>
     <string name="overview_upgrade_next">Next</string>
     <string name="overview_upgrade_sync_title">Your Android sync settings are unchanged</string>
-    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Android settings and turn off “Use web app as Android home”.</string>
+    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Experimental and turn off “Use web app as Android home”.</string>
     <string name="web_home_preference">Use web home (experimental)</string>
     <string name="web_home_preference_summary">Open this account’s web home from the launcher. Android sync and the sync overview remain available.</string>
     <string name="web_home_reset_sync_modes">Reset unreadable sync choices</string>

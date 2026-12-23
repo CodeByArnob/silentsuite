@@ -103,23 +103,27 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 ## Set Up
 
 1. Open the **SilentSuite** app.
-2. Tap the **+** button to add an account.
-3. The server URL is pre-configured to `https://server.silentsuite.io`. For self-hosted instances, tap **Advanced Settings** and enter your server URL (e.g. `https://sync.your-domain.com`).
-4. Enter your **username** (email) and **password**.
-5. Tap **Log in**.
+2. Tap **Sign in**, then enter your email and password.
+
+For a self-hosted server, tap **Own server or classic app** instead. Then tap **Use a custom server** and enter your server URL (e.g. `https://sync.your-domain.com`). If you don't see that button, tap **Sign in**.
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Android apps** (recommended) syncs calendars and contacts with Android.
-  Grant the requested permissions and choose your SilentSuite account when
-  saving events or contacts. Other apps with permission can also read these
-  copies. Tasks and notes stay in SilentSuite.
-- **SilentSuite only** keeps your data in SilentSuite on this phone. You can
-  still sync across devices without granting calendar or contacts access.
+- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
+  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
+  grant the requested permissions. Other apps with permission can also read
+  these copies.
+- **Choose yourself** asks separately for contacts, calendar and tasks. Pick
+  **SilentSuite** each time to keep everything in SilentSuite on this phone.
+  You can still sync across devices without granting calendar or contacts access.
 
-Open **Advanced** to choose separately for calendars, contacts and tasks.
-Tap **Continue** to save. You can change these choices later in
-**Settings → System sync**.
+For anything you sync with your phone's apps, view, add, change and delete it
+there. When you add something, choose a SilentSuite calendar, address book or
+task list. SilentSuite does not sync what you save elsewhere. To get another
+calendar, address book or task list, open that page in SilentSuite and tap
+**Add calendar**, **Add address book** or **Add task list**.
+
+You can change these choices later in **Settings → System sync**.
 
 ## Calendar, Tasks & Contacts (experimental)
 
@@ -136,13 +140,14 @@ web app in your browser.
 
 ### Web home
 
-New accounts created through the bundled web sign-in open the new overview.
+Hosted accounts you add with **Sign in** open the new overview. Accounts you add with
+**Own server or classic app** open the classic overview.
 After an update, if you already enabled the in-app screens and the app can
 restore your hosted account, you’ll see a short tour the first time you open
 the new overview. You can skip it. Your sync settings stay the same.
 
 If you already chose a home screen, the app keeps your choice. To return to
-the classic overview, open **Settings → Android settings** and turn off
+the classic overview, open **Settings → Experimental** and turn off
 **Use web app as Android home**. This also turns off web home reminders.
 To switch back from the classic overview, use **Settings → Experimental →
 Web home**. You may need to sign in separately.
@@ -172,7 +177,7 @@ under **System sync**.
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
 - **Only sync to Android** shows sync status and collections on the page.
-  From there you can check permissions or open the
+  From there you can add a collection, check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android

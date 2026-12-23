@@ -28,6 +28,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.birthdays.BirthdayMaintenance
@@ -49,6 +50,7 @@ import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.SchedulingDiagnostics
+import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
@@ -336,6 +338,15 @@ internal class WebSettingsActions(
                     if (intent == null) return unavailable()
                     openingNativeScreen = AccountActivity.launchSystemApp(intent) { activity.startActivity(it) }
                     done(openingNativeScreen)
+                }
+                WebSettingsProtocol.Operation.createCollection -> {
+                    val type = when (request.string("type")) {
+                        "calendar" -> Constants.ETEBASE_TYPE_CALENDAR
+                        "contacts" -> Constants.ETEBASE_TYPE_ADDRESS_BOOK
+                        "tasks" -> Constants.ETEBASE_TYPE_TASKS
+                        else -> return unavailable()
+                    }
+                    done(open(CollectionActivity.newCreateCollectionIntent(activity, account, row.creationId, type)))
                 }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {

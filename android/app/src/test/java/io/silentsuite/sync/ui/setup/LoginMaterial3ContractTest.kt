@@ -23,9 +23,9 @@ class LoginMaterial3ContractTest {
         val loginActivity = manifest.substringAfter("android:name=\".ui.setup.LoginActivity\"")
             .substringBefore("</activity>")
 
-        assertTrue(loginActivity.contains("android:theme=\"@style/AppTheme.Material3\""))
+        assertTrue(loginActivity.contains("android:theme=\"@style/AppTheme.Material3.FirstRun\""))
         assertTrue(menu.contains("android:icon=\"@drawable/ic_help_light\""))
-        assertTrue(menu.contains("app:iconTint=\"@color/semantic_on_system_bar\""))
+        assertTrue(menu.contains("app:iconTint=\"@color/semantic_on_surface\""))
         assertTrue(choiceLayout.contains("android:id=\"@+id/account_choice_brand_mark\""))
         assertTrue(choiceLayout.contains("android:src=\"@drawable/ic_silentsuite_arrows\""))
         assertTrue(choiceLayout.contains("@style/TextAppearance.AppTheme.FirstRun.Title"))
@@ -42,10 +42,15 @@ class LoginMaterial3ContractTest {
 
     @Test
     fun choiceAndCredentialsExposeOnlyTheirFocusedActionsAndCopy() {
-        assertEquals(2, Regex("<com\\.google\\.android\\.material\\.button\\.MaterialButton").findAll(choiceLayout).count())
+        assertEquals(3, Regex("<com\\.google\\.android\\.material\\.button\\.MaterialButton").findAll(choiceLayout).count())
         assertTrue(choiceLayout.contains("android:text=\"@string/account_choice_sign_in\""))
         assertTrue(choiceLayout.contains("android:text=\"@string/login_signup_action\""))
         assertTrue(choiceLayout.contains("android:text=\"@string/account_choice_privacy\""))
+        // The native form's own entry is low emphasis, and hidden until the web sign-in is known to run.
+        val native = choiceLayout.substringAfter("android:id=\"@+id/account_choice_native\"").substringBefore("/>")
+        assertTrue(native.contains("@style/Widget.AppTheme.Material3.Button.Text"))
+        assertTrue(native.contains("android:visibility=\"gone\""))
+        assertTrue(strings.contains("<string name=\"account_choice_native\">Own server or classic app</string>"))
         assertTrue(credentialsLayout.contains("android:text=\"@string/login_sign_in_and_connect\""))
         assertTrue(credentialsLayout.contains("android:text=\"@string/login_privacy_reassurance\""))
         assertFalse(credentialsLayout.contains("login_signup"))
@@ -55,11 +60,8 @@ class LoginMaterial3ContractTest {
         assertFalse(choiceLayout.contains("login_password"))
         assertFalse(choiceLayout.contains("forgot_password"))
         assertFalse(choiceLayout.contains("custom_server"))
-        assertTrue(strings.contains("<string name=\"account_choice_title\">Sync privately with Android apps</string>"))
+        assertTrue(strings.contains("<string name=\"account_choice_title\">Calendar, contacts, tasks and notes</string>"))
         assertTrue(strings.contains("<string name=\"account_choice_sign_in\">Sign in</string>"))
-        assertTrue(strings.contains("<string name=\"account_choice_calendar\">Synced events appear in compatible calendar apps on this device.</string>"))
-        assertTrue(strings.contains("<string name=\"account_choice_contacts\">Synced contacts appear in compatible contacts apps on this device.</string>"))
-        assertTrue(strings.contains("<string name=\"account_choice_tasks\">Synced tasks appear in Tasks.org or OpenTasks when installed.</string>"))
         assertTrue(strings.contains("<string name=\"login_sign_in_and_connect\">Sign in and set up sync</string>"))
         assertTrue(strings.contains("<string name=\"login_privacy_reassurance\">Your encryption keys stay on this device.</string>"))
         assertTrue(strings.contains("<string name=\"login_forgot_password\">Forgot password?</string>"))
@@ -90,8 +92,7 @@ class LoginMaterial3ContractTest {
         ).forEach { id -> assertTrue("Missing stable login ID: $id", credentialsLayout.contains("android:id=\"@+id/$id\"")) }
         listOf(
             "account_choice_scroll", "account_choice_heading", "account_choice_privacy",
-            "account_choice_calendar", "account_choice_contacts", "account_choice_tasks",
-            "account_choice_sign_in", "account_choice_create_account"
+            "account_choice_sign_in", "account_choice_create_account", "account_choice_native"
         ).forEach { id -> assertTrue("Missing account-choice ID: $id", choiceLayout.contains("android:id=\"@+id/$id\"")) }
 
         assertTrue(credentialsLayout.contains("android:autofillHints=\"emailAddress\""))

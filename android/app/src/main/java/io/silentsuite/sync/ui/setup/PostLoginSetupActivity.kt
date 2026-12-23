@@ -40,10 +40,14 @@ import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.utils.NotificationUtils
+import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.webapp.WebHome
 import java.util.UUID
 
 /** Resumes a durable setup row. It deliberately accepts no credentials or session extra. */
 class PostLoginSetupActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     // Eager: its result launcher and saved state must be registered before the screen starts.
     private val webHomeSetupChoice = WebHomeSetupChoice(this)
     private val model: PostLoginSetupViewModel by viewModels()
@@ -292,7 +296,7 @@ class PostLoginSetupActivity : BaseActivity() {
             ownership = ownership,
             appOnlySetup = current == PostLoginSetupState.PERMISSIONS &&
                 ownership == PostLoginSetupOrchestrator.Ownership.EXACT &&
-                accountCreationId?.let { SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, it) } == true,
+                choseAppOnly(),
             bootstrapSucceeded = App.postLoginBootstrapSucceeded,
             syncConfiguration = model.syncConfigurationOutcome(),
             inventory = model.inventoryOutcome,
@@ -726,6 +730,15 @@ class PostLoginSetupActivity : BaseActivity() {
         findViewById<TextView>(R.id.setup_title).setText(titleResource(presentation.title))
         findViewById<TextView>(R.id.setup_body).text =
             bodyText(presentation.body, integrationsNamedFor(condition, permissions))
+        val homeRow = accountCreationId?.let { ExactAccountIdentity(account.type, account.name, it) }
+        // The Ready text is about Android apps, which a SilentSuite-only setup does not use.
+        findViewById<View>(R.id.setup_body).visibility = visible(
+            current != PostLoginSetupState.READY || !choseAppOnly()
+        )
+        findViewById<Button>(R.id.setup_done).setText(
+            if (homeRow != null && WebHome.choice(this, homeRow) == true) R.string.post_login_open_home
+            else R.string.post_login_setup_done
+        )
         renderSetupStepper(presentation)
         renderIntegrationAccess(permissions)
         findViewById<View>(R.id.setup_integration_details).visibility = visible(
@@ -934,6 +947,8 @@ class PostLoginSetupActivity : BaseActivity() {
             ),
         ).forEach { (integration, viewId, outcome) ->
             val row = findViewById<TextView>(viewId)
+            // A type kept in SilentSuite needs no access and does not reach an Android app.
+            row.visibility = visible(integration in permissions)
             val access = integrationAccessFor(permissions[integration])
             if (access == null) {
                 row.setText(outcome)
@@ -1169,26 +1184,30 @@ class PostLoginSetupActivity : BaseActivity() {
         PostLoginSetupPresentation.Body.AMBIGUOUS -> R.string.post_login_ambiguous_body
     }
 
+    private fun choseAppOnly(): Boolean =
+        accountCreationId?.let { SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, it) } == true
+
     private fun readySummary(): String {
         val limits = mutableListOf<String>()
-        if (!android.content.ContentResolver.getMasterSyncAutomatically()) {
+        if (!choseAppOnly() && !android.content.ContentResolver.getMasterSyncAutomatically()) {
             limits += getString(R.string.post_login_setup_limit_master_sync)
         }
-        val qualifying = model.integrationCollectionTypes
+        // A type kept in SilentSuite needs no Android access, so its missing access is no limit.
+        val active = activeIntegrations()
         if (
-            Constants.ETEBASE_TYPE_CALENDAR in qualifying &&
+            PostLoginSetupOrchestrator.Integration.CALENDAR in active &&
             !permissionGranted(android.Manifest.permission.READ_CALENDAR)
         ) {
             limits += getString(R.string.post_login_setup_limit_calendar)
         }
         if (
-            Constants.ETEBASE_TYPE_ADDRESS_BOOK in qualifying &&
+            PostLoginSetupOrchestrator.Integration.CONTACTS in active &&
             !permissionGranted(android.Manifest.permission.READ_CONTACTS)
         ) {
             limits += getString(R.string.post_login_setup_limit_contacts)
         }
         if (
-            Constants.ETEBASE_TYPE_TASKS in qualifying &&
+            PostLoginSetupOrchestrator.Integration.TASKS in active &&
             listOf(ProviderName.OpenTasks, ProviderName.TasksOrg).none {
                 LocalTaskList.tasksProviderAvailable(this, it)
             }

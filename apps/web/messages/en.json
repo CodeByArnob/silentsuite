@@ -34,6 +34,14 @@
   "Signup": {
     "suggestDomain": "Did you mean {domain}?"
   },
+  "AuthLayout": {
+    "tagline": "End-to-End Encrypted Productivity",
+    "encrypted": "End-to-end encrypted",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "Your Data, Your Control",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode"
+  },
   "Login": {
     "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",
@@ -110,7 +118,9 @@
     "connectionHelp": "Check your connection and server address. If you run your own server, it may need to allow the desktop app.",
     "checkAgain": "Check again",
     "finishInBrowser": "Finish in browser",
-    "logOut": "Log out"
+    "logOut": "Log out",
+    "offline": "You're still signed in. SilentSuite opens when the connection returns.",
+    "logOutOffline": "Log out? Changes that haven't synced will be deleted."
   },
   "KeptChanges": {
     "title": "Changes kept on this device",
@@ -576,6 +586,11 @@
       "PERMISSION_NEEDED": "Permission required",
       "TASK_APP_NEEDED": "Install a compatible tasks app",
       "SETUP_NEEDED": "Setup needed"
+    },
+    "add": {
+      "calendar": "Add calendar",
+      "tasks": "Add task list",
+      "contacts": "Add address book"
     }
   },
   "AndroidTransfers": {
@@ -1562,32 +1577,67 @@
     "errFailed": "Something went wrong. Try again."
   },
   "SyncSetup": {
-    "title": "Welcome to SilentSuite",
-    "intro": "SilentSuite keeps your changes in sync across devices. Choose where to view and edit them on this phone.",
-    "choose": "Choose your apps",
-    "android": "Android apps",
+    "welcomeTitle": "Welcome to SilentSuite",
     "recommended": "Recommended",
-    "androidDetail": "Use your usual Calendar and Contacts apps. Keep Tasks and Notes in SilentSuite.",
-    "app": "SilentSuite only",
-    "appDetail": "Manage everything in SilentSuite. Your events and contacts won’t appear in other apps on this phone.",
-    "advanced": "Advanced",
-    "custom": "Custom settings",
-    "calendar": "Calendar",
+    "usual": "Use the recommended setup",
+    "usualDetail": "Calendar and contacts in your phone’s apps. Tasks and notes in SilentSuite.",
+    "custom": "Choose yourself",
+    "customDetail": "Decide for each one.",
     "contacts": "Contacts",
+    "contactsApp": "Your contacts app",
+    "contactsAppDetail": "Also shows names when someone calls.",
+    "calendar": "Calendar",
+    "calendarApp": "Your calendar app",
+    "calendarAppDetail": "See your events next to other calendars.",
     "tasks": "Tasks",
-    "notes": "Notes stay in SilentSuite when enabled.",
-    "androidOnly": "Android app",
+    "tasksApp": "A tasks app",
+    "tasksAppDetail": "Needs Tasks.org or OpenTasks.",
     "webOnly": "SilentSuite",
-    "permission": "Allow access on Android",
-    "permissionDetail": "Grant the requested permissions to sync with your phone. Other apps with permission can also read those copies.",
-    "private": "Keep data inside SilentSuite",
-    "privateDetail": "No calendar or contacts access is needed. You can still sync with your other devices.",
-    "sync": "Start syncing",
-    "syncDetail": "After setup, choose your SilentSuite account when saving items in Android. Changes sync both ways.",
-    "appSync": "Open SilentSuite to view and edit your data. Changes sync across your devices.",
-    "footer": "Change your choices in Settings → System sync.",
+    "webOnlyDetail": "Hidden from other apps.",
+    "footer": "You can change this later in Settings.",
     "failed": "Could not save. Try again.",
-    "continue": "Continue"
+    "back": "Back",
+    "progress": "Setup progress",
+    "continue": "Continue",
+    "info": {
+      "calendar": {
+        "lead": "Synced with your phone’s calendar",
+        "detail": "Your SilentSuite events appear in the calendar app you already use. View, add, change and delete them there. Other apps with calendar access can read them too."
+      },
+      "contacts": {
+        "lead": "Synced with your phone’s contacts",
+        "detail": "Your SilentSuite contacts appear in the contacts app you already use, and their names show when they call. View, add, change and delete them there. Other apps with contacts access can read them too."
+      },
+      "tasks": {
+        "lead": "Stay in SilentSuite",
+        "detail": "View, add, change and delete your tasks here in this app. Other apps on your phone cannot read them."
+      },
+      "notes": {
+        "lead": "Stay in SilentSuite",
+        "detail": "Read and write your notes here in this app. Notes are experimental: turn them on in Settings."
+      }
+    },
+    "infoSync": "Every change syncs through SilentSuite, end-to-end encrypted.",
+    "usingTitle": "How your phone’s apps work with SilentSuite",
+    "using": {
+      "apps": {
+        "title": "Keep using your usual apps",
+        "detail": "View, add, change and delete there. SilentSuite shows their sync status, not the entries."
+      },
+      "save": {
+        "title": "Save to SilentSuite",
+        "detail": "When you add something, pick a SilentSuite calendar, address book or task list. SilentSuite does not sync what you save elsewhere."
+      },
+      "sync": {
+        "title": "Synced and encrypted",
+        "detail": "SilentSuite syncs every change to your other devices, end-to-end encrypted."
+      },
+      "add": {
+        "title": "Need another calendar or address book?",
+        "detail": "Open its page in SilentSuite and add it there."
+      }
+    },
+    "notes": "Notes"
   },
   "EventInvitations": {
     "sharedCalendar": "Events with guests can’t move to a shared calendar.",

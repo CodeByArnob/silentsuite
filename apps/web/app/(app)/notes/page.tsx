@@ -1531,13 +1531,15 @@ export default function NotesPage() {
   const androidNotes = useTranslations('AndroidNotes')
   const enabled = useNotesEnabled()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
+  const initializing = useDomainInitializing('notes')
   useEffect(() => {
     if (!enabled) discardLinkedItem('notes')
   }, [enabled])
-  if (!enabled) {
-    // Outside the Android app Notes is shown for every signed-in account, so until the
-    // account is known the page keeps its loading state.
-    if (!isAndroidBundle) return <NotesListSkeleton />
+  // Outside the Android app Notes is shown for every signed-in account, so the page keeps its
+  // loading state while the account is not known yet. A start that ends without an account
+  // shows the page, like the other lists.
+  if (!enabled && !isAndroidBundle && initializing) return <NotesListSkeleton />
+  if (!enabled && isAndroidBundle) {
     return (
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('disabledTitle')}</h2>

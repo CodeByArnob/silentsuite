@@ -259,6 +259,20 @@ describe('NotesPage loading skeleton (#747)', () => {
     expect(storeMock.ensureFirstNotebook).not.toHaveBeenCalled()
   })
 
+  // Start-up ends without an account fingerprint on these two paths.
+  it.each([
+    ['the session restore is blocked', () => { storeMock.etebaseState.restoreBlocked = true }],
+    ['initialization failed', () => { storeMock.etebaseState.isInitialized = true }],
+  ])('shows the page, not an endless skeleton, with no account once %s', (_label, settle) => {
+    storeMock.etebaseState.accountFingerprint = null
+    storeMock.notebookState.lists = []
+    settle()
+    renderWithIntl(<NotesPage />)
+    expect(hasSkeleton()).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Notes' })).toBeInTheDocument()
+    expect(storeMock.ensureFirstNotebook).not.toHaveBeenCalled()
+  })
+
   // The legacy note-store flag is set opposite to the expected outcome each
   // time, so only the domain initialization state can produce the result.
   it('shows the skeleton during a cold session restore before any account is restored', () => {
@@ -346,12 +360,14 @@ describe('NotesPage', () => {
     ['turned on for another account only', '["another-account"]'],
   ])('opens on a direct URL once signed in, with the old Notes choice %s, and changes nothing on the way', (_label, stored) => {
     if (stored !== null) localStorage.setItem('silentsuite-experimental-v1', stored)
-    loaded([note('existing')])
+    // A cold start: the store names the account before any notebook is loaded.
+    coldRestore()
     storeMock.etebaseState.accountFingerprint = null
     const view = renderWithIntl(<NotesPage />)
     expect(hasSkeleton()).toBe(true)
     expect(screen.queryByRole('button', { name: /existing/ })).not.toBeInTheDocument()
     storeMock.etebaseState.accountFingerprint = 'notes-test-account'
+    loaded([note('existing')])
     view.rerender(<NotesPage />)
     expect(screen.getByRole('button', { name: /existing/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'New note' })).toBeEnabled()

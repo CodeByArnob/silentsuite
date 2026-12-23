@@ -3,6 +3,7 @@ package io.silentsuite.sync.syncadapter
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.NotificationManager
 import android.content.ContentProviderClient
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -102,6 +103,8 @@ class RustListingRuntimeTest {
             }.exceptionOrNull()?.let(problems::add)
         }
         provider.close()
+        // The syncs that fail on purpose each leave a notification, and Android 10 allows an app only 25.
+        context.getSystemService(NotificationManager::class.java).cancelAll()
         HttpClient.testInterceptor = null
         requestSyncDispatchOverride = null
         ContentResolver.setMasterSyncAutomatically(previousMasterSync)

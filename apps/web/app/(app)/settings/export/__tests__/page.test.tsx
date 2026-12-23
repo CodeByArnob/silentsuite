@@ -586,10 +586,8 @@ describe('ExportPage', () => {
       expect.stringContaining('1 event'),
       { stay: true },
     )
-    expect(showWarningToast).not.toHaveBeenCalledWith(
-      expect.stringContaining('browser console'),
-      expect.anything(),
-    )
+    // Messages only, so the check holds however many arguments a warning is raised with.
+    expect(vi.mocked(showWarningToast).mock.calls.map((call) => call[0]).join()).not.toContain('browser console')
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('Meeting')
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('PRIVATE_EVENT_TITLE')
     warnSpy.mockRestore()

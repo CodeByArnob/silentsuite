@@ -33,13 +33,14 @@ vi.mock('@/app/lib/offline-queue', async (importOriginal) => {
     },
   }
 })
-// The data cache's queue payload open, as is, except that a test can make the opens it names fail.
-const opens = vi.hoisted(() => ({ plan: [] as ('pass' | 'fail')[] }))
+// The data cache's queue payload open, as is, except that a test can count the opens and make those it names fail.
+const opens = vi.hoisted(() => ({ plan: [] as ('pass' | 'fail')[], count: 0 }))
 vi.mock('@/app/lib/data-cache', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/app/lib/data-cache')>()
   return {
     ...actual,
     openQueuePayload: async (...args: Parameters<typeof actual.openQueuePayload>) => {
+      opens.count += 1
       if (opens.plan.shift() === 'fail') throw new DOMException('Synthetic open failure', 'OperationError')
       return actual.openQueuePayload(...args)
     },
@@ -843,12 +844,19 @@ describe('an editor save that runs across the replay holding its note as read-on
         const { account, shared, item, payload, refusedWith } = await closedOverReadOnly()
         holdNoteDraft(item.uid, { draft: DRAFT, base: TYPED_ON, failed: refusedWith as any })
         await settleNoteTextForCount()
+        // An editor that opened on the text saves it, the notebook still read-only.
+        const opensOfSave = async () => {
+          const before = opens.count
+          expect(await saveHeld(item.uid)).toEqual({ saved: false, refusedWith: 'read-only' })
+          return opens.count - before
+        }
+        const usual = await opensOfSave()
         // Another tab's failed Save as a copy writes the record again, with the same text, and tells this page.
         const { record } = await recordNow()
         expect(await casStub(record.id, record.rev, { sealed: record.sealed }, queueGuard())).toBe(true)
         otherTab.tells!.written(item.uid, record.id, record.rev! + 1)
-        // An editor that opened on the text saves it: the record still holds it, and the notebook is still read-only.
-        expect(await saveHeld(item.uid)).toEqual({ saved: false, refusedWith: 'read-only' })
+        // Precondition: told of that write, the save first reads whether the record still holds the text.
+        expect(await opensOfSave()).toBe(usual + 1)
         holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: typedAgain }, base: TYPED_ON, failed: refusedWith as any })
         await settleNoteTextForCount()
 
@@ -877,7 +885,11 @@ describe('an editor save that runs across the replay holding its note as read-on
           expect(await casStub(record.id, record.rev, { sealed: sealed! }, queueGuard())).toBe(true)
         }
         const owed = getNoteObligation(item.uid)
+        let taking = false
+        hook.beforeNextRead = async () => { taking = true }
         endClosingNoteSave(item.uid)
+        // Precondition: the take-in found the record, as only then does it read the queue once more.
+        await vi.waitFor(() => expect(taking).toBe(true))
         await takeInEnded(item.uid)
 
         expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft: DRAFT, failed: 'read-only', ...copy })

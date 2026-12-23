@@ -17,7 +17,7 @@ Existing logins are listed on the same tab under **Existing shares**. Giving an 
 
 You can share collections you own and collections shared with you as **Admin**. With **Read/write** or **Read-only** access, ask an admin to change your access or create the share. If you lose Admin access, the server deletes your shares of that collection. A Scheduling or Availability only share that only counted it as busy stops updating instead; revoke it and create it again.
 
-Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
+If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
 ## Share connected calendars
 

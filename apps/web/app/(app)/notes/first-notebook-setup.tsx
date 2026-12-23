@@ -3,10 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
-import { ensureFirstNotebook } from '@/app/lib/first-notebook'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { ensureFirstNotebook, type SetupResult } from '@/app/lib/first-notebook'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+
+type Failure = Extract<SetupResult, 'failed' | 'list-failed'>
+const failureOf = (result: SetupResult): Failure | null => result === 'failed' || result === 'list-failed' ? result : null
 
 export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   const t = useTranslations('AndroidNotes')
@@ -15,27 +19,41 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
     state.domainLoadState.notes === 'loaded' && state.collections.notes.length === 0)
   const canWrite = useAuthStore(state => state.canWrite())
   const online = useSyncStore(state => state.isOnline)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState<Failure | null>(null)
+
+  // In browsers the first notebook is made only when Notes opens with none. Once this page has shown a notebook,
+  // the count dropping to zero (deleted on another device, or access ended) creates nothing, so open tabs cannot
+  // each make one; opening Notes again does. The Android app keeps creating it whenever there is none.
+  const hasNotebook = useEtebaseStore(state => state.isInitialized && state.domainLoadState.notes === 'loaded' &&
+    state.collections.notes.length > 0)
+  const [sawNotebook, setSawNotebook] = useState(false)
+  useEffect(() => { if (hasNotebook) setSawNotebook(true) }, [hasNotebook])
+  const openOnly = !isAndroidBundle && sawNotebook
 
   useEffect(() => {
-    if (!needsNotebook || !canWrite || !online) return
+    if (!needsNotebook || openOnly || !canWrite || !online) return
     let active = true
     void ensureFirstNotebook(fingerprint, false, firstNotebookName).then(result => {
-      if (active) setFailed(result === 'failed')
+      if (active) setFailure(failureOf(result))
     })
     return () => { active = false }
-  }, [fingerprint, needsNotebook, canWrite, online, firstNotebookName])
+  }, [fingerprint, needsNotebook, openOnly, canWrite, online, firstNotebookName])
 
-  if (!needsNotebook || !canWrite) return null
+  if (!needsNotebook || openOnly) return null
+  // The Android app keeps showing nothing here: released builds show Notes read-only, so the promise in this line
+  // would not hold there.
+  if (!canWrite) return isAndroidBundle ? null : <p role="status">{t('setupReadOnly')}</p>
   if (!online) return <p role="status">{t('setupOffline')}</p>
-  if (!failed) return null
+  if (!failure) return null
+  // Browsers name what failed; the Android app keeps its line.
+  const message = isAndroidBundle ? 'setupFailed' : failure === 'list-failed' ? 'setupListFailed' : 'setupNotConfirmed'
   return (
     <div>
-      <p role="alert">{t('setupFailed')}</p>
+      <p role="alert">{t(message)}</p>
       <ReportFailureLink code="notebook_setup_failed" />
       <button type="button" className="touch-target underline" onClick={() => {
-        setFailed(false)
-        void ensureFirstNotebook(fingerprint, true, firstNotebookName).then(result => setFailed(result === 'failed'))
+        setFailure(null)
+        void ensureFirstNotebook(fingerprint, true, firstNotebookName).then(result => setFailure(failureOf(result)))
       }}>{t('retry')}</button>
     </div>
   )

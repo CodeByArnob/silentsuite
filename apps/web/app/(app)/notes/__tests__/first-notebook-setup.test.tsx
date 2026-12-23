@@ -1,9 +1,11 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { getMessagesForLocale } from '@/i18n/messages'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
-import type { AppLocale } from '@/i18n/locale'
+import { SUPPORTED_LOCALES, type AppLocale } from '@/i18n/locale'
 import { FirstNotebookSetup } from '../first-notebook-setup'
 
 const calls = vi.hoisted(() => ({ create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn() }))
@@ -65,6 +67,22 @@ describe('first notebook name', () => {
     expect(calls.create).not.toHaveBeenCalled()
   })
 
+  it('creates nothing when the count drops to zero on an open page, and creates it when Notes opens again', async () => {
+    useEtebaseStore.setState((state) => ({ collections: { ...state.collections, notes: [{ uid: 'existing' }] } }))
+    const fingerprint = useEtebaseStore.getState().accountFingerprint as string
+    const view = renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />)
+    await act(async () => {
+      useEtebaseStore.setState((state) => ({ collections: { ...state.collections, notes: [] } }))
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(calls.create).not.toHaveBeenCalled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    view.unmount()
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />)
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+  })
+
   it('uses the language of the screen on the retry button too', async () => {
     calls.create.mockResolvedValueOnce(null)
     const fingerprint = useEtebaseStore.getState().accountFingerprint as string
@@ -73,5 +91,108 @@ describe('first notebook name', () => {
     retry.click()
     await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(2))
     expect(calls.create).toHaveBeenLastCalledWith('notes', 'Note personali', '#f59e0b')
+  })
+})
+
+describe('an account that cannot create its first notebook yet', () => {
+  const fingerprint = () => useEtebaseStore.getState().accountFingerprint as string
+
+  it('says a read-only account gets its first notebook once write access is back, and creates it then', async () => {
+    calls.canWrite.mockReturnValue(false)
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Your account is currently read-only, so your first notebook can\u2019t be created yet. Notes creates it once write access is restored.')
+    await Promise.resolve()
+    expect(calls.create).not.toHaveBeenCalled()
+    calls.canWrite.mockReturnValue(true)
+    act(() => useAuthStore.setState({}))
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
+  it.each<[AppLocale, RegExp]>([
+    ['de', /schreibgesch\u00fctzt/],
+    ['it', /in sola lettura/],
+  ])('says it in %s', (locale, text) => {
+    calls.canWrite.mockReturnValue(false)
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale })
+    expect(screen.getByRole('status')).toHaveTextContent(text)
+  })
+
+  it('shows nothing for a read-only account that already has a notebook', async () => {
+    calls.canWrite.mockReturnValue(false)
+    useEtebaseStore.setState({ collections: { calendar: [], tasks: [], contacts: [], notes: [{ uid: 'shared' }], preferences: [] } })
+    const { container } = renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    await Promise.resolve()
+    expect(container).toBeEmptyDOMElement()
+    expect(calls.create).not.toHaveBeenCalled()
+  })
+
+  it('names a failed notebook listing, creates nothing, and lists again before creating on Retry', async () => {
+    calls.reconcile.mockRejectedValueOnce(new Error('listing failed'))
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none.')
+    expect(calls.create).not.toHaveBeenCalled()
+    act(() => screen.getByRole('button', { name: 'Retry' }).click())
+    await waitFor(() => expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b'))
+    expect(calls.reconcile).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('says the server did not confirm the first notebook when the create is not confirmed', async () => {
+    calls.create.mockResolvedValueOnce(null)
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The server did not confirm your first notebook. Notes checks the server for it before it creates another one.')
+  })
+
+  it('keeps saying the server did not confirm the notebook when the listing on Retry then fails', async () => {
+    calls.create.mockResolvedValueOnce(null)
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    const notConfirmed = 'The server did not confirm your first notebook. Notes checks the server for it before it creates another one.'
+    expect(await screen.findByRole('alert')).toHaveTextContent(notConfirmed)
+    calls.reconcile.mockRejectedValueOnce(new Error('listing failed'))
+    act(() => screen.getByRole('button', { name: 'Retry' }).click())
+    await waitFor(() => expect(calls.reconcile).toHaveBeenCalledTimes(2))
+    // The unconfirmed notebook may be on the server, so the line must not say that none was created.
+    expect(await screen.findByRole('alert')).toHaveTextContent(notConfirmed)
+    expect(calls.create).toHaveBeenCalledTimes(1)
+  })
+
+  const TRY_AGAIN: Record<AppLocale, RegExp> = { en: /try again/i, de: /erneut/i, it: /riprova/i }
+  it.each(SUPPORTED_LOCALES.flatMap(locale => [[locale, 'listing'], [locale, 'create']] as const))(
+    'names the cause in %s, with no generic try again, when the %s fails', async (locale, step) => {
+      if (step === 'listing') calls.reconcile.mockRejectedValueOnce(new Error('listing failed'))
+      else calls.create.mockResolvedValueOnce(null)
+      renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale })
+      const alert = await screen.findByRole('alert')
+      const messages = getMessagesForLocale(locale).AndroidNotes as Record<string, string>
+      expect(alert).toHaveTextContent(messages[step === 'listing' ? 'setupListFailed' : 'setupNotConfirmed'])
+      expect(alert.textContent).not.toMatch(TRY_AGAIN[locale])
+    })
+
+  it('asks for a connection while offline and creates nothing', async () => {
+    useSyncStore.setState({ isOnline: false })
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(screen.getByRole('status')).toHaveTextContent('Connect to create your first notebook.')
+    await Promise.resolve()
+    expect(calls.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['unknown', 'failed'] as const)('creates nothing and shows nothing from a %s notebook read', async (status) => {
+    useEtebaseStore.setState({ domainLoadState: { calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: status, preferences: 'unknown' } })
+    const { container } = renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    await Promise.resolve()
+    expect(container).toBeEmptyDOMElement()
+    expect(calls.create).not.toHaveBeenCalled()
+  })
+
+  it('names the first notebook "blocco appunti" in every Italian setup line, like the rest of Notes', () => {
+    const it = getMessagesForLocale('it').AndroidNotes as Record<string, string>
+    for (const key of ['setupOffline', 'setupFailed', 'setupReadOnly', 'setupListFailed', 'setupNotConfirmed']) {
+      expect(it[key], key).toMatch(/primo blocco appunti/)
+      expect(it[key], key).not.toMatch(/taccuino/)
+    }
   })
 })

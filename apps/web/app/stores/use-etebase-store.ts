@@ -4590,7 +4590,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
 
       // 2. Discover existing collections. Only core domains get automatic defaults;
-      // the first Notes notebook is created by the explicit Experimental opt-in.
+      // the Notes page creates the first notebook when it opens with none.
       const discoveryStartedAt = Date.now()
       diagnostics.startPhase('ensureCollections')
       let collections: Record<CollectionTypeKey, any[]>

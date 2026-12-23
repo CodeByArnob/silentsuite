@@ -1,12 +1,21 @@
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidDomainCanWrite, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 
-type SetupResult = 'ready' | 'read-only' | 'offline' | 'unavailable' | 'failed'
+// 'list-failed': the fresh notebook listing failed and no create was sent. 'failed': a create was not confirmed.
+export type SetupResult = 'ready' | 'read-only' | 'offline' | 'unavailable' | 'list-failed' | 'failed'
 const inFlight = new Map<string, Promise<SetupResult>>()
 const needsRefresh = new Set<string>()
+
+// Tabs of one browser opening Notes at once take turns, so the tab that waited lists the notebook the other one
+// made. The Android app has one page and keeps today's path.
+async function inBrowserLock(fingerprint: string, work: () => Promise<SetupResult>): Promise<SetupResult> {
+  const locks: LockManager | undefined = isAndroidBundle || typeof navigator === 'undefined' ? undefined : navigator.locks
+  return locks?.request ? await locks.request(`silentsuite-first-notebook:${fingerprint}`, work) : work()
+}
 
 /**
  * Creates the account's first notebook when it has none. `name` is the
@@ -37,23 +46,33 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
     result === 'unavailable' && current() && needsRefresh.has(fingerprint) ? 'failed' : result)
   const attempt = (async (): Promise<SetupResult> => {
     try {
-      if (needsRefresh.has(fingerprint)) {
-        if (!retry) return 'failed'
-        // A missing create response can hide a notebook that already exists.
-        // Only a successful fresh listing can authorize a second create.
-        await useEtebaseStore.getState().reconcileCollections('notes')
-        const result = check()
-        if (result) {
-          if (result === 'ready') needsRefresh.delete(fingerprint)
-          return result
+      return await inBrowserLock(fingerprint, async () => {
+        // The tab can switch accounts while it waits for another tab's turn; list nothing for the new account.
+        if (!current()) return 'unavailable'
+        if (needsRefresh.has(fingerprint) && !retry) return 'failed'
+        if (needsRefresh.has(fingerprint) || !isAndroidBundle) {
+          // A missing create response, or another tab of this browser, can hide a notebook that
+          // already exists. Only a successful fresh listing can authorize a create.
+          try {
+            await useEtebaseStore.getState().reconcileCollections('notes')
+          } catch {
+            // After a create that was not confirmed, the notebook may exist: keep saying so.
+            if (!current()) return 'unavailable'
+            return needsRefresh.has(fingerprint) ? 'failed' : 'list-failed'
+          }
+          const result = check()
+          if (result) {
+            if (result === 'ready') needsRefresh.delete(fingerprint)
+            return result
+          }
         }
-      }
-      needsRefresh.add(fingerprint)
-      const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b')
-      if (!current()) return 'unavailable'
-      if (!uid) return 'failed'
-      needsRefresh.delete(fingerprint)
-      return 'ready'
+        needsRefresh.add(fingerprint)
+        const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b')
+        if (!current()) return 'unavailable'
+        if (!uid) return 'failed'
+        needsRefresh.delete(fingerprint)
+        return 'ready'
+      })
     } catch {
       return current() ? 'failed' : 'unavailable'
     }

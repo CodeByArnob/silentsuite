@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Two tabs of one browser are two instances of the module (each with its own in-flight record) that share the server
+// and the browser's lock manager.
+const shared = vi.hoisted(() => ({
+  android: false,
+  serverNotebooks: [] as { uid: string }[],
+  creates: 0,
+  listings: 0,
+  failListing: false,
+}))
+
+vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return shared.android } }))
+vi.mock('@/app/lib/android-presentation', () => ({
+  captureAndroidNotesAccess: () => () => true,
+  androidDomainCanWrite: () => true,
+}))
+vi.mock('@/app/stores/use-auth-store', async () => {
+  const { create } = await import('zustand')
+  return { useAuthStore: create(() => ({ canWrite: () => true })) }
+})
+vi.mock('@/app/stores/use-sync-store', async () => {
+  const { create } = await import('zustand')
+  return { useSyncStore: create(() => ({ isOnline: true })) }
+})
+vi.mock('@/app/stores/use-etebase-store', async () => {
+  const { create } = await import('zustand')
+  const later = () => new Promise((resolve) => setTimeout(resolve, 5))
+  const store = create(() => ({
+    account: {}, accountFingerprint: 'account-a', isInitialized: true, restoreBlocked: false,
+    domainLoadState: { notes: 'loaded' },
+    collections: { notes: [] as { uid: string }[] },
+    reconcileCollections: async () => {
+      shared.listings += 1
+      await later()
+      if (shared.failListing) throw new Error('listing failed')
+      store.setState({ collections: { notes: [...shared.serverNotebooks] } })
+    },
+    createCollection: async () => {
+      await later()
+      shared.creates += 1
+      const notebook = { uid: `notebook-${shared.creates}` }
+      shared.serverNotebooks.push(notebook)
+      store.setState({ collections: { notes: [...store.getState().collections.notes, notebook] } })
+      return notebook.uid
+    },
+  }))
+  return { useEtebaseStore: store }
+})
+
+// One exclusive lock per name, granted in request order, as navigator.locks does.
+function fakeLocks() {
+  const tails = new Map<string, Promise<unknown>>()
+  return {
+    request: vi.fn((name: string, work: () => Promise<unknown>) => {
+      const run = (tails.get(name) ?? Promise.resolve()).then(() => work())
+      tails.set(name, run.catch(() => undefined))
+      return run
+    }),
+  }
+}
+
+async function openTab() {
+  vi.resetModules()
+  const { ensureFirstNotebook } = await import('@/app/lib/first-notebook')
+  // The tab opened Notes after a listing with no notebook.
+  const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
+  useEtebaseStore.setState({ collections: { notes: [] } } as never)
+  return ensureFirstNotebook
+}
+
+beforeEach(() => {
+  Object.assign(shared, { android: false, serverNotebooks: [], creates: 0, listings: 0, failListing: false })
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: fakeLocks() })
+})
+
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'locks')
+})
+
+describe('the first notebook in two tabs of one browser', () => {
+  it('creates one notebook when two tabs open Notes at the same moment', async () => {
+    const [first, second] = [await openTab(), await openTab()]
+    const results = await Promise.all([
+      first('account-a', false, 'Personal Notes'),
+      second('account-a', false, 'Personal Notes'),
+    ])
+    expect(results).toEqual(['ready', 'ready'])
+    expect(shared.creates).toBe(1)
+    expect(shared.serverNotebooks).toHaveLength(1)
+  })
+
+  it('creates nothing when another tab already made the notebook after this tab listed none', async () => {
+    shared.serverNotebooks.push({ uid: 'made-in-another-tab' })
+    const ensure = await openTab()
+    await expect(ensure('account-a', false, 'Personal Notes')).resolves.toBe('ready')
+    expect(shared.creates).toBe(0)
+  })
+
+  it('lists nothing for the new account when the tab switches accounts while it waits for the lock', async () => {
+    const first = await openTab()
+    const second = await openTab()
+    // The tabs share the mocked store; each has its own account epoch, as each page does.
+    const { bumpAccountEpoch: switchSecondTab } = await import('@/app/lib/account-epoch')
+    const results = Promise.all([
+      first('account-a', false, 'Personal Notes'),
+      second('account-a', false, 'Personal Notes'),
+    ])
+    // The second tab is queued behind the first one's lock when its account changes.
+    switchSecondTab()
+    await expect(results).resolves.toEqual(['ready', 'unavailable'])
+    expect(shared.listings).toBe(1)
+    expect(shared.creates).toBe(1)
+  })
+
+  it('creates nothing when the fresh listing fails, and says the listing failed', async () => {
+    shared.failListing = true
+    const ensure = await openTab()
+    await expect(ensure('account-a', false, 'Personal Notes')).resolves.toBe('list-failed')
+    expect(shared.creates).toBe(0)
+  })
+
+  it('keeps the Android app on its path: no lock and no extra listing before the first create', async () => {
+    shared.android = true
+    const ensure = await openTab()
+    await expect(ensure('account-a', false, 'Personal Notes')).resolves.toBe('ready')
+    expect(shared.creates).toBe(1)
+    expect(shared.listings).toBe(0)
+    expect((navigator as Navigator & { locks: ReturnType<typeof fakeLocks> }).locks.request).not.toHaveBeenCalled()
+  })
+})

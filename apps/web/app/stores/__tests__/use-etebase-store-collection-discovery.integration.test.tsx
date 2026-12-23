@@ -81,6 +81,13 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
     getState: () => ({ initialize: vi.fn(async () => {}), loadFromRemote: vi.fn(async () => {}) }),
   },
 }))
+// A signed-in browser account starts the Notes link session, which keeps its own
+// store watcher (tested in use-note-contact-link-store). These tests count the
+// discovery and queue watchers only.
+vi.mock('@/app/stores/use-note-contact-link-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/stores/use-note-contact-link-store')>(),
+  startNoteContactLinkSession: vi.fn(() => () => undefined),
+}))
 
 import { _createdCollectionMarksForTests, CONTACTS_REQUEST_TIMEOUT_MS, useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'

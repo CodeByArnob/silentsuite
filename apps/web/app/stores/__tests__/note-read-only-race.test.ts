@@ -72,7 +72,7 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 
 import { _resetForTests as resetOfflineQueue, casStub, getAll, replay } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache, sealQueuePayload } from '@/app/lib/data-cache'
-import { _resetDeletedNotebooksForTests, useEtebaseStore } from '../use-etebase-store'
+import { _resetDeletedNotebooksForTests, _settleDeletedNotebookReconcileForTests, useEtebaseStore } from '../use-etebase-store'
 import {
   beginClosingNoteSave,
   endClosingNoteSave,
@@ -844,19 +844,21 @@ describe('an editor save that runs across the replay holding its note as read-on
         const { account, shared, item, payload, refusedWith } = await closedOverReadOnly()
         holdNoteDraft(item.uid, { draft: DRAFT, base: TYPED_ON, failed: refusedWith as any })
         await settleNoteTextForCount()
-        // An editor that opened on the text saves it, the notebook still read-only.
-        const opensOfSave = async () => {
-          const before = opens.count
-          expect(await saveHeld(item.uid)).toEqual({ saved: false, refusedWith: 'read-only' })
-          return opens.count - before
-        }
-        const usual = await opensOfSave()
+        // The list shows the notebook read-only by now, as the refusal's reconcile makes it.
+        await _settleDeletedNotebookReconcileForTests()
+        expect(useNotebookStore.getState().lists.find((list) => list.id === shared.uid)?.accessLevel).toBe(0)
         // Another tab's failed Save as a copy writes the record again, with the same text, and tells this page.
         const { record } = await recordNow()
         expect(await casStub(record.id, record.rev, { sealed: record.sealed }, queueGuard())).toBe(true)
         otherTab.tells!.written(item.uid, record.id, record.rev! + 1)
-        // Precondition: told of that write, the save first reads whether the record still holds the text.
-        expect(await opensOfSave()).toBe(usual + 1)
+        // An editor that opened on the text saves it. Precondition: the page heard of that write, so the save opens the
+        // record again at once; a page that did not hear of it would read the queue first.
+        let readQueue = false
+        hook.beforeNextRead = async () => { readQueue = true }
+        const before = opens.count
+        expect(await saveHeld(item.uid)).toEqual({ saved: false, refusedWith: 'read-only' })
+        expect([opens.count - before, readQueue]).toEqual([1, false])
+        hook.beforeNextRead = null
         holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: typedAgain }, base: TYPED_ON, failed: refusedWith as any })
         await settleNoteTextForCount()
 

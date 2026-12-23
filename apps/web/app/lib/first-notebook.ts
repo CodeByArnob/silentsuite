@@ -9,6 +9,8 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 export type SetupResult = 'ready' | 'read-only' | 'offline' | 'unavailable' | 'list-failed' | 'failed'
 const inFlight = new Map<string, Promise<SetupResult>>()
 const needsRefresh = new Set<string>()
+// A listing that never answers would hold the browser lock and keep syncing paused.
+const LISTING_PAGE_TIMEOUT_MS = 30_000
 
 // Tabs of one browser opening Notes at once take turns, so the tab that waited lists the notebook the other one
 // made. The Android app has one page and keeps today's path.
@@ -54,7 +56,8 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
           // A missing create response, or another tab of this browser, can hide a notebook that
           // already exists. Only a successful fresh listing can authorize a create.
           try {
-            await useEtebaseStore.getState().reconcileCollections('notes')
+            await useEtebaseStore.getState().reconcileCollections('notes',
+              ...(isAndroidBundle ? [] : [{ pageTimeoutMs: LISTING_PAGE_TIMEOUT_MS }] as const))
           } catch {
             // After a create that was not confirmed, the notebook may exist: keep saying so.
             if (!current()) return 'unavailable'

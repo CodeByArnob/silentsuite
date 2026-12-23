@@ -4041,8 +4041,9 @@ interface EtebaseActions {
 
   /**
    * Re-list remote collections and reconcile local state with active collections.
+   * `pageTimeoutMs` fails a notes-only listing whose page does not settle in time.
    */
-  reconcileCollections: (scope?: 'notes') => Promise<void>
+  reconcileCollections: (scope?: 'notes', options?: { pageTimeoutMs?: number }) => Promise<void>
   updateAndroidDomainTracking: () => CollectionTypeKey[]
 
   /**
@@ -5024,7 +5025,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     return restored
   },
 
-  reconcileCollections: async (scope) => {
+  reconcileCollections: async (scope, options) => {
     const accountEpoch = getAccountEpoch()
     const { account, syncEngine, accountFingerprint } = get()
     const offline = syncSession?.epoch === accountEpoch ? syncSession.offline : undefined
@@ -5045,7 +5046,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const listedTypes = scope ? [scope] : LISTED_COLLECTION_TYPES
       const discover = async () => {
         if (scope !== 'notes') return ensureCollectionsForAccount(account, core, accountEpoch)
-        const notes = await core.listCollections(account, core.COLLECTION_TYPE_NOTES)
+        const notes = await (options
+          ? core.listCollections(account, core.COLLECTION_TYPE_NOTES, options)
+          : core.listCollections(account, core.COLLECTION_TYPE_NOTES))
         assertCurrentAccountEpoch(accountEpoch)
         return { ...get().collections, notes }
       }

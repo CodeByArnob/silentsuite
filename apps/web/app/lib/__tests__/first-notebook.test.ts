@@ -148,6 +148,39 @@ describe('the first notebook in two tabs of one browser', () => {
     expect(shared.creates).toBe(1)
   })
 
+  it('keeps the newer attempt on record when the older one settles after it began', async () => {
+    Reflect.deleteProperty(navigator, 'locks')
+    let commit!: () => void
+    shared.createGate = new Promise<void>((resolve) => { commit = resolve })
+    const ensure = await openTab()
+    const { bumpAccountEpoch } = await import('@/app/lib/account-epoch')
+    const before = ensure('account-a', false, 'Personal Notes')
+    bumpAccountEpoch()
+    const after = ensure('account-a', false, 'Personal Notes')
+    // The older attempt has settled and the newer one's create is out.
+    await vi.waitFor(() => expect(shared.createArgs).toHaveLength(1))
+    const again = ensure('account-a', true, 'Personal Notes')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(shared.createArgs).toHaveLength(1)
+    commit()
+    await expect(Promise.all([before, after, again])).resolves.toEqual(['unavailable', 'ready', 'ready'])
+  })
+
+  it('keeps the Android app on the attempt already out when the account signs in again', async () => {
+    shared.android = true
+    let commit!: () => void
+    shared.createGate = new Promise<void>((resolve) => { commit = resolve })
+    const ensure = await openTab()
+    const { bumpAccountEpoch } = await import('@/app/lib/account-epoch')
+    const before = ensure('account-a', false, 'Personal Notes')
+    await vi.waitFor(() => expect(shared.createArgs).toHaveLength(1))
+    bumpAccountEpoch()
+    const after = ensure('account-a', true, 'Personal Notes')
+    commit()
+    await expect(Promise.all([before, after])).resolves.toEqual(['unavailable', 'failed'])
+    expect(shared.listings).toBe(0)
+  })
+
   it('creates nothing when the fresh listing fails, and says the listing failed', async () => {
     shared.failListing = true
     const ensure = await openTab()

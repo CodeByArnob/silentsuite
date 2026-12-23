@@ -3393,7 +3393,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Hosted: tab only until the token exchange confirms "Keep me signed in".
       await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       // The scope of a hosted sign-in names no account until Billing confirms one, so nothing is saved meanwhile.
-      if (current()) holdOwnedPreferences(false)
+      const undisturbed = current() && holdOwnedPreferences(false)
       const waiting = sessionScopeVersion()
       try {
         const persistedSession = await secureGet('etebase_session')
@@ -3469,8 +3469,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = await res.json()
       const confirmedRememberDevice = data.rememberDevice === true
       if (!current()) return
-      if (sessionScopeVersion() !== waiting) {
-        // An answer for the last account moved the scope back to it meanwhile, and read its names again.
+      if (!undisturbed || sessionScopeVersion() !== waiting) {
+        // An answer for the last account came in meanwhile: it read its names again, or moved the scope back to it.
         if (!(await resetInMemoryAccountState('hosted-login', current, owner)) || !current()) return
         await secureSet('etebase_session', savedSession, { persist: false, current })
         if (!current()) return

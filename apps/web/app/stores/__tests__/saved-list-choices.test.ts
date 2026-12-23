@@ -617,18 +617,22 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
       stopWatching()
     })
 
-    it('an answer for the first account while another one signs in leaves nothing of the first', async () => {
+    it.each(['before', 'after'])('an answer for the first account while another one signs in, %s its session is saved, leaves nothing of the first', async (moment) => {
       const page = await signInAndChoose(kind, true)
       page.labelColors.setState({ colors: { synthetic: '#ef4444' } })
       const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
       const { secureGet } = await import('@/app/lib/secure-storage')
-      vi.mocked(issueBillingLinkProof).mockImplementationOnce(async () => {
+      const answer = vi.fn(async () => {
+        expect(await secureGet('etebase_session')).toBe('SYNTHETIC-SESSION-LOGIN')
+        expect(page.scope.getSessionScope()).toBe(moment === 'before' ? 'device' : 'tab')
         expect(await page.auth.getState().refreshSession()).toBe(true)
         expect(page[kind].names()).toContain('Account A')
         billingAnswers('B', rememberDevice)
-        return 'synthetic-link-proof'
       })
+      if (moment === 'before') vi.spyOn(await import('@/app/lib/offline-queue'), 'clearAll').mockImplementationOnce(answer)
+      else vi.mocked(issueBillingLinkProof).mockImplementationOnce(async () => { await answer(); return 'synthetic-link-proof' })
       await page.auth.getState().login(USERS.B.email, 'synthetic-password', undefined, rememberDevice)
+      expect(answer).toHaveBeenCalledTimes(1)
       expect(page.auth.getState().user?.id).toBe(USERS.B.id)
       expect(await secureGet('etebase_session')).toBe('SYNTHETIC-SESSION-LOGIN')
       expect(page[kind].names()).not.toContain('Account A')

@@ -468,6 +468,9 @@ Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" 
 
 # Remove the installed Bridge executable and installer log
 Remove-Item -Force "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe", "$env:LOCALAPPDATA\SilentSuite\install.log" -ErrorAction SilentlyContinue
+
+# Remove the Bridge's temporary files
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge\temp" -ErrorAction SilentlyContinue
 ```
 
 This keeps your accounts, settings and the decrypted local cache in `%LOCALAPPDATA%\SilentSuite\silentsuite-bridge`, so a later install can use them again.

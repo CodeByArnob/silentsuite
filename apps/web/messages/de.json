@@ -757,7 +757,7 @@
     "error": "Die Kalenderansichten konnten nicht gespeichert werden. Versuche es erneut."
   },
   "CalendarWorkspace": {
-    "offline": "Du bist offline. Neue Termine und Änderungen brauchen eine Verbindung.",
+    "offline": "Du bist offline. Die meisten Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
     "offlineNotLoaded": "Du bist offline. Dein Kalender erscheint hier, sobald du wieder online bist.",
     "today": "Heute",
     "previous": "Zurück",

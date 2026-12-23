@@ -216,7 +216,6 @@ function CalendarPageBody() {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
   const customText = useTranslations('CustomCalendarViews')
-  const android = useTranslations('AndroidSettings')
   const isOnline = useSyncStore((s) => s.isOnline)
   // No events and an unfinished load: the account may still have some.
   const notLoaded = useEtebaseStore((s) => s.domainLoadState.calendar !== 'loaded') && events.length === 0
@@ -565,10 +564,11 @@ function CalendarPageBody() {
 
   return (
     <div className={`flex h-full flex-col ${isAndroidBundle ? 'gap-1 md:gap-3' : 'gap-3'}`}>
+      {/* New events, edits and deletions are queued offline. Moving to another calendar and splitting a series are not. */}
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {notLoaded ? calendarText('offlineNotLoaded') : isAndroidBundle ? android('offline') : calendarText('offline')}
+          {calendarText(notLoaded ? 'offlineNotLoaded' : 'offline')}
         </div>
       )}
 

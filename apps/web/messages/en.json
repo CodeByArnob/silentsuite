@@ -757,7 +757,7 @@
     "error": "Could not save your calendar views. Try again."
   },
   "CalendarWorkspace": {
-    "offline": "You are offline. New events and edits need a connection.",
+    "offline": "You are offline. Most changes sync when you reconnect.",
     "offlineNotLoaded": "You're offline. Your calendar will show here when you're back online.",
     "today": "Today",
     "previous": "Previous",

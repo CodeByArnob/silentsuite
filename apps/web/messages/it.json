@@ -110,7 +110,9 @@
     "connectionHelp": "Controlla la connessione e l'indirizzo del server. Se gestisci il server, potrebbe essere necessario consentire l'accesso all'app desktop.",
     "checkAgain": "Controlla di nuovo",
     "finishInBrowser": "Completa nel browser",
-    "logOut": "Esci"
+    "logOut": "Esci",
+    "offline": "Sei ancora connesso. SilentSuite si apre quando torna la connessione.",
+    "logOutOffline": "Uscire? Le modifiche non sincronizzate verranno eliminate."
   },
   "KeptChanges": {
     "title": "Modifiche conservate su questo dispositivo",

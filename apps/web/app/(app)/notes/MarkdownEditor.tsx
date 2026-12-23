@@ -791,6 +791,24 @@ const capsLockShift = Prec.high(
   }),
 )
 
+/**
+ * Chromium and WebKit keep one undo history for the whole page. When its
+ * newest step is an edit of the text, Ctrl+Z pressed in another field, such as
+ * the title, reaches the editor as a beforeinput event, and the history would
+ * undo the text there. This takes that event, so undo and redo change the
+ * text only while the text has the focus. Prec.high keeps it ahead of the
+ * history's own handler, also once the history is taken out and put back.
+ */
+const historyOnlyWithFocus = Prec.high(
+  EditorView.domEventHandlers({
+    beforeinput(event, view) {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+      // Not view.hasFocus, which is also false while the window does not have the focus.
+      return view.root.activeElement !== view.contentDOM
+    },
+  }),
+)
+
 /** Whether a paste or a drop carries what CodeMirror inserts as text: plain text, or else a list of links. */
 function carriesText(data: DataTransfer): boolean {
   return data.getData('text/plain') !== '' || data.getData('text/uri-list') !== ''
@@ -902,7 +920,8 @@ function refuseInputWithoutText(report: (refused: RefusedInput) => void): Extens
  * Plain-text Markdown editor built on CodeMirror 6: syntax highlighting, list
  * and quote continuation on Enter, Tab/Shift-Tab indentation, undo history
  * (redo on Mod-Shift-z everywhere and Ctrl-y outside macOS; it starts afresh
- * when a new value comes from outside), find and replace
+ * when a new value comes from outside, and changes the text only while the text
+ * has the focus), find and replace
  * (Mod-f), Mod-b and Mod-i to turn bold and italic markup on or off, and
  * Mod-k for link markup.
  * Keyboard focus can still leave the editor through CodeMirror's tab-focus
@@ -966,6 +985,7 @@ export function MarkdownEditor({
           search({ top: true }),
           highlightSelectionMatches(),
           capsLockShift,
+          historyOnlyWithFocus,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),
           keymap.of([...notesKeymap, ...baseKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           EditorView.lineWrapping,

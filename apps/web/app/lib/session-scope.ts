@@ -397,11 +397,13 @@ function savedOwner(raw: string): string | null {
 }
 
 // While a change of account waits for its reset, the scope names the new account and the stores still
-// hold the old one's names. Saving or reading then would mix the two, so neither happens.
+// hold the old one's names. Saving or reading then would mix the two, so neither happens. A Billing retry can
+// still stop after its reset, with the old account shown, so there they stay held until it shows the new one.
 let ownedPreferencesHeld = false
 
 /**
- * Held before the scope moves to another account than the one shown; an account reset that completes lets go.
+ * Held before the scope moves to another account than the one shown. An account reset that completes lets go,
+ * except the resets of a hosted sign-in and a Billing retry, which let go themselves later.
  * Returns whether they were held before.
  */
 export function holdOwnedPreferences(held: boolean): boolean {
@@ -412,7 +414,8 @@ export function holdOwnedPreferences(held: boolean): boolean {
 
 /**
  * Lets go after a sign-in that stopped while the names were held, and reads those of `shown`, the account the
- * page still shows. When the scope already names another account, that account's reset lets go instead.
+ * page still shows. When the scope already names another account, that account's reset or Billing retry lets go
+ * instead.
  */
 export function releaseOwnedPreferences(shown: string | undefined): void {
   const owner = preferenceOwner()

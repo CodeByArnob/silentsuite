@@ -1424,7 +1424,7 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
-    fun rendererLossAndBackOnTheSetupPageAskAgainWithoutConfiguring() = firstOpenSetup("setup-renderer") { f ->
+    fun rendererLossAndCancelOnTheSetupPageAskAgainWithoutConfiguring() = firstOpenSetup("setup-renderer") { f ->
         ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
             val first = setupPage(f)
             onMain {

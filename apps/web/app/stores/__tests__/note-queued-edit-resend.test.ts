@@ -11,11 +11,12 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 import { _resetForTests as resetOfflineQueue, casStub, getAll } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '../use-etebase-store'
+import * as noteStore from '../use-note-store'
 import { resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
 import { _resetOwedReplayForTests, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '../use-sync-store'
-import { EtebaseRequest, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, serverText } from './web744-sdk-fixture'
+import { Etebase, EtebaseRequest, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, serverText } from './web744-sdk-fixture'
 import { SharingServer } from './read-only-sharing-server'
 
 // An edit typed offline waits in the queue, and the reconnect replays it once. That replay can leave
@@ -108,6 +109,29 @@ describe('a waiting note edit after a replay that could not send it', () => {
   }
   const queued = async () => (await getAll(queueGuard())).map((entry) => entry.held ?? 'waiting')
 
+  /** Stops the next encryption (`setContent`) or decryption (`getContent`) of a note's text, as in a tab frozen there. */
+  function holdNextText(step: 'setContent' | 'getContent') {
+    const proto = Etebase.Item.prototype
+    const original = proto[step]
+    let arrived = () => {}
+    const arrivedPromise = new Promise<void>((resolve) => { arrived = resolve })
+    let release = () => {}
+    const open = new Promise<void>((resolve) => { release = resolve })
+    proto[step] = async function (...args: unknown[]) {
+      proto[step] = original
+      arrived()
+      await open
+      return original.apply(this, args)
+    }
+    return { arrived: arrivedPromise, release }
+  }
+
+  /** The waiting edit leaves the shared queue, as after a Discard in another tab. */
+  async function discardInAnotherTab() {
+    const [record] = await getAll(queueGuard())
+    expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+  }
+
   it('sends the newer text at the next poll when a save joined the edit before its write', async () => {
     const note = await editTypedOffline()
     const newer = await overtaken(note, DRAFT, reconnect)
@@ -179,6 +203,66 @@ describe('a waiting note edit after a replay that could not send it', () => {
     const before = server.requests.length
     for (let n = 0; n < 4; n += 1) expect(await poll()).toBe(0)
     expect([server.requests.length, server.writes().length]).toEqual([before, 0])
+  })
+
+  it.each(['the reconnect', 'a later poll'] as const)('does not send an edit discarded while %s prepared its write', async (sender) => {
+    const note = await editTypedOffline()
+    if (sender === 'a later poll') {
+      server.offline = true
+      expect(await reconnect()).toBe(0)
+      server.offline = false
+    }
+    const encryption = holdNextText('setContent')
+    const running = sender === 'a later poll' ? replayAfterServerAnswered(queueGuard().accountEpoch) : reconnect()
+    await encryption.arrived
+    await discardInAnotherTab()
+    encryption.release()
+    expect(await running).toBe(0)
+    expect([await note.text(), server.writes().length, await queued()]).toEqual([BASE.content, 0, []])
+    for (let n = 0; n < 4; n += 1) expect(await poll()).toBe(0)
+    expect(server.writes()).toEqual([])
+  })
+
+  it('sends only the newer text when a save joined the edit while the reconnect prepared its write', async () => {
+    const note = await editTypedOffline()
+    const encryption = holdNextText('setContent')
+    const running = reconnect()
+    await encryption.arrived
+    const newer = await typeMore(note.uid, DRAFT)
+    encryption.release()
+    expect(await running).toBe(0)
+    expect([await note.text(), server.writes().length]).toEqual([BASE.content, 0])
+    expect(await poll()).toBe(1)
+    expect([await note.text(), server.writes().length, await queued()]).toEqual([newer, 1, []])
+  })
+
+  it('does not count an edit the server already has as sent when a save joined it while the replay read the note', async () => {
+    const note = await editTypedOffline()
+    // The write lands and its answer is lost, so the edit still waits.
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const answer = await server.handle(url, options)
+      if (url.includes('item/transaction')) throw new TypeError('Network request failed')
+      return answer
+    }
+    expect(await reconnect()).toBe(0)
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+    expect([await note.text(), await queued()]).toEqual([DRAFT, ['waiting']])
+    // The offline copy is on and its first refresh is done: the replay recognizes its own text on the server.
+    useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase: vi.fn() })
+    const accepted = vi.spyOn(noteStore, 'noteReplayAccepted')
+    try {
+      const read = holdNextText('getContent')
+      const running = reconnect()
+      await read.arrived
+      const newer = await typeMore(note.uid, DRAFT)
+      read.release()
+      expect(await running).toBe(0)
+      expect([accepted.mock.calls.length, server.writes().length]).toEqual([0, 1])
+      expect(await reconnect()).toBe(1)
+      expect([await note.text(), await queued(), accepted.mock.calls.length]).toEqual([newer, [], 1])
+    } finally {
+      accepted.mockRestore()
+    }
   })
 
   it('sends at the next poll an edit whose reconnect could not reach the server', async () => {

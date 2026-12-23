@@ -6116,23 +6116,31 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           // After the proof, right before the write: this exact record must still be the item's
           // only, unheld custody at this revision. A successor that replaced it, or was already
-          // written and acknowledged meanwhile, is never overwritten by these older bytes.
-          const current = await readOutstanding({ collectionType: entry.collectionType, itemUid }, guard)
-          assertOfflineQueueAccountGuard(guard, get())
-          const live = current.length === 1 ? current[0] : undefined
-          if (!live?.sealed || live.id !== entry.id || live.rev !== rev || live.held) {
-            throw new ReplayNotConfirmedError('Sealed custody changed during replay')
+          // written and acknowledged meanwhile, is never overwritten by these older bytes, and
+          // text discarded meanwhile is not sent. The write runs this once its text is encrypted,
+          // so a tab that stalled while it prepared the write reads the queue after that.
+          const assertStillQueued = async () => {
+            const current = await readOutstanding({ collectionType: entry.collectionType, itemUid }, guard)
+            assertOfflineQueueAccountGuard(guard, get())
+            const live = current.length === 1 ? current[0] : undefined
+            if (!live?.sealed || live.id !== entry.id || live.rev !== rev || live.held) {
+              throw new ReplayNotConfirmedError('Sealed custody changed during replay')
+            }
           }
           // A previous attempt may have committed before the tab closed or
           // the offline base could be retired. Acknowledge that exact body.
           let written: { kind: 'saved'; etag: string } | { kind: 'conflict' }
           try {
-            written = alreadySaved ? { kind: 'saved' as const, etag: provedRevision }
-              : await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
+            if (alreadySaved) {
+              await assertStillQueued()
+              written = { kind: 'saved', etag: provedRevision }
+            } else {
+              written = await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
                 etagOverride: provedRevision,
                 deps: [collection.item],
-                beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+                beforeDispatch: assertStillQueued,
               })
+            }
           } catch (err) {
             // A note edit refused with 403 because this account can no longer edit its notebook is
             // held at once, with no retry spent: sending it again would only be refused again.

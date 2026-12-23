@@ -7045,7 +7045,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // the copy stays, since taking it back could leave the item in neither place.
       const keptBoth = (): null => {
         if (!options?.suppressErrorToast) {
-          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`)
+          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
         }
         return null
       }

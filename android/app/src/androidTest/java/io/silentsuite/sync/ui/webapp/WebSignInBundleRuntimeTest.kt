@@ -55,7 +55,8 @@ class WebSignInBundleRuntimeTest {
             }
             var view: WebView? = null
             scenario.onActivity { activity ->
-                view = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? WebView
+                val frame = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup
+                view = frame?.getChildAt(0) as? WebView
             }
             val web = requireNotNull(view) { "sign-in view" }
             val deadline = System.currentTimeMillis() + 30_000

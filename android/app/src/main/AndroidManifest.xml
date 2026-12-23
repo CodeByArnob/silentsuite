@@ -352,7 +352,8 @@
         <activity
             android:name=".ui.webapp.WebSignInActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.webapp.WebAppActivity"
             android:exported="false"

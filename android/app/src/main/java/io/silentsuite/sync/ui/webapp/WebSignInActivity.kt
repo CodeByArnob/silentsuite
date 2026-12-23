@@ -16,6 +16,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
@@ -24,6 +25,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
 import io.silentsuite.sync.ui.setup.SessionHandoff
 import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
@@ -159,7 +161,11 @@ class WebSignInActivity : BaseActivity() {
             }
         }
         view.webChromeClient = WebChromeClient()
-        setContentView(view)
+        // The keyboard must not cover the password field; BaseActivity only pads for the system bars.
+        setContentView(FrameLayout(this).apply {
+            addView(view)
+            applySystemBarInsetsAsPadding(includeIme = true)
+        })
         view.loadUrl(bundle.originUrl + bundle.startPath)
     }
 

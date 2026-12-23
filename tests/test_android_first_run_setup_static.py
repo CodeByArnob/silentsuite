@@ -165,7 +165,7 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     assert (RES / "drawable/ic_chevron_up.xml").exists()
     manifest = source(MAIN / "AndroidManifest.xml")
     login_decl = manifest.split('android:name=".ui.setup.LoginActivity"', 1)[1].split("</activity>", 1)[0]
-    assert 'android:theme="@style/AppTheme.Material3"' in login_decl
+    assert 'android:theme="@style/AppTheme.Material3.FirstRun"' in login_decl
 
 
 def test_setup_has_approved_stage_surface_stable_ids_and_copy():

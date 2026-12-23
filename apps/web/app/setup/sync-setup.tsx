@@ -2,23 +2,25 @@
 
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CalendarDays, CheckSquare, CircleUserRound, SlidersHorizontal, StickyNote, Users, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, CalendarDays, CheckSquare, CirclePlus, CircleUserRound, LockKeyhole, Smartphone, StickyNote, Users, type LucideIcon } from 'lucide-react'
 import { connectAndroidSettings, integrationTypes, type AndroidSettingsArgs, type SetupMode } from '@/app/lib/android-settings-channel'
 
 type Modes = AndroidSettingsArgs['saveSetupModes']
 type Type = keyof Modes
-type Step = 'welcome' | Type | 'notes' | 'saving'
+type Step = 'welcome' | Type | 'notes' | 'using'
 type Progress = { step: number; custom: boolean; modes: Modes }
 
 const recommended: Modes = { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' }
 const icons: Record<Exclude<Step, 'welcome'>, LucideIcon> = {
-  contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, saving: CircleUserRound,
+  contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, using: Smartphone,
 }
+const usingPoints = [['apps', Smartphone], ['save', CircleUserRound], ['sync', LockKeyhole], ['add', CirclePlus]] as const
 const muted = 'leading-6 text-[rgb(var(--muted))]'
 
 function stepsFor(custom: boolean, modes: Modes): Step[] {
   const inApps = !custom || integrationTypes.some(type => modes[type] === 'androidOnly')
-  return ['welcome', ...(custom ? ['contacts', 'calendar', 'tasks', 'notes'] as const : []), ...(inApps ? ['saving'] as const : [])]
+  // Both paths show every type: the recommended one explains it, the other one asks.
+  return ['welcome', ...(custom ? ['contacts', 'calendar'] as const : ['calendar', 'contacts'] as const), 'tasks', 'notes', ...(inApps ? ['using'] as const : [])]
 }
 
 export function AndroidSyncSetup() {
@@ -100,6 +102,8 @@ export function AndroidSyncSetup() {
 
   const Icon = step === 'welcome' ? null : icons[step]
   const isType = step === 'contacts' || step === 'calendar' || step === 'tasks'
+  const asks = custom && isType
+  const explains = !asks && step !== 'welcome' && step !== 'using'
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col gap-6 bg-[rgb(var(--background))] px-5 py-6 text-[rgb(var(--foreground))]">
@@ -119,22 +123,42 @@ export function AndroidSyncSetup() {
         {Icon
           ? <span aria-hidden className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[rgb(var(--primary)/0.12)] text-[rgb(var(--primary-text))]"><Icon size={28} /></span>
           : <span aria-hidden className="block h-14 w-14 rounded-2xl bg-[url('/logo-mark-dark.svg')] bg-cover" />}
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">{t(isType ? step : `${step}Title`)}</h1>
-        {!isType && step !== 'welcome' && <p className={muted}>{t(`${step}Detail`)}</p>}
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">{t(step === 'welcome' || step === 'using' ? `${step}Title` : step)}</h1>
+        {explains && (
+          <div className="space-y-3">
+            <p className="font-medium">{t(`info.${step}.lead`)}</p>
+            <p className={muted}>{t(`info.${step}.detail`)}</p>
+            {step !== 'notes' && <p className={muted}>{t('infoSync')}</p>}
+          </div>
+        )}
       </header>
 
       {step === 'welcome' && (
         <fieldset disabled={saving} className="min-w-0 space-y-3">
           <legend className="sr-only">{t('welcomeTitle')}</legend>
-          {option('setup', 'recommended', !custom, () => setProgress({ step: 0, custom: false, modes }), t('usual'), t('usualDetail'), t('recommended'))}
+          {option('setup', 'recommended', !custom, () => setProgress({ step: 0, custom: false, modes }), t('usual'), t('usualDetail'))}
           {option('setup', 'custom', custom, () => setProgress({ step: 0, custom: true, modes }), t('custom'), t('customDetail'))}
         </fieldset>
       )}
-      {isType && (
+      {asks && (
         <fieldset disabled={saving} className="min-w-0 space-y-3">
           <legend className="sr-only">{t(step)}</legend>
           {(step === 'tasks' ? ['webOnly', 'androidOnly'] as const : ['androidOnly', 'webOnly'] as const).map(mode => typeOption(step, mode))}
         </fieldset>
+      )}
+
+      {step === 'using' && (
+        <ul className="space-y-5">
+          {usingPoints.map(([point, PointIcon]) => (
+            <li key={point} className="flex gap-3">
+              <PointIcon aria-hidden size={20} className="mt-0.5 shrink-0 text-[rgb(var(--primary-text))]" />
+              <span className="min-w-0 space-y-0.5">
+                <span className="block font-medium">{t(`using.${point}.title`)}</span>
+                <span className="block text-sm leading-5 text-[rgb(var(--muted))]">{t(`using.${point}.detail`)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
 
       <div className="mt-auto space-y-3">

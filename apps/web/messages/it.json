@@ -573,6 +573,11 @@
       "PERMISSION_NEEDED": "Autorizzazione necessaria",
       "TASK_APP_NEEDED": "Installa un’app per le attività compatibile",
       "SETUP_NEEDED": "Configurazione necessaria"
+    },
+    "add": {
+      "calendar": "Aggiungi calendario",
+      "tasks": "Aggiungi elenco attività",
+      "contacts": "Aggiungi rubrica"
     }
   },
   "AndroidTransfers": {
@@ -1558,10 +1563,10 @@
   "SyncSetup": {
     "welcomeTitle": "Ti diamo il benvenuto in SilentSuite",
     "recommended": "Consigliato",
-    "usual": "Usa le tue solite app",
-    "usualDetail": "Calendario e contatti nelle tue solite app. Attività e note in SilentSuite.",
+    "usual": "Usa la configurazione consigliata",
+    "usualDetail": "Calendario e contatti nelle app del telefono. Attività e note in SilentSuite.",
     "custom": "Scegli tu",
-    "customDetail": "Un’app alla volta.",
+    "customDetail": "Decidi per ogni voce.",
     "contacts": "Contatti",
     "contactsApp": "La tua app Contatti",
     "contactsAppDetail": "Mostra anche i nomi quando ti chiamano.",
@@ -1573,15 +1578,50 @@
     "tasksAppDetail": "Richiede Tasks.org o OpenTasks.",
     "webOnly": "SilentSuite",
     "webOnlyDetail": "Non visibili alle altre app.",
-    "notesTitle": "Note",
-    "notesDetail": "Le note restano in SilentSuite. Sono sperimentali: attivale nelle Impostazioni.",
-    "savingTitle": "Aggiungere qualcosa di nuovo",
-    "savingDetail": "Nelle altre app, salva nel tuo account SilentSuite.",
     "footer": "Puoi cambiare la scelta più tardi nelle Impostazioni.",
     "failed": "Impossibile salvare. Riprova.",
     "back": "Indietro",
     "progress": "Avanzamento della configurazione",
-    "continue": "Continua"
+    "continue": "Continua",
+    "info": {
+      "calendar": {
+        "lead": "Sincronizzato con il calendario del telefono",
+        "detail": "I tuoi eventi SilentSuite compaiono nell’app calendario che usi già. Lì puoi vederli, aggiungerli, modificarli ed eliminarli."
+      },
+      "contacts": {
+        "lead": "Sincronizzati con i contatti del telefono",
+        "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli."
+      },
+      "tasks": {
+        "lead": "Restano in SilentSuite",
+        "detail": "Vedi, aggiungi, modifichi ed elimini le attività qui in questa app. Le altre app del telefono non possono leggerle."
+      },
+      "notes": {
+        "lead": "Restano in SilentSuite",
+        "detail": "Leggi e scrivi le note qui in questa app. Le note sono sperimentali: attivale nelle Impostazioni."
+      }
+    },
+    "infoSync": "Ogni modifica si sincronizza tramite SilentSuite con crittografia end-to-end.",
+    "usingTitle": "Come funzionano le tue app con SilentSuite",
+    "using": {
+      "apps": {
+        "title": "Continua a usare le tue solite app",
+        "detail": "Lì vedi, aggiungi, modifichi ed elimini tutto. SilentSuite ne mostra lo stato di sincronizzazione, non le voci."
+      },
+      "save": {
+        "title": "Salva in SilentSuite",
+        "detail": "Quando aggiungi qualcosa, scegli un calendario, una rubrica o un elenco attività di SilentSuite. Ciò che salvi altrove non viene sincronizzato da SilentSuite."
+      },
+      "sync": {
+        "title": "Sincronizzato e crittografato",
+        "detail": "SilentSuite sincronizza ogni modifica con gli altri dispositivi, con crittografia end-to-end."
+      },
+      "add": {
+        "title": "Ti serve un altro calendario o rubrica?",
+        "detail": "Aggiungilo in SilentSuite. Poi compare nelle app del telefono."
+      }
+    },
+    "notes": "Note"
   },
   "EventInvitations": {
     "sharedCalendar": "Gli eventi con invitati non possono essere spostati in un calendario condiviso.",

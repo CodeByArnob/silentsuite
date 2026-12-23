@@ -109,13 +109,19 @@ For a self-hosted server, tap **Own server or classic app** instead. Then tap **
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Use your usual apps** (recommended) syncs calendars and contacts with Android.
-  Grant the requested permissions and choose your SilentSuite account when
-  saving events or contacts. Other apps with permission can also read these
-  copies. Tasks and notes stay in SilentSuite.
+- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
+  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
+  grant the requested permissions. Other apps with permission can also read
+  these copies.
 - **Choose yourself** asks separately for contacts, calendar and tasks. Pick
   **SilentSuite** each time to keep everything in SilentSuite on this phone.
   You can still sync across devices without granting calendar or contacts access.
+
+For anything you sync with your phone's apps, view, add, change and delete it
+there. When you add something, choose a SilentSuite calendar, address book or
+task list. SilentSuite does not sync what you save elsewhere. To get another
+calendar, address book or task list, open that page in SilentSuite and tap
+**Add calendar**, **Add address book** or **Add task list**.
 
 You can change these choices later in **Settings → System sync**.
 
@@ -171,7 +177,7 @@ under **System sync**.
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
 - **Only sync to Android** shows sync status and collections on the page.
-  From there you can check permissions or open the
+  From there you can add a collection, check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android

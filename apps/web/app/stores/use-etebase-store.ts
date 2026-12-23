@@ -717,6 +717,12 @@ export interface SealedEditingBase {
    * text comparison can prove this base, and only its revision can.
    */
   digestOnly?: string
+  /**
+   * With `digestOnly`: that record's `prior`, the digests of the texts this text replaced on that base. One of
+   * them may have reached the server with its answer lost, so a live note that holds exactly that text is this
+   * device's own earlier text, and a save over it is proved (noteHoldsPrior), as replay proves a queued edit.
+   */
+  prior?: string[]
 }
 
 function knownRevision(revision: unknown): revision is string {
@@ -739,6 +745,28 @@ async function noteMatchesBase(
   const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
   const title = core.noteFromEtebaseItem(itemUid, '', item.getMeta()).title
   return title === core.noteFromEtebaseItem(itemUid, '', { name: base.title }).title && text === base.content
+}
+
+/** The digest a sealed note record names a text by, in `base` and `prior`: its title as notes show it, and its content. */
+async function noteTextDigest(itemUid: string, meta: { name?: string }, content: string): Promise<string> {
+  const core = await import('@silentsuite/core')
+  return cacheSealedPayloadDigest(['note', core.noteFromEtebaseItem(itemUid, '', meta).title, content])
+}
+
+/** Whether the live note holds exactly one of the texts the text on this base replaced (SealedEditingBase.prior). */
+async function noteHoldsPrior(
+  item: any,
+  itemUid: string,
+  base: SealedEditingBase,
+  assertGuard: () => void,
+): Promise<boolean> {
+  if (!item || item.isDeleted || !base.prior?.length) return false
+  const raw = await item.getContent()
+  assertGuard()
+  const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+  const digest = await noteTextDigest(itemUid, item.getMeta(), text)
+  assertGuard()
+  return base.prior.includes(digest)
 }
 
 /**
@@ -907,6 +935,12 @@ export interface HeldNoteRecordRef {
    * page writes that same text, the record stays held as not confirmed.
    */
   unconfirmed?: string
+  /**
+   * Set once this page's write found the queued text its own was typed on in the record: a digest of that
+   * queued text, and the record's own base and the texts replaced on it, which the write kept. This page's
+   * later writes of text typed on that same queued text keep them too.
+   */
+  queued?: { digest: string } & Pick<SealedNotePayload, 'base' | 'prior'>
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -918,6 +952,9 @@ export interface ReopenedHeldNote {
   mtime: number
   /** Only the base's revision and digest are stored; its text is not. */
   base: { revision: string | null; digest: string }
+  /** The digests of the texts the draft replaced on that base, and the draft's own. */
+  prior: string[]
+  digest: string
   /**
    * Refused, or failed otherwise; 'target-missing' when replay found its note or notebook gone
    * (after a Retry, or for an offline edit): a page takes that text in as refused.
@@ -984,12 +1021,16 @@ export async function writeHeldNoteRecord(
     base.content,
   ])
   assertGuard()
+  const revision = knownRevision(base.revision) ? base.revision : null
+  // Typed on the queued text an earlier write of this page found in the record: the record keeps its own base.
+  const queued = known?.queued
+  const typedOnQueued = revision === null && queued?.digest === digest ? queued : undefined
   const payload: SealedNotePayload = {
     v: 2,
     kind: 'note',
     body: { content: draft.content, meta: { name: String(meta.name), mtime: Number(meta.mtime) } },
-    base: { revision: knownRevision(base.revision) ? base.revision : null, digest },
-    prior: [],
+    base: typedOnQueued?.base ?? { revision, digest },
+    prior: typedOnQueued?.prior ?? base.prior ?? [],
     ...(copy ? { copy } : {}),
   }
   const plaintext = JSON.stringify(payload)
@@ -1001,12 +1042,13 @@ export async function writeHeldNoteRecord(
   assertGuard()
   const stillUnconfirmed = known?.unconfirmed !== undefined && known.unconfirmed === unconfirmed
   const held: HeldTextReason = stillUnconfirmed ? 'base-changed' : reason
-  const mark = stillUnconfirmed ? { unconfirmed } : {}
+  const mark = { ...(stillUnconfirmed ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const seal = (text: string) => cacheSealQueuePayload(text, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const sealed = await seal(plaintext)
   assertGuard()
   if (!sealed) return known ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
@@ -1053,7 +1095,7 @@ export async function writeHeldNoteRecord(
       const nextHeld = current.held === 'target-missing' ? 'target-missing' : keep ? 'base-changed' : reason
       if (!await casStub(current.id, current.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}) }
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
     }
   }
   // This page knows no record, and the text was typed on queued text (no server revision): the
@@ -1061,8 +1103,11 @@ export async function writeHeldNoteRecord(
   // of this browser (openHeldNoteRecords) before this page's save went on as it. A record of the
   // note's own held text that opens to exactly that text, with no prepared copy, is updated in place
   // at the revision read, as a save replaces the queued text it was typed on, so the newer text is
-  // not left only in this page; a 'target-missing' mark stays. One that opens to any other text, or
-  // carries a copy, was stored by another tab: it is never replaced, and the insert below takes none.
+  // not left only in this page; a 'target-missing' mark stays. The record keeps its own base: the version
+  // the queued text was typed on, which a later save can prove, and which this page's base does not name.
+  // The queued text joins the texts replaced on that base, as in a save that replaces it: it may be on the server.
+  // One that opens to any other text, or carries a copy, was stored by another tab: it is never replaced,
+  // and the insert below takes none.
   if (!known && base.digestOnly === undefined && base.revision === null) {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertGuard()
@@ -1074,9 +1119,17 @@ export async function writeHeldNoteRecord(
     if (typedOn?.v === 2 && !typedOn.copy && record && typeof record.rev === 'number'
       && normTitle(typedOn.body.meta.name) === normTitle(base.title) && typedOn.body.content === base.content) {
       const held = record.held === 'target-missing' ? 'target-missing' : reason
-      const updated = await casStub(record.id, record.rev, { sealed, held }, guard, { newNoteText: true })
+      const kept = { base: typedOn.base, prior: [...typedOn.prior, digest].slice(-32) }
+      const onRecordBase = JSON.stringify({ ...payload, ...kept })
+      const resealed = await seal(onRecordBase)
       assertGuard()
-      if (updated) return { id: record.id, rev: record.rev + 1, payload: written }
+      // Of the text sealed here, so this page's next write knows the record as its own. Taken before the write:
+      // nothing may run between it and the page knowing the record.
+      const holds = await heldRecordPayloadDigest(onRecordBase)
+      assertGuard()
+      const updated = resealed !== null && await casStub(record.id, record.rev, { sealed: resealed, held }, guard, { newNoteText: true })
+      assertGuard()
+      if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, queued: { digest, ...kept } }
     }
   }
   const inserted = await insertIfNoOutstanding(
@@ -1310,6 +1363,7 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     const digest = await heldRecordPayloadDigest(plaintext)
     // Held as not confirmed: this page's writes of exactly that text keep it so (HeldNoteRecordRef.unconfirmed).
     const unconfirmed = reason === 'base-changed' ? { unconfirmed: await heldTextDigest(payload) } : {}
+    const textDigest = await noteTextDigest(entry.itemUid, payload.body.meta, payload.body.content)
     assertGuard()
     reopened.push({
       ref: { id: entry.id, rev, payload: digest, ...unconfirmed },
@@ -1318,6 +1372,8 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
       draft: { title: payload.body.meta.name, content: payload.body.content },
       mtime: payload.body.meta.mtime,
       base: payload.base,
+      prior: payload.prior,
+      digest: textDigest,
       reason,
       ...(payload.copy ? { copy: payload.copy } : {}),
     })
@@ -1681,22 +1737,26 @@ async function updateNoteAtCapturedBase(
   const assertGuard = () => assertOfflineQueueAccountGuard(offlineQueueGuard, get())
   let admissionRevision: string | null = knownRevision(base.revision) ? base.revision : null
   // What the fresh read is compared with: the base the text was typed on, or the base of the held
-  // record the save goes on as (goOnAsHeldRecord), which is never proved by text.
+  // record the save goes on as (goOnAsHeldRecord), which is never proved by its own text.
   let proofBase: SealedEditingBase = base
   // The held record that save goes on as, at the revision it was read: retired once the save lands.
   let heldRecord: { id: string; rev: number } | null = null
   // Replay may have held this note's queued text, which this save was typed on (title and text, at
   // no server revision), as the note's own held text: its notebook turned read-only. The save then
   // goes on from that record's own base, as an editor that took the record in does: once write
-  // access is back, it is written only over the revision the record was typed on, never checked
-  // against queued text the server never had, and it retires the record once it lands.
+  // access is back, it is written only over the revision the record was typed on, or over the queued
+  // text itself if that reached the server with its answer lost, and it retires the record once it lands.
   const goOnAsHeldRecord = async (records: QueueEntry[]): Promise<boolean> => {
     if (base.digestOnly !== undefined || base.revision !== null) return false
     const held = await openHeldRefusedTextRecord(records, itemUid, offlineQueueGuard, accountEpoch)
     assertGuard()
     const payload = held === null ? null : parseSealedNotePayload(held)
     if (payload?.v !== 2 || payload.body.meta.name !== base.title || payload.body.content !== base.content) return false
-    proofBase = { title: '', content: '', revision: payload.base.revision, digestOnly: payload.base.digest }
+    const queuedText = await noteTextDigest(itemUid, payload.body.meta, payload.body.content)
+    assertGuard()
+    proofBase = {
+      title: '', content: '', revision: payload.base.revision, digestOnly: payload.base.digest, prior: [...payload.prior, queuedText].slice(-32),
+    }
     admissionRevision = knownRevision(proofBase.revision) ? proofBase.revision : null
     heldRecord = { id: records[0]!.id, rev: records[0]!.rev as number }
     return true
@@ -1912,9 +1972,10 @@ async function updateNoteAtCapturedBase(
         const heldRevision = core.savedRevisionOf(fresh)
         if (heldRevision) return await publish({ item: fresh, etag: heldRevision }, null)
       }
-      // A digest-only base cannot be compared, so a mismatch proves nothing about it; nor about
-      // queued text the server never had.
-      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)) {
+      // A digest-only base is compared only with the texts replaced on it, so a mismatch proves
+      // nothing about it; nor about queued text the server never had.
+      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
+        && !await noteHoldsPrior(fresh, itemUid, proofBase, assertGuard)) {
         return proofBase.digestOnly !== undefined || baseNeverOnServer ? refuse() : refuse('changed')
       }
       const freshRevision = core.savedRevisionOf(fresh)

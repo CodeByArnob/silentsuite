@@ -92,6 +92,7 @@ class WebSignInActivity : BaseActivity() {
             saveFormData = false
         }
         val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
+        val languageMarker = WebBundleResponses.languageMarker(this)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val load = if (request.isForMainFrame) loads.incrementAndGet() else null
@@ -102,7 +103,7 @@ class WebSignInActivity : BaseActivity() {
                         // A leading comment keeps the doctype and the hashed scripts unchanged.
                         val marker = "android-setup-${UUID.randomUUID()}"
                         servedMarker = load to marker
-                        SequenceInputStream("<!--$marker-->".byteInputStream(), stream)
+                        SequenceInputStream("$languageMarker<!--$marker-->".byteInputStream(), stream)
                     }
                     WebAppRequestPolicy.Request.NotFound -> WebBundleResponses.bundled(bundle, bundle.notFoundPath, 404, "Not Found")
                     WebAppRequestPolicy.Request.MethodNotAllowed -> WebBundleResponses.empty(405, "Method Not Allowed")

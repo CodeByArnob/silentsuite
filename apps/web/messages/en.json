@@ -23,6 +23,14 @@
   "Signup": {
     "suggestDomain": "Did you mean {domain}?"
   },
+  "AuthLayout": {
+    "tagline": "End-to-End Encrypted Productivity",
+    "encrypted": "End-to-end encrypted",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "Your Data, Your Control",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode"
+  },
   "Login": {
     "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",

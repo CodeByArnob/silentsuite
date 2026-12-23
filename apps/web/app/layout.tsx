@@ -50,6 +50,10 @@ export default async function RootLayout({
 
   return (
     <html lang={locale} className={interVariables} suppressHydrationWarning>
+      <head>
+        {/* Turns off DNS prefetching. A tag, so it also reaches the static builds, which send no headers. */}
+        <meta httpEquiv="x-dns-prefetch-control" content="off" />
+      </head>
       <body className="font-sans">
         {/* Stored appearance (Settings > Experimental) before the first paint. */}
         {!isAndroidBundle && <script dangerouslySetInnerHTML={{ __html: APPEARANCE_INIT_SCRIPT }} />}

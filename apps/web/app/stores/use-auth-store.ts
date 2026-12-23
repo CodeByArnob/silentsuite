@@ -1282,10 +1282,10 @@ function accountStoreResets(
     preferencesSync,
     sync,
   ]: AccountStores,
-  reason: 'restore' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
+  reason: 'restore' | 'retry' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth' | 'elsewhere',
   complete = true,
 ): Array<() => void> {
-  const resetPreference = (reset: () => void) => reason === 'restore' ? resetOwnedPreferencesInMemory(reset) : reset()
+  const resetPreference = (reset: () => void) => reason === 'restore' || reason === 'retry' ? resetOwnedPreferencesInMemory(reset) : reset()
   // A store whose module did not load has no entry here.
   const resets = [
     // A hosted saved copy names its owner and may be the arriving account's own, so nothing is saved over it.
@@ -1339,8 +1339,9 @@ function accountStoreResets(
     // A toast can quote the departing account's note titles or contact names.
     () => clearToasts(),
     // The stores hold no account's names now, so they may be saved and read again. A restore that lacks a
-    // store fails with the first account still shown, so the arriving one's names stay held.
-    () => { if (reason !== 'hosted-login' && (complete || reason !== 'restore')) holdOwnedPreferences(false) },
+    // store fails with the first account still shown, so the arriving one's names stay held. A retry can still
+    // stop after its reset, so it lets go itself.
+    () => { if (reason !== 'hosted-login' && reason !== 'retry' && (complete || reason !== 'restore')) holdOwnedPreferences(false) },
   ]
   if (reason === 'restore') {
     resets.push(
@@ -1393,7 +1394,7 @@ async function resetAccountStoresElsewhere(current: () => boolean): Promise<void
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
-  reason: 'restore' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth',
+  reason: 'restore' | 'retry' | 'login' | 'hosted-login' | 'logout' | 'invalid-hosted-auth',
   current: () => boolean = () => true,
   owner: AccountBoundaryOwner = { epoch: 0, etebaseDestroyed: false },
 ): Promise<boolean> {
@@ -4173,10 +4174,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
       settleAnsweredAccount(refreshData.id, rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
-      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
+      const changes = get().user?.id !== refreshData.id
+      if (changes && (!(await resetInMemoryAccountState('retry', ownedLatest, owner)) || !ownedLatest())) return false
       if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)
       else await dropDurableMaterialAfterConfirmedTabOnly(ownedLatest)
       if (!ownedLatest()) return false
+      if (changes) {
+        // Nothing can stop the retry from here on, so the arriving account's saved names may be read.
+        holdOwnedPreferences(false)
+        rereadScopedStores()
+      }
       syncAdminCookie(isAdmin, rememberDevice)
       removeOtherSavedCopies(refreshData.id)
       markHostedValidation(refreshData.id, rememberDevice)

@@ -444,6 +444,38 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(page[kind].choices()).toEqual(CHOSEN)
   })
 
+  it('shows nothing of the second account when a newer subscription request stops the retry after its reset', async () => {
+    const { page, savedByB } = await besideChoicesOfB()
+    billingAnswers('B', true)
+    const mixed: string[] = []
+    page[kind].subscribe(() => {
+      if (page.auth.getState().user?.id === USERS.A.id && page[kind].names().includes('Account B')) mixed.push(page[kind].names())
+    })
+    // The retry looks for a stored session once its reset has run.
+    const storage = await import('@/app/lib/secure-storage')
+    const { secureGet } = storage
+    const newer: { names: string; done: Promise<void> }[] = []
+    vi.spyOn(storage, 'secureGet').mockImplementation(async (key, options) => {
+      const value = await secureGet(key, options)
+      if (options?.storedOnly && newer.length === 0) newer.push({ names: page[kind].names(), done: page.auth.getState().fetchSubscription() })
+      return value
+    })
+    expect(await page.auth.getState().retryBillingConnection()).toBe(false)
+    expect(newer).toHaveLength(1)
+    expect(newer[0].names).not.toContain('Account')
+    await newer[0].done
+    expect(mixed).toEqual([])
+    expect(page.auth.getState().user?.id).toBe(USERS.A.id)
+    expect(page[kind].names()).not.toContain('Account')
+    page[kind].fromServer('A')
+    expect(localStorage.getItem(KEYS[kind])).toBe(savedByB)
+
+    expect(await page.auth.getState().retryBillingConnection()).toBe(true)
+    expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+    expect(page[kind].names()).not.toContain('Account A')
+    expect(page[kind].choices().hidden).toEqual(['B-1'])
+  })
+
   it('reads the saved choices once a reset that failed is followed by an answer for the same account', async () => {
     await signInAndChoose(kind, true)
     const saved = localStorage.getItem(KEYS[kind])

@@ -55,6 +55,14 @@ export function registerScopedStore(rehydrate: () => unknown) {
   return () => { scopedStores.delete(rehydrate) }
 }
 
+const scopeListeners = new Set<() => void>()
+
+/** Calls `listener` after every change of the session scope, in either direction. */
+export function subscribeSessionScope(listener: () => void): () => void {
+  scopeListeners.add(listener)
+  return () => { scopeListeners.delete(listener) }
+}
+
 export function setSessionScope(scope: SessionScope, owner: string | null = null): void {
   const previous = sessionScope
   if (scope !== previous || owner !== deviceOwner) {
@@ -63,6 +71,15 @@ export function setSessionScope(scope: SessionScope, owner: string | null = null
   }
   sessionScope = scope
   deviceOwner = scope === 'device' ? owner : null
+  if (previous !== scope) {
+    for (const listener of scopeListeners) {
+      try {
+        listener()
+      } catch {
+        // A listener must never stop a sign-in, restore or Log out.
+      }
+    }
+  }
   if (previous === scope || (!isDesktopBundle && previous !== 'device' && scope !== 'device')) return
   for (const rehydrate of scopedStores) {
     try {

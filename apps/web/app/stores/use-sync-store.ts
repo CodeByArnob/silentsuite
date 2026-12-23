@@ -17,6 +17,7 @@ import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { allowsAndroidQueueReplay, isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
+import { startTabOnlyLeaveGuard } from '@/app/lib/tab-only-changes'
 
 async function captureQueueGuard(replaying = false): Promise<OfflineQueueAccountGuard> {
   const accountEpoch = getAccountEpoch()
@@ -257,6 +258,8 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   setPartialLoad: (partial, domainCount = 0) => set({ partialLoad: partial, partialLoadDomainCount: partial ? domainCount : 0 }),
 
   initializeSync: () => {
+    startTabOnlyLeaveGuard(useSyncStore)
+
     const reconnect = async (epoch: number) => {
       // A local copy can open without discovery. Reconcile ownership first
       // on reconnect, including when an older engine is already running.

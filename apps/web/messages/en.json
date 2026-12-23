@@ -1578,7 +1578,7 @@
     "savingTitle": "Adding something new",
     "savingDetail": "In your other apps, save to your SilentSuite account.",
     "accessTitle": "Allow access",
-    "accessDetail": "Android asks next. Other apps you give this access can read the same data.",
+    "accessDetail": "Allow it when Android asks. Other apps with this access can read the same data.",
     "footer": "You can change this later in Settings.",
     "failed": "Could not save. Try again.",
     "back": "Back",

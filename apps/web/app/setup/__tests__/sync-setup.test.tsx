@@ -71,6 +71,13 @@ describe('Android first-open sync choice', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it('does not skip a screen on a double tap', () => {
+    renderSetup()
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }), { detail: 2 })
+    expect(title()).toBe('Adding something new')
+  })
+
   it('asks for one type per screen and saves each choice', async () => {
     const bridge = install(true)
     renderSetup()
@@ -84,7 +91,7 @@ describe('Android first-open sync choice', () => {
     next()
     expect(title()).toBe('Tasks')
     expect(screen.getByRole('radio', { name: 'SilentSuite' })).toBeChecked()
-    expect(screen.getByText('Not recommended')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'A tasks app' })).toHaveAccessibleDescription('Not recommended Needs Tasks.org or OpenTasks.')
     fireEvent.click(screen.getByRole('radio', { name: 'A tasks app' }))
     next()
     expect(title()).toBe('Notes')

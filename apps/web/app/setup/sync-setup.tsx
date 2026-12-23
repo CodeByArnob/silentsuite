@@ -80,13 +80,13 @@ export function AndroidSyncSetup() {
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{label}</span>
-          {badge && <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${warn
+          {badge && <span id={`${value}-badge`} className={`rounded-full px-2 py-0.5 text-xs font-medium ${warn
             ? 'border border-[rgb(var(--border))] text-[rgb(var(--muted))]'
             : 'bg-[rgb(var(--primary)/0.12)] text-[rgb(var(--primary-text))]'}`}>{badge}</span>}
         </span>
         <span id={`${value}-detail`} className="block text-sm leading-5 text-[rgb(var(--muted))]">{detail}</span>
       </span>
-      <input type="radio" name={name} value={value} aria-label={label} aria-describedby={`${value}-detail`} checked={checked} onChange={choose}
+      <input type="radio" name={name} value={value} aria-label={label} aria-describedby={`${badge ? `${value}-badge ` : ''}${value}-detail`} checked={checked} onChange={choose}
         className="mt-0.5 h-5 w-5 shrink-0 accent-[rgb(var(--primary-strong))]" />
     </label>
   )
@@ -124,14 +124,14 @@ export function AndroidSyncSetup() {
       </header>
 
       {step === 'welcome' && (
-        <fieldset className="min-w-0 space-y-3">
+        <fieldset disabled={saving} className="min-w-0 space-y-3">
           <legend className="sr-only">{t('welcomeTitle')}</legend>
           {option('setup', 'recommended', !custom, () => setProgress({ step: 0, custom: false, modes }), t('usual'), t('usualDetail'), t('recommended'))}
           {option('setup', 'custom', custom, () => setProgress({ step: 0, custom: true, modes }), t('custom'), t('customDetail'))}
         </fieldset>
       )}
       {isType && (
-        <fieldset className="min-w-0 space-y-3">
+        <fieldset disabled={saving} className="min-w-0 space-y-3">
           <legend className="sr-only">{t(step)}</legend>
           {(step === 'tasks' ? ['webOnly', 'androidOnly'] as const : ['androidOnly', 'webOnly'] as const).map(mode => typeOption(step, mode))}
         </fieldset>
@@ -140,7 +140,8 @@ export function AndroidSyncSetup() {
       <div className="mt-auto space-y-3">
         {failed && <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{t('failed')}</p>}
         {index === steps.length - 1 && <p className="text-center text-sm text-[rgb(var(--muted))]">{t('footer')}</p>}
-        <button type="button" onClick={next} disabled={saving}
+        {/* The button stays in place, so the second tap of a double tap would skip the next screen. */}
+        <button type="button" onClick={event => { if (event.detail < 2 || failed) next() }} disabled={saving}
           className="min-h-12 w-full rounded-xl bg-[rgb(var(--primary-strong))] px-4 font-semibold text-white disabled:opacity-60">
           {t('continue')}
         </button>

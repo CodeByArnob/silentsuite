@@ -10,6 +10,7 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 
 import { _resetForTests as resetOfflineQueue, casStub, getAll } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '../use-etebase-store'
 import * as noteStore from '../use-note-store'
 import { resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '../use-note-store'
@@ -221,6 +222,17 @@ describe('a waiting note edit after a replay that could not send it', () => {
     expect([await note.text(), server.writes().length, await queued()]).toEqual([BASE.content, 0, []])
     for (let n = 0; n < 4; n += 1) expect(await poll()).toBe(0)
     expect(server.writes()).toEqual([])
+  })
+
+  it('sends nothing when the account changed while the reconnect prepared its write', async () => {
+    const note = await editTypedOffline()
+    const encryption = holdNextText('setContent')
+    const running = reconnect().catch(() => 0)
+    await encryption.arrived
+    bumpAccountEpoch()
+    encryption.release()
+    expect(await running).toBe(0)
+    expect([await note.text(), server.writes().length, await queued()]).toEqual([BASE.content, 0, ['waiting']])
   })
 
   it('sends only the newer text when a save joined the edit while the reconnect prepared its write', async () => {

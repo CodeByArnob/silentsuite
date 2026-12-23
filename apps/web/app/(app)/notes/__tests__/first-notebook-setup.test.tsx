@@ -16,7 +16,7 @@ vi.mock('@/app/lib/ios-store', async (importOriginal) => ({
 }))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')
-  return { useAuthStore: create(() => ({ canWrite: calls.canWrite })) }
+  return { useAuthStore: create(() => ({ canWrite: calls.canWrite, subscriptionStatus: 'active' })) }
 })
 vi.mock('@/app/stores/use-etebase-store', async () => {
   const { create } = await import('zustand')
@@ -48,6 +48,7 @@ beforeEach(() => {
     return 'notebook'
   })
   useSyncStore.setState({ isOnline: true })
+  useAuthStore.setState({ subscriptionStatus: 'active' })
   useEtebaseStore.setState({
     account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']>,
     accountFingerprint: `account-${accountCounter}`, isInitialized: true, restoreBlocked: false,
@@ -237,9 +238,25 @@ describe('an account that cannot create its first notebook yet', () => {
   it('asks for a connection, not write access, when the iPhone build reopens offline and read-only', async () => {
     platform.ios = true
     calls.canWrite.mockReturnValue(false)
+    useAuthStore.setState({ subscriptionStatus: 'billing_unavailable' })
     useSyncStore.setState({ isOnline: false })
     renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
     expect(screen.getByRole('status')).toHaveTextContent('Connect to create your first notebook.')
+    await Promise.resolve()
+    expect(calls.create).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, boolean, 'cancelled' | 'billing_unavailable']>([
+    ['offline after a check found it read-only', false, 'cancelled'],
+    ['online', true, 'cancelled'],
+    ['online with no access answer', true, 'billing_unavailable'],
+  ])('keeps the read-only line on a read-only iPhone build %s', async (_, online, subscriptionStatus) => {
+    platform.ios = true
+    calls.canWrite.mockReturnValue(false)
+    useAuthStore.setState({ subscriptionStatus })
+    useSyncStore.setState({ isOnline: online })
+    renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint()} />, { locale: 'en' })
+    expect(screen.getByRole('status')).toHaveTextContent(getMessagesForLocale('en').AndroidNotes.setupReadOnly)
     await Promise.resolve()
     expect(calls.create).not.toHaveBeenCalled()
   })

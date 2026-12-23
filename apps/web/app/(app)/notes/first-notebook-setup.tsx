@@ -20,6 +20,7 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
     state.domainLoadState.notes === 'loaded' && state.collections.notes.length === 0)
   const canWrite = useAuthStore(state => state.canWrite())
   const online = useSyncStore(state => state.isOnline)
+  const accessUnanswered = useAuthStore(state => state.subscriptionStatus === 'billing_unavailable')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [retrying, setRetrying] = useState(false)
   // Counts answered retries: it keys the alert, so a repeated failure is a new element and is announced again.
@@ -44,8 +45,9 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   }, [fingerprint, needsNotebook, openOnly, canWrite, online, firstNotebookName])
 
   if (!needsNotebook || openOnly) return null
-  // The iPhone build reopens offline as read-only, so it asks for the connection first.
-  if (isIOSStore && !online) return <p role="status">{t('setupOffline')}</p>
+  // The iPhone build reopens offline as read-only before any access check has answered, so it asks for the
+  // connection first. An account a check already found read-only keeps the read-only line below.
+  if (isIOSStore && !online && accessUnanswered) return <p role="status">{t('setupOffline')}</p>
   // The Android app keeps showing nothing here: released builds show Notes read-only, so the promise in this line
   // would not hold there.
   if (!canWrite) return isAndroidBundle ? null : <p role="status">{t('setupReadOnly')}</p>

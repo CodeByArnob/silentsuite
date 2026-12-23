@@ -4050,6 +4050,20 @@ describe('desktop account admission', () => {
     expect(calls).toEqual([whoami, proof, summary])
   })
 
+  it('reports an unanswered restore as offline, not signed out, and opens on a later check', async () => {
+    storeAdmission()
+    const online = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(auth().desktopAuthIssue).toBe('offline')
+    expect(await auth().checkDesktopAccount()).toBe(false)
+    expect(auth().desktopAuthIssue).toBe('offline')
+    vi.mocked(fetch).mockImplementation(online)
+    expect(await auth().checkDesktopAccount()).toBe(true)
+    expect(auth().desktopAuthIssue).toBeNull()
+  })
+
   it('refuses another whoami id or embedded server before attaching anything', async () => {
     storeAdmission(true, 99)
     await auth().restoreSession()

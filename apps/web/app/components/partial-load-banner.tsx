@@ -32,7 +32,7 @@ export function PartialLoadBanner() {
   const syncStatus = useSyncStore((s) => s.syncStatus)
   const simulateSyncCycle = useSyncStore((s) => s.simulateSyncCycle)
 
-  // Offline, a retry cannot work and the pages say so themselves. Reconnecting syncs again.
+  // Offline, a retry cannot work and the pages show their own notice. Reconnecting syncs again.
   if (!partialLoad || !isOnline || restoreBlocked || !isAuthenticated) return null
 
   const disabled = syncStatus === 'syncing' || syncStatus === 'offline'

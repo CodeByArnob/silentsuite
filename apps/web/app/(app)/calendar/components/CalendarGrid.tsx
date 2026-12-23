@@ -62,7 +62,7 @@ const VIEW_MAP: Record<CalendarGridDisplayView, string> = {
  * Schedule-X 4.3.1 has no hour-cycle option for chip times and rejects `-u-hc-` locale tags
  * (it accepts only `xx-YY`), and custom chip components leak in @schedule-x/react 4.1.0, which
  * never unmounts them. With 24-hour time the app language is used (English: en-GB).
- * dayHeaderRenderers puts the weekday names back into the app language for the 12-hour case.
+ * dayHeaderRenderers keeps the weekday names in the app language.
  */
 export function scheduleXLocaleFor(appLocale: string, timeFormat: TimeFormat): string {
   if (timeFormat !== '24h') return 'en-US'
@@ -72,10 +72,13 @@ export function scheduleXLocaleFor(appLocale: string, timeFormat: TimeFormat): s
 }
 
 /**
- * Weekday headers in the app language, for when scheduleXLocaleFor had to pick en-US. These are
- * plain DOM renderers, so they avoid the leak of React chip components described above.
+ * Weekday headers in the app language, also when scheduleXLocaleFor had to pick en-US. These are
+ * plain DOM renderers, so they avoid the leak of React chip components described above. The choice
+ * must not depend on the time format: Schedule-X cannot add or remove a renderer once month cells
+ * are mounted, and then shows weekday names twice or not at all.
  */
 export function dayHeaderRenderers(appLocale: string) {
+  if (appLocale === 'en') return undefined
   const weekday = new Intl.DateTimeFormat(appLocale, { weekday: 'short', timeZone: 'UTC' })
   const line = (className: string, text: string) => {
     const element = document.createElement('div')
@@ -615,7 +618,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       if (localeSignal && localeSignal.value !== scheduleXLocale) {
         localeSignal.value = scheduleXLocale
       }
-      const renderers = scheduleXLocale.startsWith(locale) ? undefined : dayHeaderRenderers(locale)
+      const renderers = dayHeaderRenderers(locale)
       // Schedule-X reads these when it renders, which is after this layout effect.
       for (const name of ['weekGridDate', 'monthGridDayName'] as const) {
         (calendar as any)._setCustomComponentFn(name, renderers?.[name])
@@ -1791,7 +1794,8 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         onDrop={handleExternalDrop}
       >
         {/* Calendar color styles injected via useInsertionEffect above */}
-        <ScheduleXCalendar calendarApp={calendar} />
+        {/* The key renders the grid again when the language changes; the header renderers do not follow it by themselves. */}
+        <ScheduleXCalendar key={locale} calendarApp={calendar} />
         {dragSelection && (
           <div
             ref={selectionRef}

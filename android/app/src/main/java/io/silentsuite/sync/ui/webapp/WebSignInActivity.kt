@@ -172,7 +172,8 @@ class WebSignInActivity : BaseActivity() {
                 handoff.cancel()
                 // An account being created still finishes and reports itself.
                 pageLost = true
-                if (!admitting) failed()
+                // Behind another app, Android may only have reclaimed the page's memory.
+                if (!admitting) if (resumed) failed() else finish()
                 return true
             }
         }

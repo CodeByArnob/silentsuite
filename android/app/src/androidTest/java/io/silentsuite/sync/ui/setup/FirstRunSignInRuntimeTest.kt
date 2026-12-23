@@ -796,6 +796,21 @@ class FirstRunSignInRuntimeTest {
             assertTrue("Nothing was signed in", results.isEmpty())
             instrumentation.removeMonitor(cancelled)
 
+            val failed = block(
+                WebSignInActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(WebSignInActivity.RESULT_FAILED, null),
+            )
+            ActivityScenario.launch<LoginActivity>(login).use { scenario ->
+                scenario.onActivity { it.findViewById<View>(R.id.account_choice_sign_in).performClick() }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
+                    assertEquals(1, failed.hits)
+                }
+            }
+            instrumentation.removeMonitor(failed)
+
             errors = 0
             val signedIn = block(
                 WebSignInActivity::class.java.name,

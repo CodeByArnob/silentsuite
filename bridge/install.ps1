@@ -1,4 +1,7 @@
-# SilentSuite Bridge — Windows PowerShell installer
+# SilentSuite Bridge - Windows PowerShell installer
+#
+# Keep this file ASCII. Windows PowerShell 5.1 reads a downloaded script in the
+# local code page, where part of a UTF-8 check mark becomes a quotation mark.
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/bridge/install.ps1 | iex
@@ -48,9 +51,9 @@ function Write-InstallLog($msg) {
 }
 
 function Write-Step($msg)  { Write-Host "`n  $msg" -ForegroundColor White; Write-InstallLog "STEP $msg" }
-function Write-Ok($msg)    { Write-Host "  ✓ $msg" -ForegroundColor Green; Write-InstallLog "OK $msg" }
+function Write-Ok($msg)    { Write-Host "  $([char]0x2713) $msg" -ForegroundColor Green; Write-InstallLog "OK $msg" }
 function Write-Warn($msg)  { Write-Host "  ! $msg" -ForegroundColor Yellow; Write-InstallLog "WARN $msg" }
-function Write-Err($msg)   { Write-Host "  ✗ $msg" -ForegroundColor Red; Write-InstallLog "ERROR $msg"; throw $msg }
+function Write-Err($msg)   { Write-Host "  $([char]0x2717) $msg" -ForegroundColor Red; Write-InstallLog "ERROR $msg"; throw $msg }
 
 function Wait-BeforeCloseIfInteractive {
     if ($env:CI) { return }

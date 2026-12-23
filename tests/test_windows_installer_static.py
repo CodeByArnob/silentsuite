@@ -103,6 +103,11 @@ def test_windows_installer_checks_autostart_exit_code_before_claiming_success():
     )
 
 
+def test_windows_installer_runs_as_a_downloaded_file():
+    # Windows PowerShell 5.1 reads a script without a BOM in the local code page.
+    assert read(INSTALLER).isascii()
+
+
 def test_windows_installer_redirects_bridge_stderr_only_where_it_cannot_abort():
     # Windows PowerShell 5.1 raises on redirected stderr while the preference is 'Stop'.
     script = read(INSTALLER)

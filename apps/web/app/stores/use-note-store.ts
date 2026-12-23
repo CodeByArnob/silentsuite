@@ -1894,6 +1894,23 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
         const from = editor?.base()
         if (editor && from && typedOnRecord(from)) editor.rebase?.(from, recordBase)
         void storeHeldText(id)
+      } else if (
+        refusal === 'read-only' && getHeldNoteRecord(id)?.ref.id === record.ref.id && !heldHere.copy && !record.copy
+        && heldHere.failed !== 'changed' && record.base.revision !== null
+        && heldHere.base.digestOnly === undefined && heldHere.base.revision === null
+        && (typedOnRecord(heldHere.base) || sameText(record.draft, heldHere.draft))
+      ) {
+        // That text's own write went into the record first (writeHeldNoteRecord), before or since the record
+        // was read here: the page moves onto the record's base all the same, and keeps the record it knows,
+        // which may be newer than the one read. Never onto a base with no revision, which nothing proves.
+        const queuedText = heldHere.base
+        heldNoteDrafts.set(id, { held: { ...heldHere, base: recordBase, failed: 'read-only' }, accountEpoch })
+        releaseObligation()
+        const editor = getMountedNoteEditor(id)
+        const from = editor?.base()
+        if (editor && from && from.digestOnly === undefined && from.revision === null && sameText(from, queuedText)) editor.rebase?.(from, recordBase)
+        // That write held it as not proved: it is written again, as text refused as read-only is held.
+        if (heldHere.failed === 'unproved') void storeHeldText(id)
       }
       continue
     }
@@ -1998,12 +2015,14 @@ export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?
       listenForChangesInOtherTabs()
       const records = await openHeldNoteRecords(ref)
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess() || records === 'not-ready') return
-      // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it.
-      const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason === 'retry-exhausted')
+      // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it, but for
+      // one this page's own write of text refused as not proved marked 'base-changed' since (below).
+      const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason !== 'target-missing')
       if (!record) return
       // Read after the record: the held record itself is not custody; a queue that cannot be read counts as other custody.
       const outstanding = await hasOutstandingNoteCustody(id)
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess()) return
+      if (record.reason === 'base-changed' && (getHeldNoteRecord(id)?.ref.id !== ref.id || getHeldNoteDraft(id)?.failed !== 'unproved')) return
       adoptReopenedHeldNotes([record], accountEpoch, 'read-only', { noOtherCustody: !outstanding })
     } finally {
       // The replaying tab tells the others, whatever it took itself: each decides by its own page.

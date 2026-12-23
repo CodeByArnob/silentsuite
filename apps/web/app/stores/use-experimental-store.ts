@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
-// 'silentsuite-experimental-v1' held the browsers where Notes was turned on before Notes left Experimental.
-// It is no longer read, written or removed, so a revert brings each browser's earlier choice back.
+// 'silentsuite-experimental-v1' held the accounts that turned Notes on in this browser before Notes left
+// Experimental. It is no longer read, written or removed, so a revert brings each account's earlier choice back.
 const LIVE_CALENDAR_KEY = 'silentsuite-experimental-live-calendar-v1'
 const PLANNING_STORAGE_KEY = 'silentsuite-experimental-planning-v1'
 const PLANNING_DISPOSITION_STORAGE_KEY = 'silentsuite-experimental-planning-disposition-v1'

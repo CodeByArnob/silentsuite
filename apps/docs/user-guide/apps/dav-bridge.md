@@ -448,7 +448,7 @@ delete the `"network"` object from `settings.json` in the bridge data directory.
   confirm that, the command exits non-zero, keeps the entry so you can retry, and never
   reports the bridge as removed.
 - **Windows**: only the sign-in Run entry is deleted. A bridge process that is already
-  running keeps running until you stop it (for example with `Stop-Process`).
+  running keeps running until you stop it (for example with `Get-Process silentsuite-bridge* | Stop-Process`).
 
 ## Uninstall
 
@@ -467,8 +467,10 @@ Get-Process silentsuite-bridge -ErrorAction SilentlyContinue | Stop-Process -For
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "SilentSuiteBridge" -ErrorAction SilentlyContinue
 
 # Remove the installed Bridge executable and installer log
-Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SilentSuite" -ErrorAction SilentlyContinue
+Remove-Item -Force "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe", "$env:LOCALAPPDATA\SilentSuite\install.log" -ErrorAction SilentlyContinue
 ```
+
+This keeps your accounts, settings and the decrypted local cache in `%LOCALAPPDATA%\SilentSuite\silentsuite-bridge`, so a later install can use them again.
 
 Optional: remove the Bridge install folder from your user `PATH`:
 

@@ -48,6 +48,16 @@ function Remove-StagedCandidate {
     Remove-Item -Force -Path $Candidate -ErrorAction SilentlyContinue
 }
 
+function Start-InstalledBridge {
+    Start-Process -FilePath $Target -ArgumentList '--background' -WindowStyle Hidden -ErrorAction Stop
+}
+
+function Restart-PreviousBridge {
+    if ($script:BridgeWasStopped) {
+        try { Start-InstalledBridge } catch { Write-Host "Run manually: $Target" }
+    }
+}
+
 # --- Validate the plan before touching anything ---
 foreach ($p in @($Candidate, $Target, $Backup)) {
     if (-not ($p -match '^[A-Za-z]:[\\/].+')) {
@@ -105,11 +115,32 @@ if (-not (Test-Path -Path $Target)) {
     exit 1
 }
 
+# --- Stop the installed Bridge, or the old version keeps the port ---
+$BridgeWasStopped = $false
+try {
+    $running = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Target)) -ErrorAction SilentlyContinue |
+        Where-Object { try { $_.Path -eq $Target } catch { $false } })
+    foreach ($process in $running) {
+        # The updater's own launcher needs a moment to clean up and exit.
+        if ($process.WaitForExit(3000)) { continue }
+        $BridgeWasStopped = $true
+        try { Stop-Process -InputObject $process -Force -ErrorAction Stop } catch { }
+        if (-not $process.WaitForExit(10000)) { throw 'still running' }
+    }
+} catch {
+    Write-Host 'ERROR: could not stop the running Bridge; the installed Bridge is unchanged.'
+    Restart-PreviousBridge
+    Remove-StagedCandidate
+    Remove-UpdateArtifacts
+    exit 1
+}
+
 # --- Back up the installed executable ---
 try {
     Move-Item -Force -Path $Target -Destination $Backup -ErrorAction Stop
 } catch {
     Write-Host 'ERROR: could not back up the installed Bridge; it is unchanged.'
+    Restart-PreviousBridge
     Remove-StagedCandidate
     Remove-UpdateArtifacts
     exit 1
@@ -122,6 +153,7 @@ try {
     Write-Host 'ERROR: could not install the update; restoring the previous Bridge.'
     try {
         Move-Item -Force -Path $Backup -Destination $Target -ErrorAction Stop
+        Restart-PreviousBridge
     } catch {
         Write-Host "ERROR: automatic restore failed. Run manually: $Target"
     }
@@ -132,7 +164,7 @@ try {
 
 # --- Restart the exact installed target only ---
 try {
-    Start-Process -FilePath $Target -WindowStyle Hidden -ErrorAction Stop
+    Start-InstalledBridge
     # The new process was created successfully; rollback is no longer needed.
     Remove-Item -Force -Path $Backup -ErrorAction SilentlyContinue
 } catch {
@@ -261,6 +293,9 @@ class FilesystemAdapter:
                     "-File", str(helper_path),
                     str(plan_path),
                 ],
+                # The helper starts the new executable. Without this, PyInstaller
+                # would point it at this process's unpacked files.
+                env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
                 creationflags=(
                     subprocess.CREATE_NO_WINDOW
                     if sys.platform == "win32"

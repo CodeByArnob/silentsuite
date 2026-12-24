@@ -43,13 +43,22 @@ services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
 `v0.5.27-beta` or earlier to a later release.
 
-For your first upgrade from an older supported release, use its installer to
-stage a published target that includes the new updater. The sibling directory
-must be new. Run the updater from the staged release.
+Stage the published target with your installed installer, then run the updater
+from the staged release. The sibling directory must be new.
 
 ```bash
 bash ./install.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 bash ../silentsuite-vX.Y.Z/update.sh upgrade --install-dir "$PWD"
+```
+
+Installers up to `v0.5.24-beta` refuse later releases, with “is not a valid
+SilentSuite release manifest (image repository).” From those versions, download
+the installer of the release you are moving to and stage with that instead. Then
+run the same `update.sh` command as above.
+
+```bash
+curl -fsSL -o ../install-vX.Y.Z.sh https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh
+bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 ```
 
 If staging stops with a message that the release is a draft or is missing files,

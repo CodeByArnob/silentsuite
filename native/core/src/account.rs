@@ -249,8 +249,9 @@ impl RealAccount {
         let secret = self.secrets.load();
         self.stored = secret != Ok(None);
         let signed_in = secret.ok().flatten();
-        let signed_in = signed_in
-            .and_then(|secret| contained(|| SignedIn::from_secret(&secret, &self.hosted)).flatten());
+        let signed_in = signed_in.and_then(|secret| {
+            contained(|| SignedIn::from_secret(&secret, &self.hosted)).flatten()
+        });
         let open = signed_in.and_then(|signed_in| contained(|| self.prepare(signed_in))?.ok());
         if let Some(open) = open {
             open.kept.is_wanted.set(true);
@@ -1547,7 +1548,12 @@ mod tests {
         assert_eq!(marker("1", "retired"), Some(Birthdays::Retired));
         // What this app does not know is shown, but not changed.
         assert_eq!(marker("2", "retired"), Some(Birthdays::Active));
-        for other in ["", "text", "[]", r#"{"type":"other","v":1,"state":"retired"}"#] {
+        for other in [
+            "",
+            "text",
+            "[]",
+            r#"{"type":"other","v":1,"state":"retired"}"#,
+        ] {
             assert_eq!(read_marker(other.as_bytes()), None);
         }
     }

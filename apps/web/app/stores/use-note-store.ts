@@ -1660,7 +1660,7 @@ async function runNoteCopy(
     if (!notebookId) return failed(ownGone ? 'notebook-deleted' : 'no-notebook')
     if (!notebook) return failed('no-notebook')
     if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook)) return failed('read-only')
-    const blocked = freeNoteBlock(notebookId)
+    const blocked = freeNoteBlock(notebookId, id)
     if (blocked) return failed(blocked)
     // Nothing is built or sent while the browser knows it is offline.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return failed('offline')
@@ -2522,12 +2522,17 @@ function defaultNotebookId(): string | undefined {
   return newNoteNotebook(lists, activeListId)?.id
 }
 
-function freeNoteBlock(notebookId: string): 'read-only' | 'note-limit' | null {
+/**
+ * With `copyOf`, the note whose held text goes into a copy. Shown only from its held record, because the
+ * list does not have it (deleted elsewhere), it takes up none of the notes Free includes.
+ */
+function freeNoteBlock(notebookId: string, copyOf?: string): 'read-only' | 'note-limit' | null {
   if (useAuthStore.getState().hostedPlan !== 'free') return null
   const usage = currentUsage()
   if (collectionPaused(notebookId, usage)) return 'read-only'
-  if (!usage?.incomingCollections.includes(notebookId)
-    && ownNotes(useNoteStore.getState().notes, usage).length >= FREE_NOTES) return 'note-limit'
+  const reopened = copyOf === undefined ? undefined : reopenedHeldRows.get(copyOf)?.row
+  const listed = useNoteStore.getState().notes.filter((note) => note !== reopened)
+  if (!usage?.incomingCollections.includes(notebookId) && ownNotes(listed, usage).length >= FREE_NOTES) return 'note-limit'
   return null
 }
 

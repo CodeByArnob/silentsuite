@@ -4,6 +4,8 @@
 //! All-day events and events without a time zone have no instant of their own. As in the web app
 //! they are read in `host`, the zone the calendar is shown in.
 
+pub(crate) mod edit;
+
 use std::ops::Range;
 
 use jiff::tz::TimeZone;

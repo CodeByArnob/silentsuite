@@ -50,6 +50,8 @@ jobs:
         with:
           toolchain: '1.98.0'
           components: clippy, rustfmt
+      - name: Check out and patch etebase-rs
+        run: scripts/prepare-etebase.sh
       - name: Test
         run: cargo test --locked
       - name: Build and generate the Swift bindings

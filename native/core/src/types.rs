@@ -245,6 +245,10 @@ pub enum CoreError {
     WrongTwoFactorCode,
     /// There is no sign-in waiting for a code, or it waited too long. Start again with `sign_in`.
     NoSignInWaiting,
+    /// The server takes no more attempts for now. It does not always say for how long.
+    TooManyAttempts {
+        retry_after_seconds: Option<u32>,
+    },
     /// Not an address the app may connect to. Only HTTPS servers are accepted.
     InvalidServer {
         detail: String,

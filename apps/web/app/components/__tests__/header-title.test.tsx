@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import en from '@/messages/en.json'
@@ -191,4 +191,19 @@ describe.each(['Toggle theme', 'User menu'])('%s dismissal', (name) => {
     expect(screen.queryByRole('menu')).toBeNull()
     expect(button).toHaveAttribute('aria-expanded', 'false')
   })
+})
+
+it('keeps the user menu open and usable after a click on the email address', async () => {
+  nav.android = false
+  renderHeader('en')
+  fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+  const menu = screen.getByRole('menu')
+  const [first] = screen.getAllByRole('menuitem')
+  await waitFor(() => expect(first).toHaveFocus())
+  pointerClick(within(menu).getByText('long.address@example.test'))
+  expect(menu).toBeInTheDocument()
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+  expect(first).toHaveFocus()
+  pointerClick(screen.getByRole('heading', { level: 1 }))
+  expect(screen.queryByRole('menu')).toBeNull()
 })

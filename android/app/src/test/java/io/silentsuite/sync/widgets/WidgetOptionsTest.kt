@@ -26,4 +26,14 @@ class WidgetOptionsTest {
         assertTrue(File("src/main/java/io/silentsuite/sync/widget/month/MonthWidgetProvider.kt").readText()
             .contains("setPendingIntentTemplate(R.id.widget_month_agenda,"))
     }
+
+    @Test fun `the settings button is 48dp in every widget and fits its header`() {
+        val settings = Regex("""<TextView[^>]*@\+id/widget_settings"[^>]*>""")
+        for (name in listOf("widget_agenda", "widget_month", "widget_suite")) {
+            val layout = File("src/main/res/layout/$name.xml").readText()
+            val button = settings.findAll(layout).single().value
+            assertTrue(name, button.contains("layout_width=\"48dp\"") && button.contains("layout_height=\"48dp\""))
+            assertTrue(name, !layout.contains("android:layout_width=\"match_parent\" android:layout_height=\"40dp\""))
+        }
+    }
 }

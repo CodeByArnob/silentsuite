@@ -3334,6 +3334,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       markHostedValidation(pending.provisionedUser.id, pending.rememberDevice === true)
       rememberFreeLimit(pending.provisionedUser.id, freeSignup)
     }
+    // A restore whose reset failed before this signup can have left the names held: its choices are saved from here on.
+    releaseOwnedPreferences(pending.provisionedUser.id)
     set({
       user: {
         id: pending.provisionedUser.id,
@@ -3936,10 +3938,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
         // Decide where this tab may read its session before anything is published.
         settleAnsweredAccount(data.id, rememberDevice ? { kind: 'device', owner: data.id } : restoreUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
+        const settled = sessionScopeVersion()
         if (rememberDevice) await dropForeignStoredSession(data.id, current)
         else await dropDurableMaterialAfterConfirmedTabOnly(current)
         if (!current()) return
         const isAdmin = data.isAdmin === true
+        // As in refreshSession: an older answer for the account shown can have moved the scope back to it meanwhile.
+        if (get().user?.id !== data.id && sessionScopeVersion() !== settled) {
+          set({ isLoading: false })
+          return
+        }
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
         if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
         syncAdminCookie(isAdmin, rememberDevice)

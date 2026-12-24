@@ -355,6 +355,9 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     vi.doMock('../use-sync-store', () => { throw new Error('synthetic chunk load failure') })
     await expect(import('../use-sync-store')).rejects.toThrow()
     expect(await page.auth.getState().refreshSession()).toBe(false)
+    // Vitest drops an unmock requested while another import still resolves its mocks, and every later test
+    // would then load the store that throws.
+    await vi.dynamicImportSettled()
     vi.doUnmock('../use-sync-store')
     expect([page.auth.getState().user?.id, page.scope.getDeviceOwner()]).toEqual([USERS.A.id, USERS.B.id])
     expect(page[kind].names()).not.toContain('Account')

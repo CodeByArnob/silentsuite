@@ -26,7 +26,6 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from multiprocessing.connection import wait
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
 from urllib.request import (
@@ -620,17 +619,6 @@ def _stop_worker(process):
     process.close()
 
 
-def _close_connections_after_exit(process, endpoint):
-    """End connections to the port that outlives its relay, so the SDK does not wait for a timeout."""
-    # Watch the sentinel: join() here would race with is_alive() in other threads.
-    wait([process.sentinel])
-    try:
-        while True:
-            endpoint.accept()[0].close()
-    except OSError:
-        return
-
-
 def _relay(server_url):
     profile = _client_identity()
     if profile is None:
@@ -676,7 +664,6 @@ def _relay(server_url):
             endpoint.close()
             raise
         _transport = enrolled, process, address, endpoint
-        threading.Thread(target=_close_connections_after_exit, args=(process, endpoint), daemon=True).start()
         return address
 
 

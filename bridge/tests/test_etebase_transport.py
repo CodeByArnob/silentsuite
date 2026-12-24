@@ -260,7 +260,6 @@ for _ in range(2):
             ]
             for _ in range(2):
                 bridge("""
-import socket
 import sys
 from etebase import Account, Client
 from silentsuite_bridge.etebase_transport import restore
@@ -287,9 +286,6 @@ relay.terminate()
 relay.join(5)
 assert not relay.is_alive()
 assert endpoint.getsockname()[1] != 0
-# The port stays reserved, but a request to it ends at once instead of hanging.
-with socket.create_connection(endpoint.getsockname(), timeout=10) as client:
-    assert client.recv(1) == b""
 try:
     with etesync_for_user(username):
         raise AssertionError("Reused a session after its relay exited")
@@ -637,7 +633,6 @@ def test_relay_copies_last_until_the_worker_answers(tmp_path, monkeypatch, outco
 
     monkeypatch.setattr(etebase_transport, "_start_worker", start)
     monkeypatch.setattr(etebase_transport, "_receive_worker", receive)
-    monkeypatch.setattr(etebase_transport, "_close_connections_after_exit", lambda *_: None)
     monkeypatch.setattr(etebase_transport.shutil, "rmtree", rmtree)
     try:
         if outcome == "ok":

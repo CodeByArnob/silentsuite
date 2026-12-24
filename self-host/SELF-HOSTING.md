@@ -159,6 +159,7 @@ verified server image, so it is not an installable source.
 ### Inspecting a release before installing it
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh
 bash install.sh --version v0.1.0-beta --stage-only ./silentsuite-release
 ```
 

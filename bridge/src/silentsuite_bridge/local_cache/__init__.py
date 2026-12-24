@@ -1412,6 +1412,7 @@ class Etebase:
         membership while it still has unsynced edits) does not stop the
         others. Its edits stay pending, and the first failure is raised once
         every collection has had its turn so the cycle is reported as failed.
+        A collection that may no longer be written still receives changes.
         A refused session (HTTP 401) is raised in preference to earlier
         failures so the account is reported as needing a new sign-in.
         """
@@ -1873,8 +1874,19 @@ class Etebase:
         return True
 
     def sync_collection(self, uid):
-        """Sync a single collection (push then pull)."""
-        self.push_collection(uid)
+        """Sync a single collection (push then pull).
+
+        When the server refuses the push because the member may no longer
+        write, waiting would never help, so remote changes are still pulled.
+        The refused edits stay pending and the refusal is still reported. After
+        any other failed push the pull waits for the next cycle.
+        """
+        try:
+            self.push_collection(uid)
+        except Exception as exc:
+            if is_write_refused(exc):
+                self.pull_collection(uid)
+            raise
         self.pull_collection(uid)
 
     def _quarantine_unresolved_item(self, cache_col, item_mgr, item):

@@ -742,6 +742,9 @@ chmod a+r success.html 2>/dev/null || true
 UP_OPTIONS=(-d)
 if [ "$ENABLE_WEB_APP" = yes ]; then
   enable_web_app
+  # A plain restart leaves PostgreSQL as it was, and upgrades would then refuse
+  # this installation. Only repeating this command finishes the change.
+  trap '[ "$?" -eq 0 ] || echo "Not finished. Run ./update.sh enable-web-app again." >&2' EXIT
   # An upgrade accepts only containers that were all created with the same
   # Compose files, so PostgreSQL has to be recreated too. Its volume stays.
   UP_OPTIONS+=(--force-recreate)

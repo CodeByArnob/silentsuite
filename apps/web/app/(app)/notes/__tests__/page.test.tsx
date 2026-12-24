@@ -2823,15 +2823,13 @@ describe('NotesPage', () => {
     loaded([note('note-1', { title: 'Any' })])
     renderWithIntl(<NotesPage />)
 
-    // Notes left Experimental in browsers; the Android app keeps its label (android-notes.test.tsx).
     expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
-    expect(screen.queryByTestId('notes-experimental-label')).not.toBeInTheDocument()
     expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
 
     // Still absent with a note open (mobile single-pane view).
     fireEvent.click(screen.getByRole('button', { name: /Any/ }))
     expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
-    expect(screen.queryByTestId('notes-experimental-label')).not.toBeInTheDocument()
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
   })
 
   // #295: the mobile bottom nav sits outside the page's `main`, which is its own stacking context, so a

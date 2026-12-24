@@ -397,8 +397,6 @@
     "deleteNotebookUnsaved": "Notizbuch nicht gelöscht: Eine Notiz darin hat Änderungen, die noch nicht auf dem Server sind, etwa eine als „Nicht gespeichert“ markierte Notiz. Es wurde nichts gelöscht.",
     "deleteNotebookChanged": "Notizbuch nicht gelöscht: Dieser Browser konnte nicht bestätigen, dass er alles darin anzeigt. Es wurde nichts gelöscht.",
     "deleteNotebookUnreadable": "Notizbuch nicht gelöscht: Es enthält eine Notiz, die dieser Browser nicht lesen kann. Löschen lässt sich nicht rückgängig machen, daher löscht die Web-App keine Notiz, die sie dir nicht zeigen kann. Es wurde nichts gelöscht.",
-    "experimentalWebOnly": "Experimentell",
-    "disabledTitle": "Die Notizfunktion ist experimentell",
     "openExperimentalSettings": "Experimentelle Einstellungen öffnen",
     "cancel": "Abbrechen"
   },
@@ -1603,7 +1601,7 @@
       },
       "notes": {
         "lead": "Bleiben in SilentSuite",
-        "detail": "Deine Notizen liest und schreibst du hier in dieser App. Notizen sind experimentell: Aktiviere sie in den Einstellungen."
+        "detail": "Deine Notizen liest und schreibst du hier in dieser App."
       }
     },
     "infoSync": "Jede Änderung wird über SilentSuite Ende-zu-Ende-verschlüsselt synchronisiert.",

@@ -141,6 +141,18 @@ describe('opted-in owner registration (self-host build)', () => {
     expect(ownerFetchCalls()).toHaveLength(1)
   })
 
+  it('goes from the account straight to setup, without calling anyone the admin', async () => {
+    const { SignupPage } = await load('true')
+    render(<SignupPage />)
+
+    fillAccountForm(true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+
+    await waitFor(() => expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Setup'))
+    expect(screen.queryByText(/admin/i)).not.toBeInTheDocument()
+  })
+
   it('stops on a rejected installation password without SDK signup, login or session', async () => {
     vi.mocked(fetch).mockImplementation(async () => json({ code: 'owner_login_failed' }, 403))
     const { SignupPage, useAuthStore } = await load('true')

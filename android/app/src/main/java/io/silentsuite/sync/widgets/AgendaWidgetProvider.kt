@@ -23,6 +23,9 @@ class AgendaWidgetProvider : AppWidgetProvider() {
         updateAll(context)
     }
 
+    override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) =
+        WidgetOptions.restore(context, oldIds, newIds)
+
     override fun onDeleted(context: Context, ids: IntArray) = WidgetOptions.delete(context, ids)
 
     override fun onDisabled(context: Context) { WidgetRefresh.schedule(context) }

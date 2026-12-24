@@ -82,6 +82,16 @@ internal data class WidgetOptions(
         fun replaceCalendars(context: Context, id: Int, calendars: Set<String>) =
             prefs(context, id).edit().putStringSet("calendars", calendars).apply()
 
+        /**
+         * A launcher restored on this device gives placements new IDs. All old settings are read first,
+         * because the two ID ranges can overlap. Never-saved placements keep following the defaults.
+         */
+        fun restore(context: Context, oldIds: IntArray, newIds: IntArray) {
+            val saved = oldIds.map { load(context, it) }
+            delete(context, oldIds)
+            for ((options, id) in saved.zip(newIds.toList())) if (options.token.isNotEmpty()) options.save(context, id)
+        }
+
         fun delete(context: Context, ids: IntArray) {
             for (id in ids) prefs(context, id).edit().clear().apply()
         }

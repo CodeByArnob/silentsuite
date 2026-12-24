@@ -958,8 +958,8 @@ fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
-    let can_write =
-        collection.access_level() != CollectionAccessLevel::ReadOnly && !holds_birthdays(collection);
+    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
+        && !holds_birthdays(collection);
     let same = shown.name == name && shown.color == color && shown.can_write == can_write;
     shown.name = name;
     shown.color = color;
@@ -1066,8 +1066,7 @@ mod tests {
         // Nothing is written there, because no list has a key to keep.
         let folder = std::env::temp_dir().join("silentsuite-core-account");
         let (changes, _) = mpsc::channel();
-        let mut account =
-            RealAccount::new(http, folder, SharedView::default(), changes).unwrap();
+        let mut account = RealAccount::new(http, folder, SharedView::default(), changes).unwrap();
         let server = ServerChoice::SelfHosted {
             url: "https://sync.example.com".to_owned(),
         };

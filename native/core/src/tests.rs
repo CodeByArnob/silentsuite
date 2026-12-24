@@ -366,6 +366,15 @@ fn a_failing_listener_still_hears_the_next_change() {
 }
 
 #[test]
+fn a_panic_ends_only_the_call_it_happened_in() {
+    let client = client();
+    let failed: Result<()> = block_on(client.run(|_| panic!("on purpose")));
+    assert!(matches!(failed, Err(CoreError::Internal { .. })));
+    let saved = block_on(client.create_event(draft("New", day(2026, 6, 2))));
+    assert_eq!(saved, Ok(SaveResult::Saved));
+}
+
+#[test]
 fn a_client_can_be_made_and_dropped_many_times() {
     for _ in 0..200 {
         assert_eq!(block_on(client().calendars()).unwrap().len(), 4);

@@ -710,6 +710,65 @@ mod tests {
         assert!(!edited.contains("RECURRENCE-ID") && !edited.contains("EXDATE"));
     }
 
+    /// The web app ends a series one second before the occurrence that is cut off.
+    #[test]
+    fn an_occurrence_that_was_cut_off_does_not_come_back() {
+        let longer = |draft: &mut EventDraft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        };
+        for until in ["20260604T075959Z", "20260604"] {
+            let rule = format!("FREQ=DAILY;UNTIL={until}");
+            let content = weekly(&rule);
+            assert_eq!(times_of(&content), [(1, 10), (2, 10), (3, 10)]);
+            let RepeatRule::Every { ends, .. } = shown(&content)[0].2.repeat.clone() else {
+                panic!("the rule is simple");
+            };
+            assert_eq!(ends, RepeatEnd::OnDate { last_day: june(3) });
+
+            // A rule that still means the same is not written anew.
+            let edited = change_all(&content, 1, longer);
+            assert_eq!(times_of(&edited), [(1, 10), (2, 10), (3, 10)]);
+            assert!(edited.contains(&format!("\r\nRRULE:{rule}\r\n")));
+            for hour in [6, 11, 22] {
+                let edited = change_all(&content, 1, |draft| draft.span = timed(1, hour));
+                assert_eq!(times_of(&edited), [(1, hour), (2, hour), (3, hour)]);
+            }
+            let edited = change_all(&content, 1, |draft| draft.span = timed(2, 10));
+            assert_eq!(times_of(&edited), [(2, 10), (3, 10), (4, 10)]);
+            let edited = change_all(&content, 1, |draft| {
+                if let RepeatRule::Every { interval, .. } = &mut draft.repeat {
+                    *interval = 3;
+                }
+            });
+            assert_eq!(times_of(&edited), [(1, 10)]);
+        }
+    }
+
+    #[test]
+    fn a_changed_occurrence_moves_its_series_by_the_same_amount() {
+        let content = item(&format!("{DAILY}\n{CHANGED}"));
+        // It takes place at 15:00 and the series at 10:00.
+        let longer = change_all(&content, 4, |draft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        });
+        assert_eq!(times_of(&longer), times_of(&content));
+        assert!(longer.contains("\r\nDTSTART;TZID=Europe/Berlin:20260601T100000\r\n"));
+        assert!(longer.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T113000\r\n"));
+        let later = change_all(&content, 4, |draft| draft.span = timed(4, 16));
+        assert_eq!(times_of(&later), [(1, 11), (3, 11), (4, 15), (5, 11)]);
+        assert!(later.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T120000\r\n"));
+        let next_day = change_all(&content, 4, |draft| draft.span = timed(5, 15));
+        assert_eq!(times_of(&next_day), [(2, 10), (4, 10), (4, 15), (6, 10)]);
+        // Shorter by more than the series lasts.
+        let content = content.replace("20260604T150000", "20260604T150000\r\nDURATION:PT3H");
+        let shorter = change_all(&content, 4, |draft| draft.span = timed(4, 15));
+        assert!(shorter.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T103000\r\n"));
+    }
+
     #[test]
     fn one_occurrence_becomes_an_event_of_its_own() {
         let content = item(&format!("{DAILY}\n{CHANGED}"));

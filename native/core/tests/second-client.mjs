@@ -4,12 +4,13 @@
 //   show           prints all events with their metadata
 //   edit <uid>     replaces an event with the one on stdin
 //   delete <uid>
+//   damage <uid>   cuts what the server has stored of an event down to a few bytes
 //   share          another user shares a calendar that this one can only read
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
 import { createHmac } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -69,6 +70,13 @@ if (command === 'signup') {
 } else if (command === 'expire') {
   database(opened => opened.exec(
     "UPDATE token_auth_authtoken SET expiry = datetime('now', '-1 day') WHERE refresh_digest IS NOT NULL"))
+} else if (command === 'damage') {
+  const { chunkFile } = database(opened => opened.prepare(`
+    SELECT chunk.chunkFile FROM django_etebase_collectionitemchunk chunk
+    JOIN django_etebase_revisionchunkrelation relation ON relation.chunk_id = chunk.id
+    JOIN django_etebase_collectionitemrevision revision ON revision.id = relation.revision_id AND revision.current
+    JOIN django_etebase_collectionitem item ON item.id = revision.item_id WHERE item.uid = ?`).get(uid))
+  truncateSync(path.join(work, 'sync-a', 'media', chunkFile), 5)
 } else if (command === 'renewals') {
   console.log(database(opened => opened.prepare('SELECT max(generation) AS most FROM token_auth_authtoken').get().most))
 } else {

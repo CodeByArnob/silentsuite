@@ -475,6 +475,13 @@ mod tests {
 
     /// The answer of a server that has an account with [`PASSWORD`].
     fn login() -> Reply {
+        etebase::init().unwrap();
+        let key: [u8; 32] = derive_key(&SALT, &PASSWORD).unwrap().try_into().unwrap();
+        let main = CryptoManager::new(&key, b"Main    ", 1).unwrap();
+        login_with(main.encrypt(&[3; 64], None).unwrap())
+    }
+
+    fn login_with(encrypted_content: Vec<u8>) -> Reply {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Body {
@@ -490,9 +497,6 @@ mod tests {
             pubkey: ByteBuf,
             encrypted_content: ByteBuf,
         }
-        etebase::init().unwrap();
-        let key: [u8; 32] = derive_key(&SALT, &PASSWORD).unwrap().try_into().unwrap();
-        let main = CryptoManager::new(&key, b"Main    ", 1).unwrap();
         encoded(
             200,
             &Body {
@@ -502,7 +506,7 @@ mod tests {
                     username: "ada",
                     email: "ada@example.com",
                     pubkey: ByteBuf::from([2; 32]),
-                    encrypted_content: ByteBuf::from(main.encrypt(&[3; 64], None).unwrap()),
+                    encrypted_content: ByteBuf::from(encrypted_content),
                 },
             },
         )
@@ -600,6 +604,15 @@ mod tests {
         let (_, step) = start(&http);
         assert_eq!(step, Err(CoreError::WrongCredentials));
         assert_eq!(http.paths(), ["/api/v1/authentication/login_challenge/"]);
+    }
+
+    /// The SDK panics on it.
+    #[test]
+    fn keys_that_are_cut_short_are_an_error() {
+        let http = Script::new([challenge(&SALT), login_with(vec![1; 5])]);
+        let (mut sign_in, step) = start(&http);
+        assert!(matches!(step, Err(CoreError::Internal { .. })));
+        assert!(sign_in.take().is_none());
     }
 
     #[test]

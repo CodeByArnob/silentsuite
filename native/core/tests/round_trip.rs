@@ -16,6 +16,7 @@ use silentsuite_core::*;
 const BERLIN: &str = "Europe/Berlin";
 const READER: &str = "reader@example.test";
 const WRITER: &str = "writer@example.test";
+const UNLUCKY: &str = "unlucky@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -502,4 +503,23 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     assert_eq!(app.unconfirmed(), ["Waiting"]);
     assert_eq!(app.retry(&save), SaveResult::Saved);
     stored_with("SUMMARY:Waiting");
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_damaged_event_does_not_hide_the_others() {
+    other_client(UNLUCKY, &["signup"], "");
+    let damaged = other_client(UNLUCKY, &["add"], &event("Damaged", ""));
+    other_client(UNLUCKY, &["add"], &event("Whole", ""));
+    other_client(UNLUCKY, &["damage", &damaged], "");
+    let client = open(&data_folder(UNLUCKY));
+    let signed_in = sign_in(&client, UNLUCKY, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    let whole = [(2, "Whole".to_owned())];
+    wait_until("the other event", || week(&client) == whole);
+    wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
+    let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+    let saved = block_on(client.create_event(draft(&calendar, "New", 1)));
+    assert_eq!(saved, Ok(SaveResult::Saved));
+    block_on(client.sign_out(false)).unwrap();
 }

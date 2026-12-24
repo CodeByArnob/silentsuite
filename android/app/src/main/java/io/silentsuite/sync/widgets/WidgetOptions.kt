@@ -70,6 +70,10 @@ internal data class WidgetOptions(
                 getString("token", "").orEmpty())
         }
 
+        /** Keeps the token: the same calendars stay selected, so placed rows and their taps stay valid. */
+        fun replaceCalendars(context: Context, id: Int, calendars: Set<String>) =
+            prefs(context, id).edit().putStringSet("calendars", calendars).apply()
+
         fun delete(context: Context, ids: IntArray) {
             for (id in ids) prefs(context, id).edit().clear().apply()
         }

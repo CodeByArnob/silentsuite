@@ -257,10 +257,10 @@ class RustSyncRuntimeTest {
             assertEquals(if (reached) listOf("New") else emptyList(), lost.titles)
             assertEquals("the event still waits for its upload", 1, lost.rows.count { it.title == "New" })
 
-            for (side in listOf(kotlin, rust)) side.rename("New", "New, edited since")
+            for (side in listOf(kotlin, rust)) side.rename("New", "New with an edit")
             val sent = upload(kotlin, rust)
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
-            assertEquals("the same item carries the latest edit", listOf("New, edited since"), sent.titles)
+            assertEquals("the same item carries the latest edit", listOf("New with an edit"), sent.titles)
             assertEquals(listOf(0L), sent.rows.map { it.dirty })
         }
     }

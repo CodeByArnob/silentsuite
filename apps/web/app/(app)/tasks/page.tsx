@@ -1054,6 +1054,8 @@ function DateInput({
 
 // ── TaskItem ──
 
+type UnsavedText = { sent: string; replaced: string }
+
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -1075,27 +1077,60 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
   const titleInputRef = useRef<HTMLInputElement>(null)
   useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
 
+  // Text sent but not confirmed as saved, with the text it replaces. When a save is refused the
+  // store puts the old text back in the task; the typed text stays in its field for another try.
+  const unsaved = useRef<{ title?: UnsavedText; description?: UnsavedText }>({})
+  const [refused, setRefused] = useState({ title: false, description: false })
+  const titleRefused = refused.title && titleValue !== task.title
+  const descRefused = refused.description && descValue !== task.description
+
   useEffect(() => {
-    setTitleValue(task.title)
-    setDescValue(task.description)
+    const keep = (field: 'title' | 'description') => {
+      const text = unsaved.current[field]
+      if (text && (task[field] === text.sent || task[field] === text.replaced)) return true
+      // Something newer replaced both, such as an edit from another device.
+      delete unsaved.current[field]
+      return false
+    }
+    if (!keep('title')) setTitleValue(task.title)
+    if (!keep('description')) setDescValue(task.description)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a changed text may reset a field
   }, [task.title, task.description])
 
   useEffect(() => {
-    if (editingTitle && titleInputRef.current) {
+    // A title shown again after a refused save must not take the focus from what is typed now.
+    if (editingTitle && !refused.title && titleInputRef.current) {
       titleInputRef.current.focus()
       titleInputRef.current.select()
     }
-  }, [editingTitle])
+  }, [editingTitle, refused.title])
+
+  const saveText = useCallback(async (field: 'title' | 'description', sent: string) => {
+    const text = { sent, replaced: unsaved.current[field]?.replaced ?? task[field] }
+    unsaved.current[field] = text
+    setRefused((current) => ({ ...current, [field]: false }))
+    let saved = false
+    try {
+      saved = Boolean(await updateTask(task.id, { [field]: sent }))
+    } finally {
+      // A newer edit of the same field reports its own outcome.
+      if (unsaved.current[field] === text) {
+        if (saved) delete unsaved.current[field]
+        else setRefused((current) => ({ ...current, [field]: true }))
+      }
+    }
+  }, [task, updateTask])
 
   const handleTitleBlur = useCallback(() => {
     setEditingTitle(false)
     const trimmed = titleValue.trim()
     if (canWrite && trimmed && trimmed !== task.title) {
-      updateTask(task.id, { title: trimmed })
+      setTitleValue(trimmed)
+      void saveText('title', trimmed)
     } else {
       setTitleValue(task.title)
     }
-  }, [canWrite, titleValue, task.title, task.id, updateTask])
+  }, [canWrite, titleValue, task.title, saveText])
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -1112,9 +1147,9 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
 
   const handleDescBlur = useCallback(() => {
     if (canWrite && descValue !== task.description) {
-      updateTask(task.id, { description: descValue })
+      void saveText('description', descValue)
     }
-  }, [canWrite, descValue, task.description, task.id, updateTask])
+  }, [canWrite, descValue, task.description, saveText])
 
   return (
     <div className="group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30">
@@ -1151,15 +1186,17 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             if (!editingTitle) setExpanded(!expanded)
           }}
         >
-          {editingTitle ? (
+          {editingTitle || titleRefused ? (
             <input
               ref={titleInputRef}
               type="text"
               value={titleValue}
+              aria-invalid={titleRefused || undefined}
+              onFocus={() => setEditingTitle(true)}
               onChange={(e) => setTitleValue(e.target.value)}
               onBlur={handleTitleBlur}
               onKeyDown={handleTitleKeyDown}
-              className="w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none"
+              className={`w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none ${titleRefused ? 'rounded ring-1 ring-red-500' : ''}`}
             />
           ) : (
             <span
@@ -1171,6 +1208,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               onDoubleClick={(e) => {
                 if (!canWrite) return
                 e.stopPropagation()
+                setRefused((current) => ({ ...current, title: false }))
                 setEditingTitle(true)
               }}
             >
@@ -1262,7 +1300,8 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             placeholder={tp('addDescription')}
             rows={3}
             readOnly={!canWrite}
-            className={`w-full resize-none rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
+            aria-invalid={descRefused || undefined}
+            className={`w-full resize-none rounded-md border ${descRefused ? 'border-red-500' : 'border-[rgb(var(--border))]'} bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
           />
           <div className="flex items-start gap-2">
             <Tag className="mt-2.5 h-3.5 w-3.5 shrink-0 text-[rgb(var(--muted))]" />

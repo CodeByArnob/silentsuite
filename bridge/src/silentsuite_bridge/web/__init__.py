@@ -838,16 +838,21 @@ def update_status(state, error=None, collections=None, account=None, scope=None,
                 _bridge_status["error"] = str(error)
         if collections:
             if account:
-                _bridge_status.setdefault("collections_by_account", {})[account] = collections
-                _bridge_status["collections"] = _aggregate_collections(
-                    _bridge_status["collections_by_account"].values()
-                )
-                _bridge_status["collections_scope"] = "all configured accounts"
+                update_account_collections(account, collections)
             elif scope:
                 _bridge_status["collections"] = collections
                 _bridge_status["collections_scope"] = scope
             else:
                 _bridge_status["collections"] = collections
+
+
+def update_account_collections(account, collections):
+    """Update one account's collection counts, leaving its sync state alone."""
+    with _bridge_status_lock:
+        account_collections = _bridge_status.setdefault("collections_by_account", {})
+        account_collections[account] = collections
+        _bridge_status["collections"] = _aggregate_collections(account_collections.values())
+        _bridge_status["collections_scope"] = "all configured accounts"
 
 
 def forget_account_status(account):
@@ -900,6 +905,35 @@ def _account_fingerprint(creds, username):
         )
         return None
 
+
+# Shared by the dashboard and the browser sign-in pages.
+COPY_SCRIPT = """        function copy(event, id) {
+            var text = document.getElementById(id).textContent;
+            var btn = event.currentTarget;
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(function() {
+                    btn.textContent = 'Copied!';
+                    setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+                }).catch(function() {
+                    fallbackCopy(text, btn);
+                });
+            } else {
+                fallbackCopy(text, btn);
+            }
+        }
+        function fallbackCopy(text, btn) {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); btn.textContent = 'Copied!'; }
+            catch(e) { btn.textContent = 'Failed'; }
+            document.body.removeChild(ta);
+            setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+        }
+"""
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -1911,33 +1945,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
     </div>
     <script>
-        function copy(event, id) {
-            var text = document.getElementById(id).textContent;
-            var btn = event.currentTarget;
-            if (navigator.clipboard && window.isSecureContext) {
-                navigator.clipboard.writeText(text).then(function() {
-                    btn.textContent = 'Copied!';
-                    setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-                }).catch(function() {
-                    fallbackCopy(text, btn);
-                });
-            } else {
-                fallbackCopy(text, btn);
-            }
-        }
-        function fallbackCopy(text, btn) {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); btn.textContent = 'Copied!'; }
-            catch(e) { btn.textContent = 'Failed'; }
-            document.body.removeChild(ta);
-            setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-        }
-    </script>
+""" + COPY_SCRIPT + """    </script>
 </body>
 </html>"""
 
@@ -3395,33 +3403,47 @@ class Web(BaseWeb):
                 if key in data and not isinstance(data[key], bool):
                     return _json_response(400, {"error": f"{key} must be true or false"})
 
-            if "syncInterval" in data:
-                new_interval = int(data["syncInterval"])
-                if new_interval < 30:
-                    new_interval = 30  # enforce minimum
+            labels = {
+                "syncInterval": "the sync interval",
+                "e2eeLockPrefix": "the lock setting",
+                sharing: "the external sharing setting",
+            }
+            updates = {key: data[key] for key in labels if key in data}
+            if "syncInterval" in updates:
+                try:
+                    # enforce minimum
+                    updates["syncInterval"] = max(30, int(updates["syncInterval"]))
+                except (TypeError, ValueError, OverflowError):
+                    return _json_response(400, {"error": "syncInterval must be a number of seconds"})
 
+            if updates:
+                changed = " and ".join(labels[key] for key in updates)
+                # One write for the whole request, so it applies completely or not at all.
                 # Save through the shared safe writer: settings.json also holds
                 # the durable network profile, which a failed write must not destroy.
                 try:
-                    config.save_settings({"syncInterval": new_interval})
+                    config.save_settings(updates)
                 except config.SettingsDurabilityError:
                     return _json_response(
                         500,
-                        {"error": "settings.json was replaced but not confirmed durable; retry to confirm the sync interval"},
+                        {"error": f"settings.json was replaced but not confirmed durable; retry to confirm {changed}"},
                     )
                 except config.SettingsLockError:
                     # Another writer (for example --install-autostart) held the
                     # settings lock; nothing was read or written.
                     return _json_response(
                         503,
-                        {"error": "Another bridge process is updating settings.json; the sync interval was not changed, retry shortly"},
+                        {"error": "Another bridge process is updating settings.json; "
+                                  f"{changed} was not changed, retry shortly"},
                     )
                 except (config.SettingsFileError, OSError):
                     return _json_response(
                         500,
-                        {"error": "Could not write settings.json; the sync interval was not changed"},
+                        {"error": f"Could not write settings.json; {changed} was not changed"},
                     )
 
+            if "syncInterval" in updates:
+                new_interval = updates["syncInterval"]
                 # Update running config
                 config.SYNC_INTERVAL = new_interval
 
@@ -3436,39 +3458,10 @@ class Web(BaseWeb):
 
                 log_sync_event("info", f"Sync interval changed to {_format_interval_exact(new_interval)}")
 
-            if "e2eeLockPrefix" in data:
-                enabled = data["e2eeLockPrefix"]
-                try:
-                    config.save_settings({"e2eeLockPrefix": enabled})
-                except config.SettingsDurabilityError:
-                    return _json_response(
-                        500,
-                        {"error": "settings.json was replaced but not confirmed durable; retry to confirm the lock setting"},
-                    )
-                except config.SettingsLockError:
-                    return _json_response(
-                        503,
-                        {"error": "Another bridge process is updating settings.json; the lock setting was not changed, retry shortly"},
-                    )
-                except (config.SettingsFileError, OSError):
-                    return _json_response(
-                        500,
-                        {"error": "Could not write settings.json; the lock setting was not changed"},
-                    )
-                config.E2EE_LOCK_PREFIX = enabled
-
             saved = {"ok": True, "syncInterval": config.SYNC_INTERVAL}
-            if "e2eeLockPrefix" in data:
-                saved["e2eeLockPrefix"] = config.E2EE_LOCK_PREFIX
-            if sharing in data:
-                try:
-                    config.save_settings({sharing: data[sharing]})
-                except config.SettingsDurabilityError:
-                    return _json_response(500, {"error": "External sharing setting was not confirmed durable"})
-                except config.SettingsLockError:
-                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
-                except (config.SettingsFileError, OSError):
-                    return _json_response(500, {"error": "Could not save the external sharing setting"})
+            if "e2eeLockPrefix" in updates:
+                config.E2EE_LOCK_PREFIX = saved["e2eeLockPrefix"] = updates["e2eeLockPrefix"]
+            if sharing in updates:
                 saved[sharing] = config.outbound_sharing_enabled()
             return _json_response(200, saved)
 

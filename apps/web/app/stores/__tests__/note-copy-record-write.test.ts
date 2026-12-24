@@ -568,9 +568,37 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     await holdRefusedOfflineEdit(item.uid, collection.uid, base.revision, text, 'target-missing')
     const posts = countItemPosts(collection)
     const result = await saveCopy(item.uid, base)
-    if (sameText) await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
-    else await expectCopied(result, posts, account, collection)
-    expect((await heldRecords(item.uid)).map((row) => row.held)).toEqual(['target-missing'])
+    await expectCopied(result, posts, account, collection)
+    // An edit that holds this text took the copy in, and goes once the copy is confirmed.
+    expect((await heldRecords(item.uid)).map((row) => row.held)).toEqual(sameText ? [] : ['target-missing'])
+  })
+
+  it.each(['base-changed', 'target-missing'] as const)('makes one copy of text a refused offline edit (%s) also holds, also when the reply is lost', async (held) => {
+    const { account, collection, item, base } = await savedNote()
+    const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+    await holdRefusedOfflineEdit(item.uid, collection.uid, base.revision, draft, held)
+    let lose = true
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (lose && String(options?.method).toLowerCase() === 'post' && url.includes('item/transaction')) {
+        lose = false
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+
+    expect(await saveCopy(item.uid, base)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+    // The edit became the note's held text, with the copy in it, and keeps why it is held.
+    expect((await heldRecords(item.uid)).map((record) => record.held)).toEqual([held])
+    resetNoteLifecycle()
+    await reopenHeldNoteText()
+    const reopened = getHeldNoteDraft(item.uid)!
+    expect(reopened).toMatchObject({ draft, failed: 'unproved', copy: 'unconfirmed', base: { revision: base.revision } })
+    expect(await useNoteStore.getState().saveNoteCopy(item.uid, reopened)).toMatchObject({ kind: 'copied' })
+    await settleNoteTextForCount()
+
+    expect((await liveTexts(account, collection)).sort()).toEqual([BASE_BODY, DRAFT_BODY].sort())
+    expect(await heldRecords(item.uid)).toEqual([])
   })
 
   it('counts a refused offline edit holding this text as keeping the copy back, and one holding other text as not', async () => {

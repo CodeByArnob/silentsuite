@@ -1146,7 +1146,33 @@ export async function writeHeldNoteRecord(
     afterSessionEnd,
   )
   assertGuard()
-  if (!inserted) return null
+  if (!inserted) {
+    // The note's one record may be a refused offline edit of exactly this text (held as note text already when
+    // its note or notebook was gone), with no copy in it. No other record can hold the
+    // text beside it, so a copy could never be noted and Save as a copy would stay unconfirmed. The edit
+    // becomes the note's held text, as a reload makes it (openHeldNoteRecords), with the copy in it; it keeps
+    // its own base and why it is held.
+    const outstanding = known ? [] : await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    const record = outstanding[0]
+    if (outstanding.length === 1 && record?.type === 'sealed-update' && record.sealed && typeof record.rev === 'number'
+      && (record.held === 'base-changed' || record.held === 'target-missing')) {
+      const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+      assertGuard()
+      const edit = opened.kind === 'opened' ? parseSealedNotePayload(opened.plaintext) : null
+      if (edit && (edit.v === 1 || record.held === 'target-missing') && !edit.copy && edit.body.meta.name === draft.title && edit.body.content === draft.content) {
+        const text = JSON.stringify({ ...payload, body: edit.body, base: edit.base, prior: edit.prior })
+        const resealed = await seal(text)
+        assertGuard()
+        const holds = await heldRecordPayloadDigest(text)
+        assertGuard()
+        const updated = resealed !== null && await casStub(record.id, record.rev, { sealed: resealed }, guard, { newNoteText: true })
+        assertGuard()
+        if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, ...(record.held === 'base-changed' ? { unconfirmed } : {}) }
+      }
+    }
+    return null
+  }
   // The record just inserted is found by its own random IV. A read that fails or misses it is made once
   // more. That read, made without failing, finds every record of the note in this account: when it misses
   // the record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.

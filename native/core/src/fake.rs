@@ -128,7 +128,7 @@ impl FakeAccount {
         match self.session {
             SessionState::SignedIn { .. } => Ok(()),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
-            SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            _ => Err(CoreError::NotSignedIn),
         }
     }
 
@@ -614,6 +614,7 @@ fn signed_in(username: &str, server_url: &str, hosted: bool) -> SessionState {
         server_url: server_url.to_owned(),
         hosted,
         access: AccountAccess::ReadWrite,
+        remembered: true,
     }
 }
 

@@ -12,6 +12,7 @@ import { contactSource } from '@/app/lib/contact-source'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { ImportIncompleteError, ImportReconcileFailedError, type ImportPositionOutcome } from '@/app/lib/import-outcome'
 import type { ImportFacts } from '@/app/lib/import-report'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
@@ -917,13 +918,13 @@ export function contactSealedFavoriteAcknowledged(id: string, accepted?: { over:
 
 export function getFilteredContacts(contacts: Contact[], query: string): Contact[] {
   if (!query.trim()) return contacts
-  const q = query.toLowerCase()
+  const q = foldForSearch(query)
   return contacts.filter((c) => {
-    const searchable = [
+    const searchable = foldForSearch([
       c.displayName, c.name.given, c.name.family, c.organization,
       ...c.emails.map((e) => e.value), ...c.phones.map((p) => p.value),
       ...(c.categories ?? []),
-    ].join(' ').toLowerCase()
+    ].join(' '))
     return searchable.includes(q)
   })
 }

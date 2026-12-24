@@ -18,7 +18,8 @@ import org.dmfs.tasks.contract.TaskContract.Tasks
 /**
  * An in-memory stand-in for the store of a tasks app, because the emulators in CI have none. It keeps what it is
  * given and does only what the task sync relies on: rows of one list or account, a task joined with its
- * properties, and a delete by anyone but the sync adapter that only marks the task. It does not validate.
+ * properties, and a delete by anyone but the sync adapter that only marks the task. Like the real ones it refuses
+ * to unmark a deleted task. It validates nothing else.
  */
 class TestTaskProvider : ContentProvider() {
     companion object {
@@ -97,6 +98,7 @@ class TestTaskProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<String>?): Int {
         val table = table(uri)
         admit(table, checkNotNull(values))
+        require(table != TASKS || !values.containsKey(Tasks._DELETED)) { "modification of _DELETE is not allowed" }
         return db.update(table, values, where(uri, selection), selectionArgs)
     }
 

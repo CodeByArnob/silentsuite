@@ -1940,6 +1940,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
     // Modified keys (Alt+Home, Ctrl+End) keep their browser meaning.
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    // The Enter that pressed Back gives focus to the row and may still be held; it must not open the note again.
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
     const rows = listedRows()
     const index = rows.findIndex((row) => row === document.activeElement)
     if (index === -1) return

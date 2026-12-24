@@ -189,6 +189,8 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
           if (event.key === 'Enter') {
             // The keyboard's Done key sends Enter: it closes the title like Escape does, never adds a line, and hands over to the text where there is one.
             event.preventDefault()
+            // Still held from the row that opened the note, or from the Enter that folded the title.
+            if (event.repeat) return
             if (open) setFolded(true)
             if (!event.ctrlKey && !event.metaKey && !event.altKey) onEnterRef.current?.()
           } else if (event.key === 'Escape' && open) {

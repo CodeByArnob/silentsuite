@@ -50,6 +50,16 @@ describe('NoteActionsMenu', () => {
     }
   })
 
+  it('does not choose an item while the Enter that opened the menu is still held', () => {
+    const { button } = setup([link(), del()])
+    fireEvent.click(button)
+    const first = screen.getByRole('menuitem', { name: 'Link contacts…' })
+    expect(first).toHaveFocus()
+    // A prevented keydown keeps the browser from pressing the item.
+    expect(fireEvent.keyDown(first, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(first, { key: 'Enter' })).toBe(true)
+  })
+
   it('opens on the first item with Enter, Space or ArrowDown, and on the last with ArrowUp', () => {
     const { button } = setup([link(), del()])
     fireEvent.click(button) // what Enter and Space do on a button

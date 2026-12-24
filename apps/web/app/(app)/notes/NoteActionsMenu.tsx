@@ -121,7 +121,8 @@ export function NoteActionsMenu({ actions, label, disabled, buttonRef, className
     // and leave the menu open. It closes the menu and puts focus on the button. Tab goes on to the
     // next control, which closes the menu through onBlur.
     else if (event.key === 'Tab' && event.shiftKey) close()
-    else return
+    // The Enter that opened the menu may still be held; its repeats must not pick the first item.
+    else if (event.key !== 'Enter' || !event.repeat) return
     event.preventDefault()
   }
 

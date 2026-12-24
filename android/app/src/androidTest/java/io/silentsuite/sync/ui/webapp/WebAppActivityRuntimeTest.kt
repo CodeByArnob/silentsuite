@@ -1967,6 +1967,17 @@ class WebAppActivityRuntimeTest {
                 store.discard(note)
             }
             assertEquals("web", homeNotesOwner(pending))
+
+            // Deleting the web data leaves its Notes owner behind until a later start. Turning home on again works now.
+            val deleted = checkNotNull(WebCalendar.get().ownProfile(pendingRow)).name
+            onMain {
+                val calendar = WebCalendar.get()
+                assertNotNull(calendar.settleChoice(checkNotNull(calendar.beginChoice(pendingRow)), delete = true))
+                assertTrue(AccountSettings.notesOwnsWebProfile(manager, pending, pendingRow.creationId, deleted))
+                assertTrue(WebHome.setChoice(context, pendingRow, enabled = true))
+                assertNotEquals(deleted, calendar.ownProfile(pendingRow)?.name)
+            }
+            assertEquals("web", homeNotesOwner(pending))
         }
     }
 

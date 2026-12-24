@@ -13,6 +13,8 @@ use crate::zones::{
 use crate::Result;
 
 const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+/// The length of an event that would otherwise not end after its start, as in the web app.
+const SHORTEST_MS: i64 = 30 * 60 * 1000;
 
 /// What becomes of an item.
 #[derive(Debug, PartialEq, Eq)]
@@ -382,25 +384,35 @@ fn update_all(
     let mut repeat = draft.repeat.clone();
     let is_moved = draft.span != before.span;
     if is_moved {
-        // The draft has the times of the opened occurrence. The first one moves by as many days
-        // and gets the same time of day.
-        let (opened, _) = times(&before.span)?;
+        let (opened, opened_end) = times(&before.span)?;
         let (start, end) = times(&draft.span)?;
-        let days = start.div_euclid(DAY_MS) - opened.div_euclid(DAY_MS);
-        let first = event.start.civil().expect("checked when it was read");
-        let moved_first = (first.div_euclid(DAY_MS) + days) * DAY_MS + start.rem_euclid(DAY_MS);
+        let (first, first_end) = event.first_times(host);
+        form = old_form.after(&before.span, &draft.span)?;
+        let same_kind = matches!(old_form, Form::Date) == matches!(form, Form::Date);
+        let (moved_first, mut moved_end) = if same_kind {
+            // By as much as the opened occurrence, which can have another time than the series.
+            (first + start - opened, first_end + end - opened_end)
+        } else {
+            let day = |civil: i64| civil.div_euclid(DAY_MS) * DAY_MS;
+            let moved = day(first) + start - day(opened);
+            (moved, moved + end - start)
+        };
+        if moved_end < moved_first || (moved_end == moved_first && start < end) {
+            // The opened occurrence was longer than the others and lost more than they have.
+            let shortest = if form == Form::Date {
+                DAY_MS
+            } else {
+                SHORTEST_MS
+            };
+            moved_end = moved_first + shortest;
+        }
         let moved_by = moved_first - first;
+        let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
         let Some(rule) = move_rule(&before.repeat, &draft.repeat, days)? else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
         repeat = rule;
-        form = old_form.after(&before.span, &draft.span)?;
-        set_times(
-            document.main_mut(),
-            &form,
-            moved_first,
-            moved_first + end - start,
-        );
+        set_times(document.main_mut(), &form, moved_first, moved_end);
 
         // What names an occurrence moves along.
         let excluded: Vec<i64> = event
@@ -412,7 +424,6 @@ fn update_all(
             let line = form.line("EXDATE", &excluded);
             document.main_mut().set("EXDATE", line);
         }
-        let same_kind = matches!(old_form, Form::Date) == matches!(form, Form::Date);
         document.retain_overrides(|changed| {
             let Some(key) = replaced_key(event, changed, host) else {
                 return true;
@@ -431,7 +442,9 @@ fn update_all(
             ..
         }
     );
-    if repeat != before.repeat || (is_moved && ends_on_a_day) {
+    // As long as the rule says what it should, it stays as it was written.
+    let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
+    if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
         let main = document.main_mut();
         if before.repeat == RepeatRule::Custom {
             main.remove("RDATE");

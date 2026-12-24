@@ -402,15 +402,19 @@ fn changes_reach_the_other_client() {
     unanswered_changes_are_sorted_out(&app);
     two_factor_ends_the_session(&app, password);
 
-    // A calendar that this user can only read.
+    // Calendars that this user can only read: one of someone else, and one the web app fills.
     other_client(WRITER, &["share"], "");
+    other_client(WRITER, &["birthdays"], "");
     let calendars = || block_on(app.client.calendars()).unwrap();
-    app.sync_until("the shared calendar", || calendars().len() == 2);
-    let shared = calendars().into_iter().find(|one| one.name == "Shared");
-    let shared = shared.unwrap();
-    assert!(!shared.can_write);
-    let refused = app.client.create_event(draft(&shared.id, "No", 1));
-    assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
+    app.sync_until("the other calendars", || calendars().len() == 3);
+    for calendar in calendars() {
+        let is_own = calendar.name == "Fixture calendar";
+        assert_eq!(calendar.can_write, is_own, "{}", calendar.name);
+        if !is_own {
+            let refused = app.client.create_event(draft(&calendar.id, "No", 1));
+            assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
+        }
+    }
     block_on(app.client.sign_out(false)).unwrap();
 }
 
@@ -461,6 +465,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
         .to_owned();
     other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
     assert_eq!(app.retry(&save), SaveResult::Conflict);
+    // What the user typed stays until the user no longer needs it.
+    let kept = block_on(app.client.unconfirmed_saves()).unwrap();
+    assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
+    assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
     assert!(app.unconfirmed().is_empty());
     stored_with("SUMMARY:Theirs");
 

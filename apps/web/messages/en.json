@@ -335,6 +335,7 @@
     "copyFailedDeleted": "Not copied: the copy was deleted somewhere else before this browser could confirm it. Saving as a copy again makes a new one.",
     "copyFailedChanged": "Not copied: the copy was changed somewhere else before this browser could confirm it. Saving as a copy again makes a new one.",
     "noteLimitReached": "10-note limit reached",
+    "noteLimitPrompt": "Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.",
     "copyFailedNoteLimit": "Free includes 10 notes. Your edits are still in this tab. Copy the title and text elsewhere before closing it, or free up a note slot and try Save as a copy again.",
     "copyFailedReadOnly": "Not copied: you cannot add notes to this notebook.",
     "copyFailedNoNotebook": "Not copied: this note's notebook is not available in this browser.",

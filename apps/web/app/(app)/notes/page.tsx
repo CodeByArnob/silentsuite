@@ -2234,7 +2234,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
-      {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
+      {atNoteLimit && <PremiumPrompt>{t('noteLimitPrompt')}</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
           {/* Above every loaded state while notebooks are selected, so there is always a way back. */}

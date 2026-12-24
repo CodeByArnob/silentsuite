@@ -335,6 +335,7 @@
     "copyFailedDeleted": "Nicht kopiert: Die Kopie wurde anderswo gelöscht, bevor dieser Browser sie bestätigen konnte. Erneutes Speichern als Kopie erstellt eine neue.",
     "copyFailedChanged": "Nicht kopiert: Die Kopie wurde anderswo geändert, bevor dieser Browser sie bestätigen konnte. Erneutes Speichern als Kopie erstellt eine neue.",
     "noteLimitReached": "Limit von 10 Notizen erreicht",
+    "noteLimitPrompt": "Free umfasst bis zu 10 Notizen. Lösche eine Notiz oder wechsle zu Premium.",
     "copyFailedNoteLimit": "Free enthält 10 Notizen. Deine Änderungen sind noch in diesem Tab. Kopiere Titel und Text vor dem Schließen an einen anderen Ort oder schaffe Platz für eine Notiz und versuche erneut, eine Kopie zu speichern.",
     "copyFailedReadOnly": "Nicht kopiert: Du kannst diesem Notizbuch keine Notizen hinzufügen.",
     "copyFailedNoNotebook": "Nicht kopiert: Das Notizbuch dieser Notiz ist in diesem Browser nicht verfügbar.",

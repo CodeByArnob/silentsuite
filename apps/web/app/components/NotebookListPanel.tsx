@@ -195,7 +195,8 @@ export function NotebookListPanel() {
           <CollectionListItem
             kind="notes"
             key={list.id}
-            name={list.name}
+            // The store's placeholder, shown before the notebooks are known, has an English name.
+            name={list.id === 'default' ? t('firstNotebookName') : list.name}
             color={list.color}
             visible={list.visible}
             isDefault={list.id === activeListId}

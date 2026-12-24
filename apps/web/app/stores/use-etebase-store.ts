@@ -1,6 +1,7 @@
 'use client'
 
 import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
+import { unnamedNotebookName } from '@/app/lib/unnamed-notebook'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
@@ -3547,7 +3548,7 @@ async function hydrateListStores(
   if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
-      name: getCollectionName(collection, index === 0 ? 'Personal Notes' : `Notebook ${index + 1}`),
+      name: getCollectionName(collection, unnamedNotebookName(index)),
       color: getCollectionColor(collection) || notebookStore.DEFAULT_NOTEBOOK_COLORS[index % notebookStore.DEFAULT_NOTEBOOK_COLORS.length],
       visible: true,
       accessLevel: getCollectionAccessLevel(collection),

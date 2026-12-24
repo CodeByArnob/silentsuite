@@ -1297,6 +1297,11 @@
     "saveFailed": "Die Aufgabe konnte nicht gespeichert werden. Bitte versuche es erneut.",
     "createNotSaved": "Aufgabe nicht gespeichert. Bitte versuche es erneut.",
     "createUnconfirmed": "Es konnte nicht bestätigt werden, dass diese Aufgabe gespeichert wurde. Wenn sie nach der nächsten Synchronisierung in deiner Liste erscheint, füge sie nicht noch einmal hinzu.",
+    "taskList": "Aufgabenliste",
+    "moveFailed": "Aufgabe nicht verschoben. Versuche es nach der nächsten Synchronisierung erneut.",
+    "moveOffline": "Stelle eine Verbindung her, um diese Aufgabe zu verschieben.",
+    "moveLinked": "Teilaufgaben und Aufgaben mit Teilaufgaben lassen sich nicht verschieben.",
+    "moveUnconfirmed": "Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Listen. Prüfe das nach der nächsten Synchronisierung.",
     "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
     "offlineWithCopy": "Du bist offline. Neue Aufgaben brauchen eine Verbindung.",
     "invalidDateFormat": "Verwende das Format {dateExample}"

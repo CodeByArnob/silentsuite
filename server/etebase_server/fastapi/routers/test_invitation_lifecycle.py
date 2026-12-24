@@ -210,6 +210,24 @@ class TestInvitationLifecycle:
         assert not removed.exists()
         assert set(models.Stoken.objects.values_list("pk", flat=True)) == tokens
 
+    def test_revoking_an_already_removed_membership_keeps_the_readmitted_member(self, user_factory):
+        owner = user_factory(username="test_user_stale_revoke_owner", email="stale-revoke-owner@example.com")
+        recipient = user_factory(username="test_user_stale_revoke_member", email="stale-revoke-member@example.com")
+        collection = _make_collection(owner)
+        owner_member = _add_member(owner, collection)
+        original = _add_member(recipient, collection)
+        models.CollectionMember.objects.get(pk=original.pk).revoke()
+        incoming_accept(
+            _invite(owner_member, recipient).uid,
+            CollectionInvitationAcceptIn(collectionType=b"etebase.vtodo", encryptionKey=b"accepted-key"),
+            queryset=models.CollectionInvitation.objects.filter(user=recipient),
+        )
+
+        original.revoke()
+
+        assert collection.members.filter(user=recipient).exists()
+        assert not collection.removed_members.filter(user=recipient).exists()
+
     def test_role_edit_updates_role_and_allocates_one_token(self, user_factory):
         owner = user_factory(username="test_user_role_edit_owner", email="role-edit-owner@example.com")
         recipient = user_factory(username="test_user_role_edit_member", email="role-edit-member@example.com")

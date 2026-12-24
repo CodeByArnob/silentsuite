@@ -11,6 +11,7 @@ import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
+import { isCompositionKey } from '@/app/lib/composition-key'
 import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 
 /** The message for each reason a notebook delete was refused. */
@@ -147,6 +148,10 @@ export function NotebookListPanel() {
         <button
           ref={addButtonRef}
           onClick={() => setIsAdding(true)}
+          onKeyDown={(event) => {
+            // The Enter that added a notebook gives focus back here and may still be held.
+            if (event.key === 'Enter' && event.repeat) event.preventDefault()
+          }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >
@@ -222,6 +227,7 @@ export function NotebookListPanel() {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
+                if (isCompositionKey(e)) return
                 if (e.key === 'Enter') void handleAdd(true)
                 if (e.key === 'Escape') {
                   focusAddRef.current = true

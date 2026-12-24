@@ -44,17 +44,6 @@ jobs:
             libgtk-4-dev libadwaita-1-dev adwaita-icon-theme \
             xvfb xauth dbus xdotool imagemagick \
             fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
-      # BOOTSTRAP: removed once the lockfile is committed.
-      - name: Create the first lockfile and format
-        run: |
-          test -f Cargo.lock || cargo generate-lockfile
-          cargo fmt
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: bootstrap
-          path: |
-            native/linux/Cargo.lock
-            native/linux/src
       - name: Build
         run: cargo build --locked
       - name: Take a screenshot

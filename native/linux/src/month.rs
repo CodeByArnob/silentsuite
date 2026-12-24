@@ -115,10 +115,7 @@ impl MonthView {
             day: monday.day_of_month(),
         };
         let calendars = self.client.calendars().await?;
-        let days = self
-            .client
-            .days(monday, WEEKS * 7, device_zone())
-            .await?;
+        let days = self.client.days(monday, WEEKS * 7, device_zone()).await?;
         Ok((calendars, days))
     }
 

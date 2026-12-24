@@ -877,6 +877,14 @@ elif [ -z "$WEB_APP" ]; then
   echo ""
 fi
 
+# Staging for an upgrade runs beside the installed web app, so only a fresh
+# installation refuses it.
+if [ "$STAGE_ONLY" -eq 0 ] && [ "$WEB_APP" = yes ] && docker container inspect silentsuite-web >/dev/null 2>&1; then
+  echo "ERROR: container 'silentsuite-web' already exists." >&2
+  echo "       This installer will not stop or replace it. Remove it first, or answer no." >&2
+  exit 1
+fi
+
 # ── Verify the registry actually serves the promised image ────────────
 #
 # Still before any operator state is touched: pulling populates the local image
@@ -1001,6 +1009,9 @@ for file in docker-compose.yml install.sh SELF-HOSTING.md update.sh verify.sh cl
   cp "$BUNDLE_ROOT/$file" "$INSTALL_DIR/$file"
 done
 chmod +x "$INSTALL_DIR/install.sh" "$INSTALL_DIR/update.sh" "$INSTALL_DIR/verify.sh" "$INSTALL_DIR/close-signups.sh" "$INSTALL_DIR/backup.sh"
+# The server reads this page through a bind mount under its own user, whatever
+# umask this shell has.
+chmod 644 "$INSTALL_DIR/success.html"
 
 cd "$INSTALL_DIR"
 

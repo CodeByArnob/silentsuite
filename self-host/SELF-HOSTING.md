@@ -553,11 +553,11 @@ that release’s tag.
 ./update.sh upgrade --version vX.Y.Z
 ```
 
-An updater from a release that does not yet pass the multi-factor
-authentication settings to the server refuses a target that does, with “The
-target changes the installed Compose services or resource bindings.” It stops
-before taking sync offline. Run that one upgrade with the staged steps below;
-later upgrades can use the command above.
+An updater refuses a target that passes new settings to the server which it does
+not know yet, with “The target changes the installed Compose services or
+resource bindings.” This affects updaters up to `v0.5.27-beta` when the target
+is `v0.6.0-beta` or later. It stops before taking sync offline. Run that one
+upgrade with the staged steps below; later upgrades can use the command above.
 
 When upgrading from `v0.5.21-beta.2`, `v0.5.22-beta` or `v0.5.23-beta`,
 skip `v0.5.24-beta`. Its server runs under a different numeric user and cannot
@@ -604,7 +604,7 @@ updater instead points you to the private backup and recovery instructions.
 
 ## Admin Panel
 
-The advanced Django admin panel is disabled by default in self-host installs (`ETEBASE_DISABLE_DJANGO_ADMIN=true`) because normal operators do not need it exposed on the public sync domain. If you need it for recovery or advanced maintenance, set `ETEBASE_DISABLE_DJANGO_ADMIN=false` in `.env`, recreate the server container, and protect `/admin/` with your reverse proxy or Cloudflare Access before exposing it.
+The advanced Django admin panel is disabled by default in self-host installs (`ETEBASE_DISABLE_DJANGO_ADMIN=true`) because normal operators do not need it exposed on the public sync domain. If you need it for recovery or advanced maintenance, set `ETEBASE_DISABLE_DJANGO_ADMIN=false` in `.env`, recreate the server container, and protect `/admin/` with your reverse proxy or Cloudflare Access before exposing it. If you host the web app too, your reverse proxy must also send `/admin/` and `/static/` to port 3735.
 
 To delete a user, enable the panel, log in with `SUPER_USER` and `SUPER_PASS`, open **Users**, delete the app account, then set `ETEBASE_DISABLE_DJANGO_ADMIN=true` again and recreate the server container. Deleting an app account removes it and its collections from the database. See [Admin Dashboard](https://docs.silentsuite.io/self-hosting/admin-dashboard) for the full steps.
 

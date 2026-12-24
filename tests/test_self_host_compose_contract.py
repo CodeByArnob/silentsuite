@@ -9,6 +9,7 @@ stale digest or a mutable tag can never be reintroduced as source.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -454,3 +455,18 @@ def test_the_guide_uses_the_verified_cross_version_upgrade_procedure():
     assert "--stage-only" in upgrade_section, "staging a release stays a safe, non-mutating action"
     for unsafe in ("docker volume rm", "docker compose down", "manage.py migrate", "curl -fsSL"):
         assert unsafe not in upgrade_section, f"the upgrade section must not script {unsafe!r}"
+
+
+def test_the_web_app_override_text_is_frozen():
+    """Installed updaters accept only the exact override text of their own release.
+
+    Changing it makes existing web app installations impossible to upgrade.
+    """
+
+    digests = {
+        proxy: hashlib.sha256(generated_override(proxy, "yes").encode()).hexdigest() for proxy in ("", "npm_proxy")
+    }
+    assert digests == {
+        "": "9e66fe17e044b3b7968daaf6988ad9d19c13f0c8fe9974bf2d83c1d903993899",
+        "npm_proxy": "2578b9e93f741f1c3150ae0e2f2aad926d592f4894f0073919761eba27415626",
+    }

@@ -185,6 +185,7 @@ case "$1" in
     ;;
   container)
     if [ "$2" = "inspect" ] && [ "${SILENTSUITE_FAKE_EXISTING_CONTAINER:-0}" = "1" ]; then exit 0; fi
+    if [ "$2" = "inspect" ] && [ "${SILENTSUITE_FAKE_EXISTING_CONTAINER:-0}" = "$3" ]; then exit 0; fi
     exit 1
     ;;
   inspect)
@@ -1732,8 +1733,9 @@ def test_an_older_release_is_installed_without_the_question(workspace):
         (1, {"SILENTSUITE_FAKE_WEB_REVISION": "b" * 40}, "reports revision"),
         (1, {"SILENTSUITE_FAKE_WEB_PLATFORM": "linux/arm64"}, "is linux/arm64, expected linux/amd64"),
         (1, {"SILENTSUITE_FAKE_WEB_REPO_DIGEST": "other@sha256:" + "4" * 64}, "is not ghcr.io"),
+        (1, {"SILENTSUITE_FAKE_EXISTING_CONTAINER": "silentsuite-web"}, "container 'silentsuite-web' already exists"),
     ],
-    ids=["old-release", "two-pins", "bad-answer", "pull", "revision", "platform", "identity"],
+    ids=["old-release", "two-pins", "bad-answer", "pull", "revision", "platform", "identity", "container"],
 )
 def test_a_web_app_that_cannot_be_verified_stops_before_the_target_exists(workspace, pins, env, expected):
     publish_with_web_app(workspace, pins) if pins else workspace["release"].publish()
@@ -1744,6 +1746,29 @@ def test_a_web_app_that_cannot_be_verified_stops_before_the_target_exists(worksp
     assert expected in result.stderr
     assert not install_dir(workspace).exists()
     assert leftover_temporaries(workspace) == []
+
+
+def test_an_existing_web_container_does_not_block_an_installation_without_it(workspace):
+    publish_with_web_app(workspace)
+
+    result = run_installer(
+        workspace, env={"SILENTSUITE_WEB_APP": "no", "SILENTSUITE_FAKE_EXISTING_CONTAINER": "silentsuite-web"}
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_server_can_read_its_welcome_page_after_a_private_umask(workspace):
+    workspace["release"].publish()
+
+    previous = os.umask(0o077)
+    try:
+        result = run_installer(workspace)
+    finally:
+        os.umask(previous)
+
+    assert result.returncode == 0, result.stderr
+    assert oct((install_dir(workspace) / "success.html").stat().st_mode & 0o777) == "0o644"
 
 
 # ── Domain and signup helpers ─────────────────────────────────────────

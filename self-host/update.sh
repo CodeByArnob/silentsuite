@@ -332,6 +332,9 @@ recover_interrupted() {
     committed)
       clear_phase
       echo "The preceding upgrade had already completed." >&2
+      if [ -f docker-compose.override.yml ] && grep -q '^  web:' docker-compose.override.yml; then
+        echo "Run ./update.sh once to make sure the web app was replaced too." >&2
+      fi
       ;;
     *) die "The upgrade recovery phase is invalid." ;;
   esac

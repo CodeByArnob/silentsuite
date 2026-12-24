@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Lets the caller's sync thread host `runner::sync` for a calendar. The runner lives on
-//! its own thread and asks for one step at a time, so provider work, leases, interrupts and
+//! Lets the caller's sync thread host `runner::sync` for a calendar or task list. The runner
+//! lives on its own thread and asks for one step at a time, so provider work, leases, interrupts and
 //! exceptions all stay on the caller's thread. Only integers cross the boundary: the
 //! caller numbers each UID, revision and cursor, and the core compares the numbers.
 //! Rows, SDK items and claimed uploads stay with the caller, who names each by a slot.
@@ -566,11 +566,12 @@ fn find(handle: i64) -> Option<Arc<Mutex<Run>>> {
     locked(&RUNS).as_ref()?.get(&handle).cloned()
 }
 
-/// A calendar whose local changes are discarded, such as the active Birthdays one, is not writable.
-pub fn start(writable: bool, shared: i64, remote: i64, rebuild: bool) -> i64 {
+/// A collection whose local changes are discarded, such as the active Birthdays calendar, is not
+/// writable.
+pub fn start(target: Target, writable: bool, shared: i64, remote: i64, rebuild: bool) -> i64 {
     let run = Run {
         state: State::New(Plan {
-            target: Target::Calendar,
+            target,
             writable,
             shared_token: optional(shared),
             remote_ctag: optional(remote),
@@ -639,7 +640,7 @@ mod tests {
 
     #[test]
     fn one_page_applies_every_row_then_certifies() {
-        let run = start(true, 7, 9, false);
+        let run = start(Target::Calendar, true, 7, 9, false);
         assert_eq!(listing(run), (FETCH, 7));
         row(run, 21, 31, false);
         row(run, 22, 32, true);
@@ -655,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_new_row_and_a_deletion_travel_in_one_confirmed_batch() {
-        let run = start(true, 9, 9, false);
+        let run = start(Target::Calendar, true, 9, 9, false);
         assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
         assert_eq!(advance(run, 0), (DELETED, 0));
         row(run, 1, 21, false);
@@ -689,7 +690,7 @@ mod tests {
 
     #[test]
     fn the_echo_of_an_upload_never_replaces_a_newer_edit() {
-        let run = start(true, 7, 9, false);
+        let run = start(Target::Calendar, true, 7, 9, false);
         assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
         assert_eq!(advance(run, 0), (DELETED, 0));
         assert_eq!(advance(run, 0), (DIRTY, 30));
@@ -718,7 +719,7 @@ mod tests {
     #[test]
     fn a_batch_answer_for_another_item_ends_without_an_outcome() {
         for answered in [vec![], vec![22], vec![21, 22]] {
-            let run = start(true, 9, 9, false);
+            let run = start(Target::Calendar, true, 9, 9, false);
             assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
             assert_eq!(advance(run, 0), (DELETED, 0));
             row(run, 1, 21, false);
@@ -738,7 +739,7 @@ mod tests {
 
     #[test]
     fn a_read_only_calendar_gets_the_server_copy_back() {
-        let run = start(false, 9, 9, false);
+        let run = start(Target::Calendar, false, 9, 9, false);
         assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
         assert_eq!(advance(run, 0), (DELETED, 0));
         row(run, 1, 21, false);
@@ -763,7 +764,7 @@ mod tests {
     fn a_discarded_change_without_a_server_copy_is_reported() {
         // No file name, no cached copy, and a cached deletion.
         for (file, cached) in [(0, false), (22, false), (22, true)] {
-            let run = start(false, 9, 9, false);
+            let run = start(Target::Calendar, false, 9, 9, false);
             assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
             assert_eq!(advance(run, 0), (DELETED, 0));
             assert_eq!(advance(run, 0), (DIRTY, 30));
@@ -784,7 +785,7 @@ mod tests {
 
     #[test]
     fn repeated_uid_on_one_page_reaches_each_revision() {
-        let run = start(true, 0, 9, false);
+        let run = start(Target::Calendar, true, 0, 9, false);
         assert_eq!(listing(run), (FETCH, 0));
         row(run, 21, 31, false);
         row(run, 21, 33, false);
@@ -795,7 +796,7 @@ mod tests {
 
     #[test]
     fn invalid_item_is_marked_and_reported_without_certifying() {
-        let run = start(true, 7, 9, false);
+        let run = start(Target::Calendar, true, 7, 9, false);
         assert_eq!(listing(run), (FETCH, 7));
         row(run, 21, 31, false);
         assert_eq!(advance(run, 9 << 1 | 1), (APPLY, 0));
@@ -806,7 +807,7 @@ mod tests {
 
     #[test]
     fn failed_item_with_a_pending_edit_is_left_alone_on_replay() {
-        let run = start(true, 9, 9, false);
+        let run = start(Target::Calendar, true, 9, 9, false);
         block(run, 21);
         assert_eq!(listing(run), (FETCH, 0));
         row(run, 21, 31, false);
@@ -819,8 +820,28 @@ mod tests {
     }
 
     #[test]
+    fn a_task_edited_during_a_listing_from_the_start_is_kept() {
+        let run = start(Target::Tasks, true, 9, 9, true);
+        assert_eq!(listing(run), (FETCH, 0));
+        row(run, 21, 31, false);
+        row(run, 22, 32, true);
+        row(run, 23, 33, false);
+        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
+        assert_eq!(advance(run, YES), (KEEP_EDIT, 0));
+        // The deletion of an edited task is neither applied nor cached.
+        assert_eq!(advance(run, 0), (LOCAL, 1));
+        assert_eq!(advance(run, YES), (LOCAL, 2));
+        assert_eq!(advance(run, 0), (APPLY, 2));
+        assert_eq!(advance(run, 0), (SAVE_CURSOR, 9));
+        assert_eq!(advance(run, 0), (POST_PROCESS, 0));
+        assert_eq!(advance(run, 0), (COMPLETE, 9));
+        assert_eq!(advance(run, 0), (DONE, COMPLETED));
+        close(run);
+    }
+
+    #[test]
     fn unchanged_token_never_fetches() {
-        let run = start(true, 9, 9, false);
+        let run = start(Target::Calendar, true, 9, 9, false);
         assert_eq!(listing(run), (POST_PROCESS, 0));
         assert_eq!(advance(run, 0), (DONE, SKIPPED));
         close(run);
@@ -828,7 +849,7 @@ mod tests {
 
     #[test]
     fn the_run_check_travels_with_the_command_it_guards() {
-        let run = start(true, 7, 9, false);
+        let run = start(Target::Calendar, true, 7, 9, false);
         assert_eq!(listing(run), (FETCH, 7));
         row(run, 21, 31, false);
         assert_eq!(next(run, 9 << 1 | 1), CHECK_FIRST | APPLY);
@@ -840,7 +861,7 @@ mod tests {
 
     #[test]
     fn closing_early_ends_the_run_and_its_handle() {
-        let run = start(true, 0, 9, false);
+        let run = start(Target::Calendar, true, 0, 9, false);
         assert_eq!(listing(run), (FETCH, 0));
         close(run);
         assert_eq!(next(run, 0), BROKEN);

@@ -2,12 +2,13 @@
 
 //! JNI adapter for `Listing::action`. It passes integers only: the caller has
 //! already compared UIDs and revisions, so none of them cross the boundary.
-//! The constants mirror RustSyncPolicy.java. `host` runs a whole calendar sync.
+//! The constants mirror RustSyncPolicy.java. `host` runs a whole sync.
 
 #![deny(unsafe_code)]
 
 mod host;
 
+use silentsuite_sync_core::runner::Target;
 use silentsuite_sync_core::{Action, Collection, Item, Listing, Local};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -48,18 +49,25 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSyncPolicy_actio
     catch_unwind(|| action_code(collection, flags)).unwrap_or(INTERNAL_ERROR)
 }
 
-/// `RustSync.start(boolean, long, long, boolean)`. Cursor 0 means none.
+/// `RustSync.start(boolean, boolean, long, long, boolean)`. Cursor 0 means none.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_start(
     _env: *mut c_void,
     _this: *mut c_void,
+    tasks: u8,
     writable: u8,
     shared: i64,
     remote: i64,
     rebuild: u8,
 ) -> i64 {
-    catch_unwind(|| host::start(writable != 0, shared, remote, rebuild != 0)).unwrap_or(0)
+    let target = if tasks != 0 {
+        Target::Tasks
+    } else {
+        Target::Calendar
+    };
+    catch_unwind(move || host::start(target, writable != 0, shared, remote, rebuild != 0))
+        .unwrap_or(0)
 }
 
 /// `RustSync.block(long, long)`

@@ -2,10 +2,7 @@ package io.silentsuite.sync.syncadapter
 
 import android.Manifest
 import android.accounts.Account
-import android.accounts.AccountManager
-import android.app.NotificationManager
 import android.content.ContentProviderClient
-import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.SyncResult
@@ -18,23 +15,15 @@ import android.provider.CalendarContract.Events
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import at.bitfire.ical4android.TaskProvider
-import com.etebase.client.Client
 import com.etebase.client.Collection
 import com.etebase.client.Item
-import com.etebase.client.ItemMetadata
-import com.etebase.client.User
 import io.silentsuite.sync.AccountSettings
-import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
-import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
-import io.silentsuite.sync.utils.AndroidCompat
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,8 +31,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.net.URI
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -63,59 +50,27 @@ class RustSyncRuntimeTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val manager = AccountManager.get(context)
-    private val fake = FakeEtebaseServer()
-    private val names = mutableListOf<String>()
-    private var previousMasterSync = true
+    private lateinit var fixture: RustSyncFixture
+    private val fake get() = fixture.fake
     private lateinit var provider: ContentProviderClient
     private lateinit var remote: Collection
-    private val server by lazy {
-        com.etebase.client.Account.restore(
-            Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl), session, null)
-    }
-    private val items get() = items(remote)
-    private fun items(calendar: Collection) =
-        server.collectionManager.getItemManager(server.collectionManager.fetch(calendar.uid))
+    private val items get() = fixture.items(remote)
     private val listingPath get() = Regex(Regex.escape("collection/${remote.uid}/item/"))
 
     @Before fun setUp() {
-        previousMasterSync = ContentResolver.getMasterSyncAutomatically()
-        ContentResolver.setMasterSyncAutomatically(false)
-        HttpClient.testInterceptor = fake
-        requestSyncDispatchOverride = { _, _, _ -> }
+        fixture = RustSyncFixture()
         provider = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY))
         remote = newCalendar()
     }
 
-    private fun newCalendar(): Collection =
-        server.collectionManager.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { name = "Personal" }, "")
-            .also { server.collectionManager.upload(it) }
+    private fun newCalendar() = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
 
     @After fun tearDown() {
-        remoteSyncOverride = null
-        fake.releaseAll()
-        fake.clearAnswers()
-        val problems = mutableListOf<Throwable>()
-        for (name in names) {
-            val account = Account(name, App.accountType)
-            runCatching {
-                provider.delete(asSyncAdapter(Calendars.CONTENT_URI, account),
-                    "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
-            }.exceptionOrNull()?.let(problems::add)
-            runCatching { removeAccount(account) }.exceptionOrNull()?.let(problems::add)
-            runCatching {
-                EtebaseLocalCache.clearUserCache(context, name)
-                CollectionListRefresh.collectionLastFetchMap.keys.filter { it.startsWith("$name\u0000") }
-                    .forEach { CollectionListRefresh.collectionLastFetchMap.remove(it) }
-            }.exceptionOrNull()?.let(problems::add)
+        fixture.close { account ->
+            provider.delete(asSyncAdapter(Calendars.CONTENT_URI, account),
+                "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
         }
         provider.close()
-        // The syncs that fail on purpose each leave a notification, and Android 10 allows an app only 25.
-        context.getSystemService(NotificationManager::class.java).cancelAll()
-        HttpClient.testInterceptor = null
-        requestSyncDispatchOverride = null
-        ContentResolver.setMasterSyncAutomatically(previousMasterSync)
-        problems.firstOrNull()?.let { throw it }
     }
 
     @Test fun pagesEditsAndDeletionsGiveTheSameCalendar() {
@@ -273,7 +228,7 @@ class RustSyncRuntimeTest {
         try {
             val states = listOf(kotlin, rust).map { side ->
                 // The other device's event makes this sync list its own upload too.
-                add(side.remote, other)
+                fixture.add(side.remote, other)
                 side.rename("First", "Second")
                 val hold = fake.hold("POST", side.batchPath)
                 val run = executor.submit<Uploaded> { side.upload() }
@@ -354,7 +309,7 @@ class RustSyncRuntimeTest {
     /** One device account with its own copy of [remote], synced through Kotlin or Rust. */
     private inner class Side(private val rust: Boolean, val remote: Collection = this@RustSyncRuntimeTest.remote) {
         val label = if (rust) "Rust" else "Kotlin"
-        val account = newAccount()
+        val account = fixture.newAccount()
         private val settings = AccountSettings(context, account)
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
         val calendar: LocalCalendar
@@ -362,8 +317,8 @@ class RustSyncRuntimeTest {
             private set
 
         init {
-            refreshCollections()
-            val cached = synchronized(cache) { cache.collectionGet(server.collectionManager, remote.uid) }
+            fixture.refreshCollections(account, settings)
+            val cached = synchronized(cache) { cache.collectionGet(fixture.server.collectionManager, remote.uid) }
             LocalCalendar.create(account, provider, cached)
             calendar = checkNotNull(LocalCalendar.findByName(account, provider, LocalCalendar.Factory, remote.uid))
         }
@@ -375,7 +330,7 @@ class RustSyncRuntimeTest {
             val earlier = fake.uploadSizes.size
             val state = sync(before)
             val sent = fake.uploadSizes.drop(earlier)
-            val itemMgr = items(remote)
+            val itemMgr = fixture.items(remote)
             val stored = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }
             if (state.outcome == SyncManager.ProviderOutcome.SUCCESS) {
                 assertEquals("$label caches the server's revisions", stored.associate { it.uid to it.etag }, state.cached)
@@ -425,28 +380,19 @@ class RustSyncRuntimeTest {
                 }))
         }
 
-        private fun refreshCollections() = HttpClient.Builder(context, settings).setForeground(false).build().use {
-            CollectionListRefresh.run(context, account, settings, it.okHttpClient, forceRefresh = true, creationId = GENERATION)
-        }
-
         fun sync(before: () -> Unit = {}): State {
             // As a real sync does first, so the run knows the calendar's newest token.
-            refreshCollections()
+            fixture.refreshCollections(account, settings)
             before()
-            val runs = RustSync.runs
-            remoteSyncOverride = if (rust) RustSync::run else null
             val started = SystemClock.elapsedRealtime()
-            val outcome = try {
+            val outcome = fixture.run(rust) {
                 CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, SyncResult(),
                     calendar, fake.baseUrl.toHttpUrl()).use { it.performSync() }
-            } finally {
-                remoteSyncOverride = null
             }
             lastMs = SystemClock.elapsedRealtime() - started
-            assertEquals("Rust ran exactly its own side's sync", if (rust) runs + 1 else runs, RustSync.runs)
             return synchronized(cache) {
                 State(outcome, rows(calendar), cache.failedItems(remote.uid),
-                    cache.itemList(items(remote), remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
+                    cache.itemList(fixture.items(remote), remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
                     cache.collectionLoadStoken(remote.uid), calendar.timeZoneRereadDone())
             }
         }
@@ -456,7 +402,7 @@ class RustSyncRuntimeTest {
 
     /** Both sides start with [contents], each on a server calendar of its own. */
     private fun ownCalendars(vararg contents: String): Pair<Side, Side> {
-        fun side(rust: Boolean) = Side(rust, newCalendar().also { add(it, *contents) })
+        fun side(rust: Boolean) = Side(rust, newCalendar().also { fixture.add(it, *contents) })
         return side(false) to side(true)
     }
 
@@ -478,16 +424,7 @@ class RustSyncRuntimeTest {
         return expected
     }
 
-    private fun add(vararg contents: String): List<Item> = add(remote, *contents)
-
-    private fun add(calendar: Collection, vararg contents: String): List<Item> {
-        val itemMgr = items(calendar)
-        val created = contents.map { content ->
-            itemMgr.create(ItemMetadata().apply { name = "event"; mtime = START }, content)
-        }
-        for (chunk in created.chunked(30)) itemMgr.batch(chunk.toTypedArray())
-        return created
-    }
+    private fun add(vararg contents: String): List<Item> = fixture.add(remote, *contents)
 
     private fun change(item: Item, content: String) {
         val itemMgr = items
@@ -531,30 +468,6 @@ class RustSyncRuntimeTest {
             rows
         }
 
-    private fun newAccount(): Account {
-        val account = Account("rust-sync-${System.nanoTime()}@example.invalid", App.accountType)
-        names += account.name
-        check(manager.addAccountExplicitly(account, null, null))
-        for (authority in TaskProvider.TASK_PROVIDERS.map { it.authority } + listOf(CalendarContract.AUTHORITY, App.addressBooksAuthority))
-            ContentResolver.setIsSyncable(account, authority, 0)
-        AccountSettings.setUserData(manager, account, URI(fake.baseUrl), account.name)
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, GENERATION))
-        AccountSettings(context, account).etebaseSession = session
-        return account
-    }
-
-    private fun removeAccount(account: Account) {
-        if (account !in manager.getAccountsByType(account.type)) return
-        val removed = CountDownLatch(1)
-        var confirmed = false
-        AndroidCompat.removeAccount(manager, account) {
-            confirmed = it
-            removed.countDown()
-        }
-        assertTrue("account removal callback timed out", removed.await(10, TimeUnit.SECONDS))
-        assertTrue("account removal was not confirmed", confirmed)
-    }
-
     private fun asSyncAdapter(uri: Uri, account: Account): Uri = uri.buildUpon()
         .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
         .appendQueryParameter(Calendars.ACCOUNT_NAME, account.name)
@@ -564,14 +477,6 @@ class RustSyncRuntimeTest {
     companion object {
         private val COMPARED = listOf("BEGIN:VEVENT", "SUMMARY", "DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RECURRENCE-ID",
             "SEQUENCE", "STATUS")
-        private const val GENERATION = "rust-sync"
         private const val START = 1_900_000_000_000L
-
-        private val session: String by lazy {
-            val fake = FakeEtebaseServer()
-            val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
-            com.etebase.client.Account.signup(client, User("rust-sync-${System.nanoTime()}", "rust-sync@example.invalid"),
-                "stand-in-server-only").save(null)
-        }
     }
 }

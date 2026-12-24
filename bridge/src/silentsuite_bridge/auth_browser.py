@@ -34,6 +34,7 @@ from . import activity, config, etebase_transport
 from .accounts import store_authenticated_account
 from .local_cache import CacheServerIdentityError
 from .privacy_logging import log_bounded_failure
+from .radicale.creds import Credentials
 
 logger = logging.getLogger("silentsuite-bridge.auth")
 
@@ -1069,6 +1070,11 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
         return None
 
     def do_POST(self):
+        # Held until auth_complete is set, see _signed_in_elsewhere.
+        with self.server.sign_in_lock:
+            self._handle_post()
+
+    def _handle_post(self):
         if not self._trusted_request(state_changing=True):
             self.send_error(403)
             return
@@ -1188,6 +1194,10 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
 class BoundedAuthHTTPServer(http.server.HTTPServer):
     """Suppress request/parser tracebacks and attacker-controlled values."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sign_in_lock = threading.Lock()
+
     def handle_error(self, request, client_address):
         logger.error("Auth server request failed")
 
@@ -1212,6 +1222,40 @@ def _start_command():
     return "silentsuite-bridge"
 
 
+def _saved_sign_ins(creds):
+    return {user: creds.session_binding(user) for user in creds.content.get("users", {})}
+
+
+def _signed_in_elsewhere(server, creds, before):
+    """The account that got a new sign-in since ``before``, but not on this page."""
+    if not server.sign_in_lock.acquire(blocking=False):
+        return None
+    try:
+        if server.auth_complete.is_set():
+            return None
+        creds.load()
+        for user, binding in _saved_sign_ins(creds).items():
+            if binding and binding != before.get(user):
+                return user
+    except OSError:
+        pass  # Being replaced right now; the next check reads it.
+    finally:
+        server.sign_in_lock.release()
+    return None
+
+
+def _wait_for_sign_in(server, creds, before):
+    """Wait up to five minutes for a sign-in on this page or in a running bridge."""
+    for _ in range(300):
+        if server.auth_complete.wait(timeout=1):
+            return True
+        user = _signed_in_elsewhere(server, creds, before)
+        if user:
+            server.authenticated_email = user
+            return True
+    return False
+
+
 def browser_login(running_bridge=False):
     """Run the browser-based login flow.
 
@@ -1234,6 +1278,11 @@ def browser_login(running_bridge=False):
     server.authenticated_server_url = config.ETEBASE_SERVER_URL
     server.csrf_token = secrets.token_urlsafe(32)
 
+    # A running bridge has its own sign-in page and shares only the saved
+    # accounts with this process, so a sign-in there shows up as a change.
+    creds = Credentials()
+    before = _saved_sign_ins(creds)
+
     auth_url = f"http://127.0.0.1:{port}/"
 
     logger.info("Starting auth server on port %d", port)
@@ -1252,7 +1301,7 @@ def browser_login(running_bridge=False):
 
     # Wait for auth to complete (or timeout after 5 minutes)
     try:
-        completed = server.auth_complete.wait(timeout=300)
+        completed = _wait_for_sign_in(server, creds, before)
         if not completed:
             logger.warning("Auth timed out after 5 minutes")
             print("Authentication timed out. Please try again.")

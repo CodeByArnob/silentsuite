@@ -130,6 +130,39 @@ def test_kept_files_are_made_private(data):
     assert stat.S_IMODE(owner.stat().st_mode) == 0o600
 
 
+def test_an_existing_credentials_folder_is_made_private_and_the_data_folder_is_not(data):
+    data.chmod(0o755)
+    (data / "credentials").mkdir()
+    (data / "credentials").chmod(0o775)
+
+    _run(data)
+
+    assert stat.S_IMODE((data / "credentials").stat().st_mode) == 0o700
+    assert stat.S_IMODE(data.stat().st_mode) == 0o755
+
+
+def test_a_credentials_folder_that_holds_other_data_keeps_its_mode(data):
+    data.chmod(0o755)
+
+    _run(data, ETEBASE_CREDENTIALS_DIR=str(data))
+
+    assert (data / "owner-password").exists()
+    assert stat.S_IMODE(data.stat().st_mode) == 0o755
+
+
+def test_a_credentials_folder_that_cannot_be_made_private_does_not_stop_the_start(data, monkeypatch):
+    _run(data)
+    (data / "credentials").chmod(0o755)
+
+    def refuse(descriptor, mode):
+        raise PermissionError("chmod is not supported here")
+
+    monkeypatch.setattr(setup.os, "fchmod", refuse)
+    lines = _run(data, initialised=True)
+
+    assert "[setup] ready" in lines[-1]
+
+
 @pytest.mark.parametrize("missing", ["secret", "owner", "signing"])
 def test_refuses_when_database_exists_and_a_credential_is_missing(data, missing):
     _run(data)

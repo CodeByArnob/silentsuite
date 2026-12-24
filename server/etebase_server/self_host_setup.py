@@ -188,6 +188,33 @@ def prepare_folder(path: str) -> None:
         raise SetupError(f"{path} is not writable. {_ownership_hint(path)}")
 
 
+def tighten_credentials_folder(locations: dict) -> None:
+    """Make an existing credentials folder private (0700), like the files in it.
+
+    Best effort: some mounts cannot change modes, and that must not stop a working server.
+    Leaves the folder alone when it also holds the key file, static or media folder (for
+    example /data itself), which another program may need to reach.
+    """
+    credentials = os.path.realpath(locations["credentials_dir"])
+    for other in (locations["secret_file"], locations["static_root"], locations["media_root"]):
+        if os.path.commonpath([credentials, os.path.realpath(other)]) == credentials:
+            return
+    try:
+        descriptor = os.open(
+            locations["credentials_dir"].rstrip("/"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+    except OSError:
+        return
+    try:
+        info = os.fstat(descriptor)
+        if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) & 0o077:
+            os.fchmod(descriptor, 0o700)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def _ownership_hint(path: str) -> str:
     return (
         f"The server runs as user {os.getuid()}:{os.getgid()}; give it the host folder mounted at {path} "
@@ -331,6 +358,7 @@ def run(environ=os.environ, connect=None, retry_on=(Exception,), log=print) -> N
             raise SetupError(f"{credentials} is not a plain folder (links are refused). Use the folder it points to.")
         log(f"[setup] warning: {credentials} is a link; set ETEBASE_CREDENTIALS_DIR to the folder it points to.")
     ensure_credentials(locations, initialised, database["PASSWORD"], log=log)
+    tighten_credentials_folder(locations)
     log(
         "[setup] ready. The installation password is in "
         + os.path.join(locations["credentials_dir"], OWNER_PASSWORD)

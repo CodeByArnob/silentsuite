@@ -1298,6 +1298,11 @@
     "saveFailed": "Failed to save task. Please try again.",
     "createNotSaved": "Task not saved. Please try again.",
     "createUnconfirmed": "Couldn't confirm this task was saved. If it appears in your list after the next sync, don't add it again.",
+    "taskList": "Task list",
+    "moveFailed": "Task not moved. Try again after the next sync.",
+    "moveOffline": "Connect to move this task.",
+    "moveLinked": "Subtasks and tasks with subtasks can't be moved.",
+    "moveUnconfirmed": "Move not confirmed: the task may be in both lists. Check after the next sync.",
     "offline": "You are offline. New tasks and edits need a connection.",
     "offlineWithCopy": "You are offline. New tasks need a connection.",
     "invalidDateFormat": "Use {dateExample} format"

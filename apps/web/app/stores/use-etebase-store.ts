@@ -3782,6 +3782,13 @@ function collectionDisplayName(type: CollectionTypeKey): string {
  */
 export type CreateItemRefusal = 'queue-refused' | 'failed' | 'notebook-deleted'
 
+/**
+ * Why a move that returned null may have left two items: the answer to the copy's upload was lost
+ * and the original was not touched ('copy-unknown'), or the copy is saved and the original's delete
+ * was not confirmed ('kept-both').
+ */
+export type MoveUnconfirmed = 'copy-unknown' | 'kept-both'
+
 type PreparedItem = Awaited<ReturnType<typeof import('@silentsuite/core').prepareItem>>
 
 /** An unconfirmed New Contact send can only be retried with its original item and book. */
@@ -4257,8 +4264,9 @@ interface EtebaseActions {
      * `keepBothOnNetworkError`: when that delete cannot be admitted after a network error,
      * keep both rather than take the copy back, since the answer to a delete that landed can
      * be lost that way too.
+     * `onUnconfirmed`: called before a null result when the item may now be in both collections.
      */
-    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
+    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void; onUnconfirmed?: (state: MoveUnconfirmed) => void },
   ) => Promise<string | null>
 
   /**
@@ -7101,7 +7109,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void; onUnconfirmed?: (state: MoveUnconfirmed) => void }) => {
     if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
@@ -7117,6 +7125,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return null
     }
 
+    let copyUnanswered = false
     try {
       if (sourceCollection.uid === targetCollection.uid) {
         await get().updateItem(type, itemUid, content)
@@ -7171,7 +7180,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
       } else {
-        created = await core.createItem(account, targetCollection, content, meta)
+        created = await core.createItem(account, targetCollection, content, meta,
+          ...(options?.onUnconfirmed ? [() => { copyUnanswered = true }] as const : []))
+        copyUnanswered = false
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let keepSourceUntilQueuedDelete = false
@@ -7184,6 +7195,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The source delete may have landed, but nothing confirmed it and it could not be queued:
       // the copy stays, since taking it back could leave the item in neither place.
       const keptBoth = (): null => {
+        options?.onUnconfirmed?.('kept-both')
         if (!options?.suppressErrorToast) {
           showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
         }
@@ -7349,6 +7361,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
       console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
+      if (copyUnanswered && !isDefiniteRefusal(err)) options?.onUnconfirmed?.('copy-unknown')
       if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
       return null
     }

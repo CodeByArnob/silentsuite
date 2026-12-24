@@ -1298,6 +1298,11 @@
     "saveFailed": "Impossibile salvare l’attività. Riprova.",
     "createNotSaved": "Attività non salvata. Riprova.",
     "createUnconfirmed": "Impossibile confermare che questa attività sia stata salvata. Se compare nel tuo elenco dopo la prossima sincronizzazione, non aggiungerla di nuovo.",
+    "taskList": "Elenco attività",
+    "moveFailed": "Attività non spostata. Riprova dopo la prossima sincronizzazione.",
+    "moveOffline": "Connettiti per spostare questa attività.",
+    "moveLinked": "Le sottoattività e le attività che ne contengono non si possono spostare.",
+    "moveUnconfirmed": "Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi. Controlla dopo la prossima sincronizzazione.",
     "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
     "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
     "invalidDateFormat": "Usa il formato {dateExample}"

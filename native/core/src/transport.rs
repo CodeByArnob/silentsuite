@@ -296,8 +296,7 @@ impl Session {
         body: &[u8],
     ) -> Result<Answer, NoAnswer> {
         // The SDK holds the token from its sign-in or restore, which a renewal has made stale.
-        let authorization =
-            authorized.then(|| format!("Token {}", self.tokens.borrow().access));
+        let authorization = authorized.then(|| format!("Token {}", self.tokens.borrow().access));
         self.http.send(&Request {
             method,
             url: url.clone(),
@@ -329,7 +328,10 @@ impl Session {
             self.ended.set(true);
             return Ok(false);
         };
-        let answer = self.post("authentication/refresh_session/", format!("Refresh {grant}"))?;
+        let answer = self.post(
+            "authentication/refresh_session/",
+            format!("Refresh {grant}"),
+        )?;
         let tokens = match answer.status {
             200 => Tokens::from_answer(&answer.body)
                 .filter(|tokens| tokens.grant.is_some())
@@ -363,7 +365,8 @@ impl ClientImplementation for SdkClient {
     }
 
     fn put(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
-        self.0.request(Method::Put, url, auth_token.is_some(), &body)
+        self.0
+            .request(Method::Put, url, auth_token.is_some(), &body)
     }
 
     fn patch(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {
@@ -474,7 +477,12 @@ mod tests {
 
     #[test]
     fn an_expired_session_is_renewed_once_and_the_request_sent_again() {
-        let http = Script::new([answer(401, &[]), renewed(), answer(200, &[]), answer(200, &[])]);
+        let http = Script::new([
+            answer(401, &[]),
+            renewed(),
+            answer(200, &[]),
+            answer(200, &[]),
+        ]);
         let (session, stored) = session(&http, Some(GRANT));
         let client = SdkClient(session.clone());
         assert_eq!(client.post(ITEMS, Some("first"), vec![1, 2]).status(), 200);

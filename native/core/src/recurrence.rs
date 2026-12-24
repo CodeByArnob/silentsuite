@@ -160,7 +160,9 @@ impl<'a> Zone<'a> {
     /// Pacific/Apia did on 2011-12-30, resolves that day to a later one. An hour gap does not.
     fn host_date_exists(&self, civil: i64) -> bool {
         let day = civil.div_euclid(DAY_MS);
-        self.to_civil(self.instant_of(day * DAY_MS)).div_euclid(DAY_MS) == day
+        self.to_civil(self.instant_of(day * DAY_MS))
+            .div_euclid(DAY_MS)
+            == day
     }
 }
 
@@ -177,10 +179,13 @@ fn date_utc(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64
 /// Reads `YYYYMMDDTHHMMSS`.
 fn parse_wall_clock(wall: &str) -> Option<i64> {
     let is_wall_clock = wall.len() == 15
-        && wall
-            .bytes()
-            .enumerate()
-            .all(|(at, byte)| if at == 8 { byte == b'T' } else { byte.is_ascii_digit() });
+        && wall.bytes().enumerate().all(|(at, byte)| {
+            if at == 8 {
+                byte == b'T'
+            } else {
+                byte.is_ascii_digit()
+            }
+        });
     if !is_wall_clock {
         return None;
     }
@@ -210,14 +215,7 @@ fn parse_until(value: &str, zone: &Zone) -> Option<i64> {
     if clean.len() <= 8 {
         return Some(zone.instant_of(date_utc(year, month, day, 0, 0, 0)?));
     }
-    let time = date_utc(
-        year,
-        month,
-        day,
-        part(9, 11)?,
-        part(11, 13)?,
-        part(13, 15)?,
-    )?;
+    let time = date_utc(year, month, day, part(9, 11)?, part(11, 13)?, part(13, 15)?)?;
     Some(if clean.ends_with('Z') {
         time
     } else {
@@ -527,7 +525,11 @@ pub(crate) fn expand(series: &Series, from: i64, to: i64, excluded: &[i64]) -> V
 /// unless the rule gives exactly one occurrence there.
 pub(crate) fn occurrence_wall_clock(series: &Series, instance: i64) -> Option<String> {
     match expand_with_civil(series, instance, instance, &[]).as_slice() {
-        [only] => Some(format!("{}T{}", date_text(only.civil), time_text(only.civil))),
+        [only] => Some(format!(
+            "{}T{}",
+            date_text(only.civil),
+            time_text(only.civil)
+        )),
         _ => None,
     }
 }
@@ -596,20 +598,31 @@ mod tests {
 
     fn instant(value: &Value) -> i64 {
         // Not a jiff timestamp: one case reaches past the last instant jiff has.
-        let time: DateTime = value.as_str().unwrap().trim_end_matches('Z').parse().unwrap();
+        let time: DateTime = value
+            .as_str()
+            .unwrap()
+            .trim_end_matches('Z')
+            .parse()
+            .unwrap();
         let midnight = civil_at(
             time.year().into(),
             i64::from(time.month()) - 1,
             time.day().into(),
         );
-        midnight.unwrap() + i64::from(time.hour()) * 3_600_000
+        midnight.unwrap()
+            + i64::from(time.hour()) * 3_600_000
             + i64::from(time.minute()) * 60_000
             + i64::from(time.second()) * 1000
             + i64::from(time.millisecond())
     }
 
     fn instants(value: &Value) -> Vec<i64> {
-        value.as_array().into_iter().flatten().map(instant).collect()
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(instant)
+            .collect()
     }
 
     /// Every case is tried, so that one run shows all that differ.

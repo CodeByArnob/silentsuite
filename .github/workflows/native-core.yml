@@ -56,8 +56,11 @@ jobs:
       - name: Update the lockfiles and format
         if: runner.os == 'Linux'
         run: |
-          cargo metadata --format-version 1 > /dev/null
-          (cd ../linux && cargo metadata --format-version 1 > /dev/null)
+          for dir in . ../linux; do
+            (cd $dir && cargo metadata --format-version 1 > /dev/null
+              cargo update -p sodiumoxide --precise 0.2.6
+              cargo update -p libsodium-sys --precise 0.2.6)
+          done
           cargo fmt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: runner.os == 'Linux'

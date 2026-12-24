@@ -139,8 +139,11 @@ impl SignIn {
                 let recorded = (waiting.challenge.clone(), answer);
                 let exchange =
                     Exchange::new(self.http.clone(), &waiting.server.url, Some(recorded));
-                self.done =
-                    Some(exchange.sign_in(&waiting.server, &waiting.username, &waiting.password)?);
+                self.done = Some(exchange.sign_in(
+                    &waiting.server,
+                    &waiting.username,
+                    &waiting.password,
+                )?);
                 Ok(())
             }
             (401, Some("mfa_invalid_code")) => {
@@ -609,10 +612,7 @@ mod tests {
             (vec![answer(404, &[])], not_a_server()),
             (vec![answer(200, &[("a", "page")])], not_a_server()),
             (vec![challenge(&[7; 8])], not_a_server()),
-            (
-                vec![Err(NoAnswer::NotSent)],
-                unreachable(NoAnswer::NotSent),
-            ),
+            (vec![Err(NoAnswer::NotSent)], unreachable(NoAnswer::NotSent)),
             (
                 vec![challenge(&SALT), answer(401, &[])],
                 CoreError::WrongCredentials,

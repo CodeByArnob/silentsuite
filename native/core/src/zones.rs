@@ -77,7 +77,11 @@ fn fixed_offset(name: &str) -> Option<TimeZone> {
         return None;
     }
     let seconds = (hours * 60 + minutes) * 60;
-    let seconds = if name.starts_with('-') { -seconds } else { seconds };
+    let seconds = if name.starts_with('-') {
+        -seconds
+    } else {
+        seconds
+    };
     Offset::from_seconds(seconds).ok().map(TimeZone::fixed)
 }
 
@@ -87,8 +91,9 @@ fn offset_ms(zone: &TimeZone, instant: i64) -> i64 {
         Timestamp::MIN.as_millisecond(),
         Timestamp::MAX.as_millisecond(),
     );
-    Timestamp::from_millisecond(instant)
-        .map_or(0, |instant| i64::from(zone.to_offset(instant).seconds()) * 1000)
+    Timestamp::from_millisecond(instant).map_or(0, |instant| {
+        i64::from(zone.to_offset(instant).seconds()) * 1000
+    })
 }
 
 /// The wall clock of `instant` in `zone`.

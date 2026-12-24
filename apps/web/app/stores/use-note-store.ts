@@ -855,13 +855,15 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     heldNoteRecords.set(id, {
       ref,
       collectionUid,
-      stored: overtaken || rewrite ? null : held.draft,
-      ...(rewrite ? { mayHold: held.draft } : {}),
+      // A record that could not be read back is not counted on: the text still counts as only in this page.
+      stored: overtaken || rewrite || ref.unread ? null : held.draft,
+      ...(rewrite || (ref.unread && !overtaken) ? { mayHold: held.draft } : {}),
       ...(replaced ? { replaced } : {}),
       accountEpoch,
     })
     if (rewrite) void storeHeldText(id)
-    return overtaken ? 'other-tab' : 'stored'
+    if (overtaken) return 'other-tab'
+    return ref.unread ? 'page-only' : 'stored'
   } catch (err) {
     if (isCurrentAccountEpoch(accountEpoch) && !(err instanceof AccountBoundaryChangedError)) {
       console.error('[note-store] Failed to store held note text', getSafeErrorDetails(err))
@@ -1703,8 +1705,10 @@ async function runNoteCopy(
     if (where === 'page-only' || where === 'blocked') {
       // The first write may have finished late or both reads after insertion may have
       // failed. Check whether the stored draft lacks this copy before uploading it.
-      // If storage is unavailable and the page knows no record, allow a page-only copy.
-      if (hadRecord || getHeldNoteRecord(id) !== undefined) return failed('unconfirmed')
+      // If storage is unavailable and the page has read no record, allow a page-only copy:
+      // text in a record that cannot be read may have no other way off this device.
+      const known = getHeldNoteRecord(id)
+      if (known ? !known.ref.unread : hadRecord) return failed('unconfirmed')
       const onDisk = await heldRecordHoldsTextWithoutCopy(id, held.draft, attempt.stored)
       if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
       if (onDisk === true) return failed('unconfirmed')

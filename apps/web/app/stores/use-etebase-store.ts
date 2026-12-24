@@ -41,6 +41,7 @@ import {
   isLegacyEntry,
   isOfflineError,
   isQueueStorageFailure,
+  generateId as generateQueueRecordId,
   readOutstanding,
   queueTaskEdit,
   taskEditBinding,
@@ -941,6 +942,8 @@ export interface HeldNoteRecordRef {
    * later writes of text typed on that same queued text keep them too.
    */
   queued?: { digest: string } & Pick<SealedNotePayload, 'base' | 'prior'>
+  /** Set while this page inserted the record but could not read it back: it is there, unless discarded since. */
+  unread?: true
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -1056,7 +1059,10 @@ export async function writeHeldNoteRecord(
   if (known) {
     // A record held as 'target-missing' keeps that mark on every write, as in the fallback below.
     // The write applies only at the revision read here, so the mark read is the one it replaces.
-    const atKnown = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
+    // One this page inserted and could not read back still has the mark it was inserted with at that revision,
+    // so no read stands between it and the copy: a copy it lacks would be made again after a reload.
+    const atKnown = known.unread ? undefined
+      : (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
     assertGuard()
     const nextHeld = atKnown?.held === 'target-missing' ? 'target-missing' : held
     const updated = await casStub(known.id, known.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })
@@ -1132,8 +1138,9 @@ export async function writeHeldNoteRecord(
       if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, queued: { digest, ...kept } }
     }
   }
+  const id = generateQueueRecordId()
   const inserted = await insertIfNoOutstanding(
-    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
+    { id, type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
     guard,
     undefined,
     afterSessionEnd,
@@ -1141,9 +1148,9 @@ export async function writeHeldNoteRecord(
   assertGuard()
   if (!inserted) return null
   // The record just inserted is found by its own random IV. A read that fails or misses it is made once
-  // more: a page that never learns the record's ID cannot let go of its text when it is discarded. That
-  // read, made without failing, finds every record of the note in this account: when it misses the
-  // record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  // more. That read, made without failing, finds every record of the note in this account: when it misses
+  // the record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  // When it fails too, the record is known by the ID it was inserted with (`unread`).
   const findOurs = async () => {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertGuard()
@@ -1152,10 +1159,13 @@ export async function writeHeldNoteRecord(
       && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
     ))
   }
-  const ours = await findOurs().catch((err: unknown) => {
+  const unreadable = (err: unknown) => {
     if (err instanceof AccountBoundaryChangedError) throw err
-    return undefined
-  }) ?? await findOurs()
+    return 'unread' as const
+  }
+  let ours = await findOurs().catch(unreadable)
+  if (!ours || ours === 'unread') ours = await findOurs().catch(unreadable)
+  if (ours === 'unread') return { id, rev: 1, payload: written, ...mark, unread: true }
   return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written, ...mark } : 'gone'
 }
 

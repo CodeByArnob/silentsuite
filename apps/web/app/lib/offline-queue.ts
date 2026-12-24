@@ -377,7 +377,7 @@ async function asQueueWriter<T>(
 }
 
 let counter = 0
-function generateId(): string {
+export function generateId(): string {
   return `${Date.now()}-${++counter}-${Math.random().toString(36).slice(2, 9)}`
 }
 
@@ -657,7 +657,8 @@ export function enqueue(
  * under the account commit guard. Resolves false when something is outstanding.
  */
 export async function insertIfNoOutstanding(
-  entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status' | 'accountFingerprint'>,
+  /** `id`: one from generateId, for a caller that must know the record even if it cannot be read back. */
+  entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status' | 'accountFingerprint'> & { id?: string },
   guard: OfflineQueueAccountGuard,
   /** Synchronous admission check, evaluated inside the transaction just before the put. */
   admit?: () => boolean,
@@ -677,7 +678,7 @@ export async function insertIfNoOutstanding(
 }
 
 async function insertIfNoOutstandingNow(
-  entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status' | 'accountFingerprint'>,
+  entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status' | 'accountFingerprint'> & { id?: string },
   guard: OfflineQueueAccountGuard,
   admit?: () => boolean,
   afterSessionEnd = false,
@@ -686,7 +687,7 @@ async function insertIfNoOutstandingNow(
   assertGuard(guard)
   const record: QueueEntry = {
     ...entry,
-    id: generateId(),
+    id: entry.id ?? generateId(),
     createdAt: Date.now(),
     retryCount: 0,
     status: 'pending',

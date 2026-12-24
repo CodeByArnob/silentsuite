@@ -90,7 +90,11 @@ struct Kept {
 impl Kept {
     /// False if it should be stored and was not.
     fn save(&self) -> bool {
-        !self.is_stored.get() || self.secrets.save(self.signed_in.borrow().to_secret()).is_ok()
+        !self.is_stored.get()
+            || self
+                .secrets
+                .save(self.signed_in.borrow().to_secret())
+                .is_ok()
     }
 
     fn set_admission(&self, admission: Option<Admission>) {
@@ -678,7 +682,8 @@ impl RealAccount {
         let open = self.open.as_ref()?;
         let check = open.next_check.as_ref().map(NextCheck::left);
         let check = check.map(|left| Instant::now() + left);
-        open.due.map(|due| check.map_or(due, |check| due.min(check)))
+        open.due
+            .map(|due| check.map_or(due, |check| due.min(check)))
     }
 
     /// Goes on with the sync, or starts one.
@@ -1477,7 +1482,7 @@ mod tests {
         let session = lock(&account.view).session.clone();
         assert!(matches!(session, SessionState::Ended { hosted: true, .. }));
         assert_eq!(account.due(), None);
-        assert_eq!(lock(&account.view).unconfirmed.len(), 1);
+        assert_eq!(account.open.as_ref().unwrap().unconfirmed.len(), 1);
         // The old answer does not count any more at the next start.
         assert_eq!(store.admission(), None);
     }

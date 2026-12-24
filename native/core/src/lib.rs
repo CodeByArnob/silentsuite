@@ -372,8 +372,15 @@ impl CoreClient {
         Self::start(Some(reads), move |changes| {
             let http = HttpClient::new(false).map_err(|detail| CoreError::Internal { detail })?;
             let folder = PathBuf::from(data_folder);
-            RealAccount::new(Rc::new(http), folder, hosted, secrets, view, changes.clone())
-                .map(|account| Account::Real(Box::new(account)))
+            RealAccount::new(
+                Rc::new(http),
+                folder,
+                hosted,
+                secrets,
+                view,
+                changes.clone(),
+            )
+            .map(|account| Account::Real(Box::new(account)))
         })
     }
 

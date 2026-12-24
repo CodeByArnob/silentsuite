@@ -49,22 +49,23 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSyncPolicy_actio
     catch_unwind(|| action_code(collection, flags)).unwrap_or(INTERNAL_ERROR)
 }
 
-/// `RustSync.start(boolean, boolean, long, long, boolean)`. Cursor 0 means none.
+/// `RustSync.start(int, boolean, long, long, boolean)`. Cursor 0 means none.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_start(
     _env: *mut c_void,
     _this: *mut c_void,
-    tasks: u8,
+    kind: i32,
     writable: u8,
     shared: i64,
     remote: i64,
     rebuild: u8,
 ) -> i64 {
-    let target = if tasks != 0 {
-        Target::Tasks
-    } else {
-        Target::Calendar
+    let target = match kind {
+        0 => Target::Calendar,
+        1 => Target::Tasks,
+        2 => Target::AddressBook,
+        _ => return 0,
     };
     catch_unwind(move || host::start(target, writable != 0, shared, remote, rebuild != 0))
         .unwrap_or(0)

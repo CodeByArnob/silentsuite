@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Lets the caller's sync thread host `runner::sync` for a calendar or task list. The runner
-//! lives on its own thread and asks for one step at a time, so provider work, leases, interrupts and
+//! Lets the caller's sync thread host `runner::sync` for one collection. The runner lives on its
+//! own thread and asks for one step at a time, so provider work, leases, interrupts and
 //! exceptions all stay on the caller's thread. Only integers cross the boundary: the
 //! caller numbers each UID, revision and cursor, and the core compares the numbers.
 //! Rows, SDK items and claimed uploads stay with the caller, who names each by a slot.
@@ -61,6 +61,7 @@ const RESET_DELETED: i64 = 32;
 const RESTORE: i64 = 33;
 const CLEAR_DIRTY: i64 = 34;
 const DISCARDED: i64 = 35;
+const RESTORED: i64 = 36;
 /// The run ended without an outcome. Never a result to act on.
 const BROKEN: i64 = -1;
 
@@ -72,7 +73,8 @@ const STALLED: i64 = 2;
 const UNRESOLVED: i64 = 3;
 const UNAVAILABLE: i64 = 4;
 
-// Replies. FETCH answers `cursor << 1 | done`, with cursor 0 for none.
+// Replies. FETCH answers `cursor << 1 | done`, with cursor 0 for none. LOCAL answers
+// `revision << 1 | pending`. The revision is only given for a contact with a pending change.
 const APPLY_INVALID: i64 = 1;
 const YES: i64 = 1;
 
@@ -83,7 +85,8 @@ enum Failure {
     Unavailable,
 }
 
-/// A listed item: UID, revision and deletion. For a local row: slot and file name, 0 for none.
+/// A listed item: UID, revision and deletion. For a local row: slot, file name (0 for none)
+/// and whether it is a contact group.
 struct Row {
     uid: String,
     etag: String,
@@ -127,6 +130,7 @@ impl Page for Rows {
 struct LocalRow {
     slot: i64,
     file_name: Option<String>,
+    group: bool,
 }
 
 /// An SDK item the caller holds.
@@ -165,8 +169,9 @@ struct Host {
     page: Option<Rc<Rows>>,
     /// What this run uploaded, for the listing after it.
     uploads: Option<upload::UploadRun<Host>>,
-    /// Only a listing from the start asks about local changes.
-    replaying: bool,
+    contacts: bool,
+    /// Whether the rules for this run depend on the local change of a listed item.
+    asks_local: bool,
     /// CHECK_FIRST for the next command, or 0.
     check: i64,
 }
@@ -199,6 +204,7 @@ impl Host {
             .map(|row| LocalRow {
                 slot: number(&row.uid),
                 file_name: optional(number(&row.etag)),
+                group: row.deleted,
             })
             .collect())
     }
@@ -236,11 +242,16 @@ impl Destination for Host {
         };
         self.uploads = uploads;
         let pending_upload_etag = echo?;
-        let row = self.row(item);
+        let local = if self.asks_local {
+            self.ask(LOCAL, self.row(item))?.value
+        } else {
+            0
+        };
+        let revision = optional(local >> 1);
         Ok(Local {
             pending_upload_etag,
-            pending: self.replaying && self.flag(LOCAL, row)?,
-            contact_etag: None,
+            pending: local & YES != 0,
+            contact_etag: (revision.as_deref() == Some(item.etag)).then_some(item.etag),
         })
     }
 
@@ -430,8 +441,8 @@ impl restore::Adapter for Host {
         self.flag(HAS_UUID, row.slot)
     }
 
-    fn is_group(_: &LocalRow) -> bool {
-        false
+    fn is_group(row: &LocalRow) -> bool {
+        row.group
     }
 
     fn reset_deleted(&mut self, row: &LocalRow) -> Result<(), Failure> {
@@ -459,8 +470,10 @@ impl restore::Adapter for Host {
         self.tell(CLEAR_DIRTY, pair(row.slot, etag.map_or(0, number)))
     }
 
-    /// Only address books have work here.
     fn finish(&mut self) -> Result<(), Failure> {
+        if self.contacts {
+            self.tell(RESTORED, 0)?;
+        }
         Ok(())
     }
 
@@ -488,12 +501,14 @@ impl Session for Host {
 }
 
 fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
+    let contacts = matches!(plan.target, Target::AddressBook);
     let mut host = Host {
         commands,
         answers,
         page: None,
         uploads: None,
-        replaying: plan.rebuild || !plan.blocked.is_empty(),
+        contacts,
+        asks_local: plan.rebuild || !plan.blocked.is_empty() || (contacts && plan.writable),
         check: 0,
     };
     let (kind, count) = match runner::sync(plan, &mut host) {
@@ -836,6 +851,62 @@ mod tests {
         assert_eq!(advance(run, 0), (POST_PROCESS, 0));
         assert_eq!(advance(run, 0), (COMPLETE, 9));
         assert_eq!(advance(run, 0), (DONE, COMPLETED));
+        close(run);
+    }
+
+    #[test]
+    fn a_contact_edited_at_the_listed_revision_is_kept_without_a_replay() {
+        let run = start(Target::AddressBook, true, 7, 9, false);
+        assert_eq!(listing(run), (FETCH, 7));
+        row(run, 21, 31, false);
+        row(run, 22, 32, false);
+        row(run, 23, 33, true);
+        row(run, 24, 34, false);
+        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
+        assert_eq!(advance(run, 31 << 1 | YES), (KEEP_EDIT, 0));
+        // A newer server revision wins, and so does a deletion.
+        assert_eq!(advance(run, 0), (LOCAL, 1));
+        assert_eq!(advance(run, 30 << 1 | YES), (APPLY, 1));
+        assert_eq!(advance(run, 0), (LOCAL, 2));
+        assert_eq!(advance(run, 33 << 1 | YES), (APPLY, 2));
+        // A group has no revision to compare.
+        assert_eq!(advance(run, 0), (LOCAL, 3));
+        assert_eq!(advance(run, YES), (APPLY, 3));
+        assert_eq!(advance(run, 0), (SAVE_CURSOR, 9));
+        close(run);
+    }
+
+    #[test]
+    fn a_kept_contact_the_caller_cannot_read_is_marked() {
+        let run = start(Target::AddressBook, true, 9, 9, true);
+        assert_eq!(listing(run), (FETCH, 0));
+        row(run, 21, 31, false);
+        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
+        assert_eq!(advance(run, YES), (KEEP_EDIT, 0));
+        assert_eq!(advance(run, APPLY_INVALID), (MARK_FAILED, 21));
+        assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
+        close(run);
+    }
+
+    #[test]
+    fn a_read_only_group_is_only_marked_clean() {
+        let run = start(Target::AddressBook, false, 7, 9, false);
+        assert_eq!(advance(run, 0), (PREPARE_LOCAL, 0));
+        assert_eq!(advance(run, 0), (DELETED, 0));
+        assert_eq!(advance(run, 0), (DIRTY, 30));
+        row(run, 1, 21, false);
+        row(run, 2, 22, true);
+        assert_eq!(advance(run, 0), (HAS_UUID, 1));
+        assert_eq!(advance(run, YES), (CACHED, 21));
+        row(run, 21, 31, false);
+        assert_eq!(advance(run, 1), (RESTORE, pair(1, 1)));
+        assert_eq!(advance(run, 0), (CLEAR_DIRTY, pair(1, 31)));
+        assert_eq!(advance(run, 0), (HAS_UUID, 2));
+        assert_eq!(advance(run, YES), (CLEAR_DIRTY, pair(2, 0)));
+        assert_eq!(advance(run, 0), (RESTORED, 0));
+        assert_eq!(advance(run, 0), (FETCH, 7));
+        row(run, 21, 31, false);
+        assert_eq!(advance(run, 9 << 1 | 1), (APPLY, 0));
         close(run);
     }
 

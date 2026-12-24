@@ -177,18 +177,22 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun anEditWithUnknownLabelsWaitsForTheServersLabels() {
-        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"))
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"), group("Team", "Grace"))
         both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
             side.edit("Ada") { note = "Edited" }
+            // The listing from the start also holds back a group the server knows.
+            side.join("Ada", "Team")
+            side.renameGroup("Team", "Renamed")
             side.forgetLabels("Ada")
         }
         val held = both(kotlin, rust)
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, held.outcome)
         assertEquals("an edit without its labels is not sent", emptyList<Int>(), held.sent)
-        assertEquals(listOf("Ada"), held.rows.filter { it.pending }.map { name(it.text) })
+        assertEquals(listOf("Ada", "Renamed"), held.rows.filter { it.pending }.map { name(it.text) }.sorted())
         val sent = both(kotlin, rust)
         assertTrue(sent.card("Ada").containsAll(listOf("CATEGORIES:Home", "NOTE:Edited")))
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:Grace"), sent.members("Renamed"))
         assertTrue(sent.rows.none { it.pending })
     }
 
@@ -224,6 +228,7 @@ class RustContactSyncRuntimeTest {
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, after.outcome)
         assertEquals(before.server, after.server)
         assertEquals(before.labels, after.labels)
+        // The app only marks a changed group clean, so its new name stays on the phone.
         fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
         assertEquals(contacts(before), contacts(after))
         assertTrue(after.rows.none { it.pending || it.deleted })

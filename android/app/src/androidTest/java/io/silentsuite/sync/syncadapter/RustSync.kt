@@ -117,7 +117,9 @@ internal object RustSync {
                     4 -> if (!sync.apply(page[argument.toInt()])) answer = 1
                     5 -> page[argument.toInt()].let { listed ->
                         // A kept contact still takes the server's labels, and a kept group its members.
-                        if (contacts == null) sync.keepLocalChange(listed) else if (!sync.apply(listed)) answer = 1
+                        if (contacts == null) sync.keepLocalChange(listed)
+                        else if (!sync.apply(listed)) answer = 1
+                        else check(sync.hasPendingChange(listed)) { "The contacts sync did not keep what Rust kept" }
                     }
                     6 -> sync.markFailed(name(argument), true)
                     7 -> sync.saveToken(name(argument))

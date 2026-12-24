@@ -54,6 +54,14 @@ export function NotebookListPanel() {
     addButtonRef.current?.focus()
   }, [isAdding])
 
+  // The dialog gives focus back to the row's actions button, which goes with a deleted notebook.
+  const deletedIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (deletedIdRef.current === null || lists.some((list) => list.id === deletedIdRef.current)) return
+    deletedIdRef.current = null
+    if (document.activeElement === null || document.activeElement === document.body) addButtonRef.current?.focus()
+  }, [lists])
+
   // fromKeyboard: Enter returns focus to "+" if the field still has it; a blur moves no focus.
   const handleAdd = useCallback(async (fromKeyboard = false) => {
     if (isCreatingRef.current) return
@@ -90,8 +98,12 @@ export function NotebookListPanel() {
     setPendingDelete(null)
     // A refused delete says why and that nothing was deleted (#1113 D1).
     if (target) {
+      deletedIdRef.current = target.id
       await deleteCollection('notes', target.id, {
-        onRefused: (reason) => showErrorToast(t(DELETE_REFUSAL_KEY[reason])),
+        onRefused: (reason) => {
+          deletedIdRef.current = null
+          showErrorToast(t(DELETE_REFUSAL_KEY[reason]))
+        },
       })
     }
   }, [deleteCollection, pendingDelete, t])

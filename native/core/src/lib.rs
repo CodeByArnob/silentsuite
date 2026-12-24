@@ -240,8 +240,9 @@ impl CoreClient {
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
     /// is stored.
     ///
-    /// With `AllOccurrences`, moving the opened occurrence moves every occurrence by the same
-    /// amount. A series on one weekday then takes place on the new one. If the series is on several
+    /// With `AllOccurrences`, moving the opened occurrence moves the series by the same amount.
+    /// Occurrences that were changed on their own earlier keep their own time and texts, even the
+    /// opened one. A series on one weekday then takes place on the new one. If the series is on several
     /// weekdays, or repeats in a way the editor cannot show, a move to another day is refused with
     /// `RepeatDaysFixed`, unless the user has changed the weekdays as well. A new time of day is
     /// always possible.

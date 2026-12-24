@@ -227,6 +227,8 @@ fn a_save_reports_what_became_of_it() {
         save_id: save_id.clone(),
         title: "unconfirmed".to_owned(),
         draft: Some(draft("unconfirmed", date)),
+        occurrence_id: None,
+        scope: EditScope::AllOccurrences,
     };
     assert_eq!(block_on(client.unconfirmed_saves()), Ok(vec![waiting]));
     let retried = block_on(client.retry_save(save_id.clone()));

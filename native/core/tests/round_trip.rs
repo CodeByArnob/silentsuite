@@ -507,7 +507,8 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
 
     // Not saved, and then someone else changed the event.
     let lost = Lost::requests();
-    let save = save_id(app.rename(&app.open("Three", 3), "Third", ALL));
+    let opened = app.open("Three", 3);
+    let save = save_id(app.rename(&opened, "Third", ALL));
     drop(lost);
     let uid = stored_with("SUMMARY:Three")["uid"]
         .as_str()
@@ -518,6 +519,8 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     // What the user typed stays until the user no longer needs it.
     let kept = block_on(app.client.unconfirmed_saves()).unwrap();
     assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
+    assert_eq!(kept[0].occurrence_id, Some(opened.occurrence_id));
+    assert_eq!(kept[0].scope, ALL);
     assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
     assert!(app.unconfirmed().is_empty());
     stored_with("SUMMARY:Theirs");

@@ -234,6 +234,12 @@ pub struct UnconfirmedSave {
     pub title: String,
     /// What the user typed. `None` if the event or an occurrence was deleted.
     pub draft: Option<EventDraft>,
+    /// What was changed or deleted, for `event_details`, which says `NotFound` if it is gone by now.
+    /// `None` for a new event.
+    pub occurrence_id: Option<String>,
+    /// As the app passed it, and `AllOccurrences` for a new event. With `ThisOccurrence` the draft
+    /// still has the repeat rule of the series, so a new event made from it needs `Never`.
+    pub scope: EditScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

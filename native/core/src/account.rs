@@ -83,9 +83,8 @@ struct Change {
     items: Vec<Item>,
     /// The revision each item is based on. `None` for a new one.
     bases: Vec<Option<String>>,
-    title: String,
-    /// `None` for a deletion.
-    draft: Option<EventDraft>,
+    /// For the app. It gets its `save_id` when no answer came.
+    shown: UnconfirmedSave,
 }
 
 /// What the server made of a change.
@@ -320,8 +319,13 @@ impl RealAccount {
             calendar: draft.calendar_id.clone(),
             items: vec![item],
             bases: vec![None],
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: draft.title.clone(),
+                draft: Some(draft.clone()),
+                occurrence_id: None,
+                scope: EditScope::AllOccurrences,
+            },
         })
     }
 
@@ -359,8 +363,13 @@ impl RealAccount {
             calendar: calendar.to_owned(),
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: draft.title.clone(),
+                draft: Some(draft.clone()),
+                occurrence_id: Some(occurrence_id.to_owned()),
+                scope,
+            },
         };
         if let Some(separate) = separate {
             let own = self.opened()?.new_item(calendar, &separate)?;
@@ -397,8 +406,13 @@ impl RealAccount {
             calendar: calendar.to_owned(),
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
-            title: title?,
-            draft: None,
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: title?,
+                draft: None,
+                occurrence_id: Some(occurrence_id.to_owned()),
+                scope,
+            },
         })
     }
 
@@ -462,7 +476,7 @@ impl RealAccount {
         self.open.as_ref().ok_or(CoreError::NotSignedIn)
     }
 
-    fn save(&mut self, change: Change) -> Result<SaveResult> {
+    fn save(&mut self, mut change: Change) -> Result<SaveResult> {
         let sent = self.opened()?.send(&change);
         let sent = sent.map_err(|failure| self.report(&failure))?;
         let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
@@ -483,6 +497,7 @@ impl RealAccount {
             Sent::Unanswered => {
                 let save_id = format!("save-{}", open.next_save);
                 open.next_save += 1;
+                change.shown.save_id.clone_from(&save_id);
                 open.unconfirmed.insert(save_id.clone(), change);
                 // The next sync may find it.
                 open.due = Some(Instant::now());
@@ -522,12 +537,8 @@ impl RealAccount {
         view.sync.waiting_changes = count(&open.unconfirmed);
         view.unconfirmed = open
             .unconfirmed
-            .iter()
-            .map(|(save_id, change)| UnconfirmedSave {
-                save_id: save_id.clone(),
-                title: change.title.clone(),
-                draft: change.draft.clone(),
-            })
+            .values()
+            .map(|change| change.shown.clone())
             .collect();
     }
 
@@ -1172,8 +1183,13 @@ mod tests {
             calendar: "calendar".to_owned(),
             items: Vec::new(),
             bases: Vec::new(),
-            title: "Waiting".to_owned(),
-            draft: None,
+            shown: UnconfirmedSave {
+                save_id: "save-1".to_owned(),
+                title: "Waiting".to_owned(),
+                draft: None,
+                occurrence_id: None,
+                scope: EditScope::AllOccurrences,
+            },
         };
         let open = account.open.as_mut().unwrap();
         open.unconfirmed.insert("save-1".to_owned(), waiting);

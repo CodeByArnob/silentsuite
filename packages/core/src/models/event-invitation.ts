@@ -10,8 +10,8 @@
  * guests, alarms, labels and private extensions never leave the device.
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
-import { resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
+import { isUtcTimeZone, resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
+import { fromVEvent, inUtcForm, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 
 export const INVITATION_MARKER = 'X-SILENTSUITE-INVITE';
@@ -244,11 +244,19 @@ export function invitationTimeForm(event: Pick<CalendarEvent, 'allDay' | 'timezo
   if (event.timezone) {
     const zone = resolveTimeZone(event.timezone);
     if (!zone) throw new InvitationUnsupportedError('zone');
-    return { kind: 'zone', zone };
+    return isUtcTimeZone(zone) ? { kind: 'utc' } : { kind: 'zone', zone };
   }
   // A floating time means "the reader's own clock": each guest would see another instant.
   if (event.floating === true) throw new InvitationUnsupportedError('floating');
   return { kind: 'utc' };
+}
+
+/**
+ * Throws when an occurrence cannot share its series' form: dates and times do not mix. A UTC and a
+ * zoned time do, since both name an instant.
+ */
+function assertSameValueType(occurrence: TimeForm, series: TimeForm): void {
+  if ((occurrence.kind === 'date') !== (series.kind === 'date')) throw new InvitationUnsupportedError('recurrence');
 }
 
 /** Throws {@link InvitationUnsupportedError} when the event cannot be sent as it is stored. */
@@ -432,7 +440,7 @@ export function buildInvitationIcs(input: InvitationIcsInput): string {
   const form = invitationTimeForm(input.series ?? input.event);
   if (input.recurrenceId) {
     // A moved occurrence keeps its series' form; anything else cannot be named by RECURRENCE-ID.
-    if (invitationTimeForm(input.event).kind !== form.kind) throw new InvitationUnsupportedError('recurrence');
+    assertSameValueType(invitationTimeForm(input.event), form);
   } else {
     assertInvitable(input.event);
   }
@@ -512,13 +520,13 @@ export function occurrenceInvitation(series: CalendarEvent, instance: Date): Inv
  */
 export function withOccurrenceOverride(series: CalendarEvent, instance: Date, occurrence: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> {
   const form = invitationTimeForm(series);
-  if (invitationTimeForm(occurrence).kind !== form.kind) throw new InvitationUnsupportedError('recurrence');
+  assertSameValueType(invitationTimeForm(occurrence), form);
   const retained = (occurrence.unknownProperties ?? []).filter((line) => {
     const name = propertyName(line);
     return name !== 'RECURRENCE-ID' && name !== 'RRULE' && name !== 'RDATE' && name !== 'EXRULE' && name !== 'EXDATE';
   });
   const written = toVEvent({
-    ...occurrence,
+    ...inUtcForm(occurrence),
     uid: series.uid,
     recurrenceRule: null,
     exceptions: [],

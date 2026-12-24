@@ -1,6 +1,6 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
-import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
+import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import { expandRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -692,6 +692,23 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
 }
 
 /**
+ * `event` with times in the UTC zone in the UTC form (`...Z`), as it is stored. `TZID=UTC` would
+ * need a VTIMEZONE, and the Bridge serves such values as `TZID=UTC:...Z`, which RFC 5545 forbids.
+ * Not part of `toVEvent`: a connected calendar's times are compared in the form its provider uses.
+ */
+export function inUtcForm(event: CalendarEvent): CalendarEvent {
+  if (event.allDay || !event.timezone || !isUtcTimeZone(event.timezone)) return event;
+  return {
+    ...event,
+    timezone: undefined,
+    floating: undefined,
+    startWallClock: undefined,
+    // The overrides still have the form they were read with, so they are rewritten to match.
+    ...(event.overrides ? { overridesForm: event.overridesForm ?? startForm(event) } : {}),
+  };
+}
+
+/**
  * Serialize a CalendarEvent to a string for Etebase item content.
  * Produces a complete VCALENDAR document (RFC 5545 compliant).
  *
@@ -702,7 +719,8 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
  * {@link overridesBefore}). Only a changed DTSTART form rewrites or drops them (see
  * `overrideInForm`).
  */
-export function serializeCalendarEvent(event: CalendarEvent): string {
+export function serializeCalendarEvent(source: CalendarEvent): string {
+  const event = inUtcForm(source);
   const vevent = toVEvent(event);
   const vtimezones = (event.vtimezones ?? []).map((block) => generateRetainedComponent(block, 'VTIMEZONE'));
   const overrides = writtenOverrides(event).map((block) => generateRetainedComponent(block, 'VEVENT'));

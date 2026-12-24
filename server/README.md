@@ -57,6 +57,12 @@ the server session revokes both credentials, and inactive accounts cannot renew.
 A password change also revokes refresh credentials, including the one held by
 the caller if its access token is retained.
 
+## Purging deleted items
+
+The server stores when it received each deletion. `POST /api/v1/collection/<uid>/item/purge/` lets
+the owner of a collection remove the older versions of an item, 30 days after its deletion and once
+the deletion itself holds no content. Set `ETEBASE_ITEM_PURGE_ENABLED=false` to refuse these requests (404).
+
 ## Requirements
 
 - Python 3.10+

@@ -12,6 +12,7 @@ export FIXTURE_TRANSFERRED=v0.5.24-beta.2
 export FIXTURE_NEXT=v0.5.24-beta.3
 export COMPOSE_PROJECT_NAME=silentsuite-upgrade-ci
 WEB_PROJECT=silentsuite-upgrade-web
+ADDED_PROJECT=silentsuite-upgrade-added
 PRIOR=v0.5.23-beta
 PROXY=silentsuite-upgrade-ci-proxy
 INSTALL="$FIXTURE_WORK/install"
@@ -24,7 +25,7 @@ cleanup() {
     "$FIXTURE_REAL_DOCKER" ps -a --format '{{.Names}} {{.Status}}' >&2 || true
   fi
   local project
-  for project in "$COMPOSE_PROJECT_NAME" silentsuite-recovery "$WEB_PROJECT"; do
+  for project in "$COMPOSE_PROJECT_NAME" silentsuite-recovery "$WEB_PROJECT" "$ADDED_PROJECT"; do
     while IFS= read -r container; do
       [ -z "$container" ] || "$FIXTURE_REAL_DOCKER" rm -f "$container" >/dev/null
     done < <("$FIXTURE_REAL_DOCKER" ps -aq --filter "label=com.docker.compose.project=$project")
@@ -343,6 +344,43 @@ cmp -s <(grep -v '_IMAGE=' .env) "$FIXTURE_WORK/web-env"
 ./close-signups.sh >/dev/null
 [ "$(web_release)" = "$FIXTURE_NEXT" ]
 printf 'Installed and upgraded an installation that hosts the web app.\n'
+
+# An installation set up without the web app adds it later, keeps its data and
+# can still be upgraded.
+"$FIXTURE_REAL_DOCKER" rm -f silentsuite-server silentsuite-postgres silentsuite-web >/dev/null
+export COMPOSE_PROJECT_NAME="$ADDED_PROJECT"
+SILENTSUITE_DIR="$FIXTURE_WORK/added-install" SILENTSUITE_DOMAIN=localhost SILENTSUITE_WEB_APP=no \
+  bash "$ROOT/self-host/install.sh" --version "$FIXTURE_TRANSFERRED" > "$FIXTURE_WORK/added-install-log"
+cd "$FIXTURE_WORK/added-install"
+[ ! -e docker-compose.override.yml ]
+database_id() { "$FIXTURE_REAL_DOCKER" exec silentsuite-postgres sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "select system_identifier from pg_control_system()"'; }
+ADDED_DATABASE="$(database_id)"
+ADDED_KEY="$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)"
+# Another project name would start a second, empty stack.
+(
+  export COMPOSE_PROJECT_NAME=silentsuite-upgrade-other
+  rejected_with "Set COMPOSE_PROJECT_NAME=$ADDED_PROJECT in .env first." ./update.sh enable-web-app
+)
+[ ! -e docker-compose.override.yml ]
+./update.sh enable-web-app > "$FIXTURE_WORK/added-log"
+grep -qF "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)" "$FIXTURE_WORK/added-log"
+grep -qx 'ETEBASE_BOOTSTRAP_ADMIN_TOKEN=' .env
+[ "$(stat -c %a .env)" = 600 ]
+[ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
+[ "$(owner_login "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)")" = 200 ]
+[ "$(owner_login wrong-installation-password-000000)" = 403 ]
+rm -- "$FIXTURE_WORK/owner-reply"
+[ "$(database_id)" = "$ADDED_DATABASE" ]
+[ "$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)" = "$ADDED_KEY" ]
+# Repeating it changes no setting.
+cp .env "$FIXTURE_WORK/added-env"
+./update.sh enable-web-app >/dev/null
+cmp -s .env "$FIXTURE_WORK/added-env"
+./update.sh upgrade --version "$FIXTURE_NEXT"
+[ "$(web_release)" = "$FIXTURE_NEXT" ]
+[ "$(server_health)" = healthy ]
+[ "$(database_id)" = "$ADDED_DATABASE" ]
+printf 'Added the web app to an existing installation and upgraded it.\n'
 printf 'Installed the verified %s archive with the %s.\n' "$PRIOR" "$setup_installer"
 printf 'Staged the first upgrade target with the %s.\n' "$staging_installer"
 printf 'Verified the staged updater, local upgrade, transfer identity, interruption and fresh-volume recovery.\n'

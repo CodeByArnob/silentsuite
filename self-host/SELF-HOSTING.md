@@ -154,7 +154,18 @@ The installer asks whether to host the web app on this server too.
 To answer without a prompt, set `SILENTSUITE_WEB_APP=yes` or `no`. When
 `SILENTSUITE_DOMAIN` is set and this is not, the installer uses `no`. The option
 needs a release that includes it; older releases install without the question.
-An existing installation cannot switch it on yet.
+
+To add the web app to a server you already run, first
+[upgrade](#upgrading-to-a-new-version) to a release that includes it. Then run:
+
+```bash
+./update.sh enable-web-app
+```
+
+This restarts the server and database containers and keeps your data. It prints
+the installation password that new accounts need, and the proxy routes below.
+Signing in at app.silentsuite.io keeps working, but new accounts are then created
+in your own web app.
 
 Your reverse proxy needs two routes on the same domain: `/api/` to the server and
 everything else to the web app.

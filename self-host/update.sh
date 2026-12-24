@@ -21,7 +21,7 @@ die() {
 }
 
 usage() {
-  echo 'Usage: ./update.sh [upgrade --version TAG | upgrade --install-dir DIR]' >&2
+  echo 'Usage: ./update.sh [upgrade --version TAG | upgrade --install-dir DIR | enable-web-app]' >&2
   exit 2
 }
 
@@ -635,12 +635,73 @@ run_upgrade() {
   printf 'Upgrade complete. SilentSuite %s is healthy.\n' "$target_tag"
 }
 
+write_private() {
+  cat > "$INSTALL_DIR/$1.new"
+  sync -f "$INSTALL_DIR/$1.new"
+  mv -fT -- "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1"
+}
+
+# Adds the web app of the installed release to an installation set up without it.
+# Nothing running changes here; the restart below applies it. Repeating the
+# command finishes an interrupted attempt and keeps the installation password.
+enable_web_app() {
+  local command file image proxy="" port password token
+  for command in docker jq openssl sync; do
+    command -v "$command" >/dev/null || die "$command is required to add the web app."
+  done
+  for file in .env docker-compose.yml server-image.json; do assert_plain_file "$file"; done
+  assert_local_settings
+  [ "$WEB_APP" = no ] || return 0
+  image="$(web_image_ref "$INSTALL_DIR")"
+  [ -n "$image" ] || die "The installed release does not include the web app. Upgrade first."
+  [ "$(grep '^SILENTSUITE_SERVER_IMAGE=' .env)" = "SILENTSUITE_SERVER_IMAGE=$(image_ref "$INSTALL_DIR")" ] ||
+    die "The .env image pin does not match the installed release."
+  if container_field silentsuite-web '{{.Id}}' >/dev/null 2>&1; then
+    die "A container named silentsuite-web already exists. Remove it first."
+  fi
+  find_installed_stack
+  # The restart uses the default project name. Another one would start a second,
+  # empty stack.
+  [ "$(docker compose config --format json | jq -r .name)" = "$PROJECT" ] ||
+    die "Set COMPOSE_PROJECT_NAME=$PROJECT in .env first."
+  docker pull "$image" >/dev/null || die "Could not pull $image."
+
+  if [ -f docker-compose.override.yml ]; then proxy="$(sed -n 's/^    name: //p' docker-compose.override.yml)"; fi
+  port="$(sed -n 's/^WEB_PORT=//p' .env | tail -n 1)"
+  password="$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env | tail -n 1)"
+  token="$(sed -n 's/^ETEBASE_REGISTRATION_TOKEN=//p' .env | tail -n 1)"
+  [[ "$password" =~ ^[0-9a-f]{32}$ ]] || password="$(openssl rand -hex 16)"
+  [[ "$token" =~ ^[0-9a-f]{64}$ ]] || token="$(openssl rand -hex 32)"
+  # The web app cannot send the bootstrap token, so that one goes.
+  {
+    sed -E -e '/^(SILENTSUITE_WEB_IMAGE|WEB_PORT|ETEBASE_OWNER_PASSWORD|ETEBASE_REGISTRATION_TOKEN)=/d' \
+      -e 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=.*/ETEBASE_BOOTSTRAP_ADMIN_TOKEN=/' .env
+    cat <<EOF
+
+# Web app on this server (used by docker-compose.override.yml).
+# The verified image for the installed release. Do not edit by hand.
+SILENTSUITE_WEB_IMAGE=$image
+# Port the web app listens on. Your reverse proxy sends /api/ to SERVER_PORT and
+# everything else here.
+WEB_PORT=${port:-3736}
+# Installation password: needed to create an account on this server.
+ETEBASE_OWNER_PASSWORD=$password
+# Internal key for sign-up. Must differ from the installation password.
+ETEBASE_REGISTRATION_TOKEN=$token
+EOF
+  } | write_private .env
+  generated_override "$proxy" yes | write_private docker-compose.override.yml
+}
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 INSTALL_DIR="$SCRIPT_DIR"
 POSTGRES_IMAGE="postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e"
 MANAGED_FILES=(.env.example SELF-HOSTING.md backup.sh close-signups.sh docker-compose.yml install.sh server-image.json success.html update.sh verify.sh)
 
-if [ "$#" -gt 0 ]; then
+ENABLE_WEB_APP=no
+if [ "$*" = enable-web-app ]; then
+  ENABLE_WEB_APP=yes
+elif [ "$#" -gt 0 ]; then
   [ "$#" -eq 3 ] && [ "$1" = upgrade ] && [ -n "$3" ] || usage
   case "$2" in
     --version) target="$3"; staged=no ;;
@@ -657,8 +718,10 @@ if [ "$#" -gt 0 ]; then
   umask 077
   [ -n "$(find "$INSTALL_DIR" -maxdepth 0 -uid "$(id -u)" ! -perm /022 -print)" ] ||
     die "The installation directory must be owned by this user and cannot be writable by other users."
-  run_upgrade "$target" "$staged"
-  exit
+  if [ "$ENABLE_WEB_APP" = no ]; then
+    run_upgrade "$target" "$staged"
+    exit
+  fi
 fi
 if [ -e "$JOURNAL" ] || [ -L "$JOURNAL" ]; then
   die "An upgrade needs attention. Repeat the upgrade command to see recovery instructions."
@@ -676,11 +739,19 @@ fi
 # Earlier updaters left the server's welcome page unreadable for its container.
 chmod a+r success.html 2>/dev/null || true
 
+UP_OPTIONS=(-d)
+if [ "$ENABLE_WEB_APP" = yes ]; then
+  enable_web_app
+  # An upgrade accepts only containers that were all created with the same
+  # Compose files, so PostgreSQL has to be recreated too. Its volume stays.
+  UP_OPTIONS+=(--force-recreate)
+fi
+
 echo "Pulling pinned images..."
 $COMPOSE pull
 
 echo "Recreating containers..."
-$COMPOSE up -d
+$COMPOSE up "${UP_OPTIONS[@]}"
 
 echo ""
 echo "Waiting for services to become healthy..."
@@ -714,6 +785,33 @@ if [ "$HEALTHY" -lt "${#CONTAINERS[@]}" ]; then
   echo "WARNING: Not all services are healthy after ${MAX_WAIT}s."
   echo "Run '$COMPOSE logs' to troubleshoot."
   exit 1
+fi
+
+if [ "$ENABLE_WEB_APP" = yes ]; then
+  server_port="$(sed -n 's/^SERVER_PORT=//p' .env | tail -n 1)"
+  api_target="127.0.0.1:${server_port:-3735}"
+  web_target="127.0.0.1:$(sed -n 's/^WEB_PORT=//p' .env | tail -n 1)"
+  if grep -q '^  proxy:$' docker-compose.override.yml; then
+    api_target="silentsuite-server:3735" web_target="silentsuite-web:3000"
+  fi
+  cat <<EOF
+
+The web app is running. To finish:
+
+  1. Give your reverse proxy two routes on your server's domain:
+       /api/            ->  $api_target
+       everything else  ->  $web_target
+     Examples: SELF-HOSTING.md, "Hosting the web app".
+
+  2. Open your domain in a browser and sign in with your existing account.
+
+New accounts are now created in your own web app, with this installation password:
+
+    $(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env | tail -n 1)
+
+It is saved as ETEBASE_OWNER_PASSWORD in .env. If you closed sign-ups, they stay closed.
+EOF
+  exit 0
 fi
 
 echo ""

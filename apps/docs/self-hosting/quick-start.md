@@ -123,6 +123,8 @@ Using NetBird, either its reverse proxy or as a private network for your own pro
 
 Skip this if you answered no. You then use [app.silentsuite.io](https://app.silentsuite.io) with your server address, and your server needs fewer resources.
 
+To add it to a server you already run, see [Adding the Web App](./updating.md#adding-the-web-app).
+
 If you answered yes, the web app runs on `127.0.0.1:3736`. Send `/api/` to the server and everything else to the web app, on the same domain.
 
 **Caddy:**
@@ -166,7 +168,7 @@ location / {
 }
 ```
 
-If your proxy runs in Docker, use `silentsuite-server:3735` and `silentsuite-web:3000`.
+If your proxy runs in Docker, use `silentsuite-server:3735` and `silentsuite-web:3000`. If you connected it with `docker network connect`, connect it to the web app's network as well; its name ends in `_web`.
 
 ## 3. Verify
 

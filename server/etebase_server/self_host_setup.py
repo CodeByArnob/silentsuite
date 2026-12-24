@@ -251,12 +251,14 @@ def database_initialised(connection) -> bool:
     return False
 
 
-def ensure_credentials(locations: dict, initialised: bool, log=print) -> None:
+def ensure_credentials(locations: dict, initialised: bool, database_password: str, log=print) -> None:
     """Keep valid credentials, generate missing ones on a new database, refuse otherwise.
 
     Mirrors the package init scripts: a database that SilentSuite already set up never gets
     new keys or a new installation password silently (that would lock out or confuse the
-    owner and change the login salts), and the three values must all differ.
+    owner and change the login salts), and the three values must all differ. Reusing the
+    database password is refused on a new database only: v0.5.27-beta accepted it, and an
+    existing install has to keep starting.
     """
     credentials = locations["credentials_dir"]
     files = {
@@ -274,6 +276,11 @@ def ensure_credentials(locations: dict, initialised: bool, log=print) -> None:
     kept = [value for value in values.values() if value is not None]
     if len(set(kept)) != len(kept):
         raise SetupError("The server key, installation password and signing key must all differ. Nothing was changed.")
+    if database_password in kept:
+        reused = "The database password is also used as the server key, installation password or signing key"
+        if not initialised:
+            raise SetupError(f"{reused}. Choose another database password. Nothing was changed.")
+        log(f"[setup] warning: {reused}. Change the database password.")
     for name, (path, kind) in files.items():
         if values[name] is None:
             values[name] = secrets.token_hex(32)
@@ -323,7 +330,7 @@ def run(environ=os.environ, connect=None, retry_on=(Exception,), log=print) -> N
         if not initialised:
             raise SetupError(f"{credentials} is not a plain folder (links are refused). Use the folder it points to.")
         log(f"[setup] warning: {credentials} is a link; set ETEBASE_CREDENTIALS_DIR to the folder it points to.")
-    ensure_credentials(locations, initialised, log=log)
+    ensure_credentials(locations, initialised, database["PASSWORD"], log=log)
     log(
         "[setup] ready. The installation password is in "
         + os.path.join(locations["credentials_dir"], OWNER_PASSWORD)

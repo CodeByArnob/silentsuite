@@ -180,6 +180,27 @@ def test_refuses_equal_credentials(data):
         _run(data, initialised=True)
 
 
+@pytest.mark.parametrize("name", ["secret", "owner", "signing"])
+def test_refuses_a_credential_equal_to_the_database_password_on_a_new_database(data, name):
+    _run(data)
+    value = _files(data)[name].read_text().strip()
+
+    with pytest.raises(SetupError, match="database password is also used") as raised:
+        _run(data, ETEBASE_DB_PASSWORD=value)
+
+    assert value not in str(raised.value)
+
+
+def test_an_existing_install_that_reuses_the_database_password_still_starts(data):
+    _run(data)
+    value = _files(data)["owner"].read_text().strip()
+
+    lines = _run(data, initialised=True, ETEBASE_DB_PASSWORD=value)
+
+    assert any("warning: The database password is also used" in line for line in lines)
+    assert value not in "\n".join(lines)
+
+
 def test_refuses_a_symbolic_link_instead_of_a_credential(data, tmp_path):
     _run(data)
     target = tmp_path / "elsewhere"

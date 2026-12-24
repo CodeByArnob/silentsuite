@@ -348,7 +348,7 @@ isolated local network. Missing or invalid responses block protected operations.
 
 Free storage counts current encrypted metadata and distinct linked chunks of live
 owned collections. Historical revisions stay available. Unlinked uploads have
-a separate 25 MiB allowance and expire after 24 hours, reclaimed on the next
+a separate 50 MiB allowance and expire after 24 hours, reclaimed on the next
 upload or by `python manage.py cleanup_hosted_uploads` in bounded batches.
 Reservations expire after ten minutes. Staging allows up to 1024 files per
 owner and 128 MiB for Premium and legacy accounts. The shared pool allows

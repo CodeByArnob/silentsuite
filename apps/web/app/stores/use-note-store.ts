@@ -922,18 +922,19 @@ function editorHasUnsavedWork(): boolean {
 }
 
 /**
- * Whether an open editor's save is running and its held record does not hold the
+ * Open editors whose save is running and whose held record does not hold the
  * editor's text. Its text may match what was last saved (typed back) and still be
  * lost: the running save leaves the server on the text it sends.
  */
-function editorSaveRunsOverTextNotHeld(): boolean {
+function notesSavingOverTextNotHeld(): Set<string> {
+  const ids = new Set<string>()
   for (const id of [...mountedEditors.keys()]) {
     const editor = getMountedNoteEditor(id)
     if (!editor || editor.chainIdle()) continue
     const typed = editor.draft?.()
-    if (!typed || !recordHolds(id, typed)) return true
+    if (!typed || !recordHolds(id, typed)) ids.add(id)
   }
-  return false
+  return ids
 }
 
 /**
@@ -946,12 +947,12 @@ function editorSaveRunsOverTextNotHeld(): boolean {
  */
 function syncUnloadGuard(): void {
   if (typeof window === 'undefined') return
-  noteTextInPageChanged(noteTextOnlyInPage)
+  noteTextInPageChanged(noteIdsWithTextOnlyInPage)
   const needed = heldNoteDrafts.size > 0 || heldNoteRecords.size > 0 || closingNoteSaves.size > 0 || noteCopiesInFlight.size > 0
     || editorHasUnsavedWork()
   if (needed && !unloadGuard) {
     unloadGuard = (event) => {
-      if (noteCopiesInFlight.size === 0 && noteTextOnlyInPage().size === 0 && !editorSaveRunsOverTextNotHeld()) return
+      if (noteCopiesInFlight.size === 0 && noteIdsWithTextOnlyInPage().size === 0) return
       event.preventDefault()
       // Older browsers show the prompt only when returnValue is set.
       event.returnValue = ''
@@ -2198,14 +2199,15 @@ export function reopenHeldNoteText(): Promise<void> {
 }
 
 /**
- * Notes whose unsaved text exists only in this page: held text not in its record,
- * an open editor's unsaved typing, a closing save.
+ * Notes that leaving or signing out now could lose text of: text that exists only in
+ * this page (held text not in its record, an open editor's unsaved typing, a closing
+ * save), and an open editor's text whose save is running over it.
  */
 export function noteIdsWithTextOnlyInPage(): ReadonlySet<string> {
-  return noteTextOnlyInPage()
+  return new Set([...noteTextOnlyInPage(), ...notesSavingOverTextNotHeld()])
 }
 
-/** How many notes have text only in this page (noteIdsWithTextOnlyInPage). */
+/** How many notes have text only in this page (noteTextOnlyInPage). */
 export function countNoteTextOnlyInPage(): number {
   return noteTextOnlyInPage().size
 }

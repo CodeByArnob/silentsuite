@@ -93,20 +93,7 @@
     "referralsTitle": "Invita un amico",
     "referrals": "Mostra il tuo codice di invito in Subscription. Vale per questo browser.",
     "eventInvitationsTitle": "Inviti agli eventi",
-    "eventInvitations": "Invita persone a un evento via email. Vale per questo browser.",
-    "enableNotes": "Attiva Note",
-    "notesDescription": "Note Markdown crittografate end-to-end. Sperimentale.",
-    "notesChoiceIos": "Questa scelta viene salvata per questo account su questo iPhone.",
-    "notesChoiceBrowser": "L’app Android ha un proprio interruttore per le note. Questa scelta viene salvata per questo account in questo browser e non viene sincronizzata con gli altri dispositivi.",
-    "notesOffEffect": "Se disattivi le note, la funzione viene nascosta senza eliminare le tue note né interrompere la sincronizzazione.",
-    "notesFinishSyncing": "Completa la sincronizzazione del tuo account prima di attivare le note.",
-    "notesUpdating": "Aggiornamento delle note…",
-    "openNotes": "Apri le note",
-    "notesReadOnly": "Il tuo account è attualmente in sola lettura. Potrai attivare le note quando l’accesso in scrittura sarà ripristinato.",
-    "notesOffline": "Le note restano disattivate: serve un primo blocco appunti, e per crearlo serve una connessione. Connettiti, poi attiva di nuovo le note.",
-    "notesNotLoaded": "Le note restano disattivate: il tuo account non ha ancora finito di caricarsi in questa pagina. Attendi la fine della sincronizzazione, poi attiva di nuovo le note.",
-    "notesFirstNotebookFailed": "Le note restano disattivate: il server non ha confermato il primo blocco appunti di cui le note hanno bisogno.",
-    "notesSaveFailed": "Le note restano come prima: questo browser non ha potuto salvare l’impostazione. Controlla che l’archiviazione del browser sia disponibile."
+    "eventInvitations": "Invita persone a un evento via email. Vale per questo browser."
   },
   "DesktopLogin": {
     "unfinished": "La configurazione del tuo account non è terminata",
@@ -264,6 +251,9 @@
     "nativeRefusal": "Su questo dispositivo Note usa l’editor web.",
     "setupOffline": "Connettiti per creare il tuo primo taccuino.",
     "setupFailed": "Impossibile creare il tuo primo taccuino. Riprova.",
+    "setupReadOnly": "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.",
+    "setupListFailed": "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.",
+    "setupNotConfirmed": "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.",
     "retry": "Riprova"
   },
   "Notes": {
@@ -409,7 +399,6 @@
     "deleteNotebookUnreadable": "Blocco appunti non eliminato: contiene una nota che questo browser non riesce a leggere. L'eliminazione non può essere annullata, quindi l'app web non elimina una nota che non può mostrarti. Non è stato eliminato nulla.",
     "experimentalWebOnly": "Sperimentale",
     "disabledTitle": "Le note sono una funzione sperimentale",
-    "disabledDescription": "Attiva le note in Impostazioni per usare note Markdown crittografate. Le note esistenti vengono conservate mentre questa funzione è disattivata.",
     "openExperimentalSettings": "Apri le impostazioni sperimentali",
     "cancel": "Annulla"
   },

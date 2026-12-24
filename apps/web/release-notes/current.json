@@ -2,43 +2,40 @@
   "version": "0.6.0-beta",
   "en": {
     "changes": [
+      "Notes is no longer experimental. Open it from the menu and write encrypted notes in Markdown.",
       "Set up two-factor authentication under Settings › Security, if your server offers it.",
       "If you cancelled and your plan is still running, you can keep it under Settings › Subscription.",
       "If “Keep me signed in” is off, the app asks before you close a tab with changes that have not synced.",
-      "When you are offline, Calendar, Tasks and Contacts tell you whether changes sync later or need a connection.",
-      "After a reload, hidden task lists, address books and notebooks stay hidden, and your default ones are kept."
+      "When you are offline, Calendar, Tasks and Contacts tell you whether changes sync later or need a connection."
     ],
     "experimental": [
-      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
-      { "text": "In Notes, your cursor stays with its text when a newer version syncs in. If a notebook becomes read-only, you can save unsaved text as a copy.", "href": "/settings/experimental#enable-notes" },
+      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks. The copy now keeps your notes too.", "href": "/settings/experimental#offline-copy" },
       { "text": "Turn on External sharing to get its own tab, “Apps and AI agents”, under Settings › Sharing. The server can read what you share there.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "it": {
     "changes": [
+      "Note non è più sperimentale. Aprila dal menu e scrivi note cifrate in Markdown.",
       "Attiva l’autenticazione a due fattori in Impostazioni › Sicurezza, se il tuo server la offre.",
       "Se hai annullato ma il piano è ancora attivo, puoi mantenerlo in Impostazioni › Subscription.",
       "Se “Resta connesso su questo dispositivo” non è attivo, l’app chiede conferma prima di chiudere una scheda con modifiche non ancora sincronizzate.",
-      "Quando sei offline, Calendario, Attività e Contatti indicano se le modifiche si sincronizzano più tardi o richiedono una connessione.",
-      "Dopo un ricaricamento, gli elenchi di attività, le rubriche e i blocchi appunti nascosti restano nascosti e quelli predefiniti non cambiano."
+      "Quando sei offline, Calendario, Attività e Contatti indicano se le modifiche si sincronizzano più tardi o richiedono una connessione."
     ],
     "experimental": [
-      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
-      { "text": "In Note, il cursore resta al suo posto nel testo quando arriva una versione più recente. Se un blocco appunti diventa di sola lettura, puoi salvare il testo non salvato come copia.", "href": "/settings/experimental#enable-notes" },
+      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività. Ora la copia conserva anche le tue note.", "href": "/settings/experimental#offline-copy" },
       { "text": "Attiva “External sharing” per avere la scheda “Apps and AI agents” in Impostazioni › Condivisione. Il server può leggere ciò che condividi lì.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "de": {
     "changes": [
+      "Notizen sind nicht mehr experimentell. Öffne sie über das Menü und schreibe verschlüsselte Notizen in Markdown.",
       "Richte die Zwei-Faktor-Authentifizierung unter Einstellungen › Sicherheit ein, wenn dein Server sie anbietet.",
       "Wenn du gekündigt hast und dein Tarif noch läuft, kannst du ihn unter Einstellungen › Subscription behalten.",
       "Wenn „Auf diesem Gerät angemeldet bleiben“ aus ist, fragt die App nach, bevor du einen Tab mit nicht synchronisierten Änderungen schließt.",
-      "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, ob Änderungen später synchronisiert werden oder eine Verbindung brauchen.",
-      "Nach dem Neuladen bleiben ausgeblendete Aufgabenlisten, Adressbücher und Notizbücher ausgeblendet und deine Standardlisten erhalten."
+      "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, ob Änderungen später synchronisiert werden oder eine Verbindung brauchen."
     ],
     "experimental": [
-      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
-      { "text": "In Notizen bleibt dein Cursor an seiner Textstelle, wenn eine neuere Version ankommt. Wird ein Notizbuch schreibgeschützt, kannst du ungespeicherten Text als Kopie speichern.", "href": "/settings/experimental#enable-notes" },
+      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken. Die Kopie enthält jetzt auch deine Notizen.", "href": "/settings/experimental#offline-copy" },
       { "text": "Schalte „External sharing“ ein, dann erscheint unter Einstellungen › Freigaben der Tab „Apps and AI agents“. Was du dort teilst, kann der Server lesen.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   }

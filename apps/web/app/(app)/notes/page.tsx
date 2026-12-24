@@ -701,6 +701,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       } else if (refusedWith && !clean) {
         setRefusal(refusedWith)
         setLetGo(false)
+        // Refused again after an edit: the notebook takes no writes after all.
+        setWaitsForEdit(false)
       }
       // After a save that was not accepted (refused or failed) the row may be newer than the
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read

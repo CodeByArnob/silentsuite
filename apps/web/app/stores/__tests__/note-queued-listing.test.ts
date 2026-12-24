@@ -925,6 +925,20 @@ describe('the note store and a listing of the note a queued save was typed on', 
       expect(storedNote(item.uid)).toBe(back)
     })
 
+    it('with the revision unknown, ends on a row another device wrote over the first of two saves, listed before the second starts, once that one is refused', async () => {
+      const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
+      const saves = scriptSaves()
+      const first = await saves.start(item, SAVING_TITLE, typedOnSaved(item, false))
+      const back = rowOf(collection, item, { revision: 'other-device-revision' })
+      useNoteStore.getState().syncFromRemote([back])
+      const second = await saves.start(item, SECOND_TITLE, typedOn(SAVING_TITLE))
+      expect(await first.end(accepted('accepted-revision', item.etag))).toBe(true)
+
+      expect(await second.end(refused)).toBe(false)
+
+      expect(storedNote(item.uid)).toBe(back)
+    })
+
     it('with the revision unknown, keeps the second of two saves over a row read before the first one landed', async () => {
       const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
       const saves = scriptSaves()

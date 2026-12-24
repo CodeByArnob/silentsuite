@@ -1048,8 +1048,15 @@ describe('a note whose notebook this account can no longer edit', () => {
     expect(savesOfNote1()).toHaveLength(0)
     expect(within(notice()).getByText(waits)).toBeInTheDocument()
 
+    // The server still refuses while the list is behind: the notice says so again.
+    storeMock.noteState.updateNote.mockImplementationOnce(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: string) => void }) => {
+      capture?.onRefused?.('read-only')
+      return false
+    })
     await typeAndSave('typed after the copy')
     expect(savesOfNote1()).toHaveLength(1)
+    expect(within(notice()).getByText(READ_ONLY_TEXT)).toBeInTheDocument()
+    expect(within(notice()).queryByText(waits)).not.toBeInTheDocument()
   })
 
   it('U7: text whose Save as a copy here may have reached the server is not sent once write access is back, on a hide, and an edit sends it', async () => {

@@ -1031,11 +1031,22 @@ describe('a note whose notebook this account can no longer edit', () => {
       await vi.advanceTimersByTimeAsync(1500)
     })
     expect(savesOfNote1()).toHaveLength(0)
+    // The notebook can be edited again, so the notice says what the text waits for instead.
+    const waits = enMessages.Notes.textWaitsForEdit
+    expect(within(notice()).getByText(waits)).toBeInTheDocument()
+    expect(within(notice()).queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
+    storeMock.notebookState.lists = [readOnly(SHARED), OWN]
+    view.rerender(page())
+    expect(within(notice()).getByText(READ_ONLY_TEXT)).toBeInTheDocument()
+    expect(within(notice()).queryByText(waits)).not.toBeInTheDocument()
+    storeMock.notebookState.lists = [SHARED, OWN]
+    view.rerender(page())
 
     await hideTab()
     expect(savesOfNote1()).toHaveLength(0)
     await switchAwayAndBack()
     expect(savesOfNote1()).toHaveLength(0)
+    expect(within(notice()).getByText(waits)).toBeInTheDocument()
 
     await typeAndSave('typed after the copy')
     expect(savesOfNote1()).toHaveLength(1)

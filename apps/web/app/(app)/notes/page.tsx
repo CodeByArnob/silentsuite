@@ -853,9 +853,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // refused before any write, so a list that is behind never loops it.
   const retryReadOnlyRef = useRef(held?.failed === 'read-only')
   const listedReadOnlyRef = useRef(false)
+  // Text refused as read-only that is not sent on its own although the notebook can be edited again.
+  const [waitsForEdit, setWaitsForEdit] = useState(false)
   useEffect(() => {
     if (notebookReadOnly) {
       listedReadOnlyRef.current = true
+      setWaitsForEdit(false)
       return
     }
     if (!canWrite || !isOnline || refusal !== 'read-only' || copy === 'running') return
@@ -863,7 +866,10 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     // A copy of this text may already be on the server: only an edit or a copy saves it then. A copy
     // that failed before anything of it could be sent (offline, the note limit, a notebook that takes
     // no copy) leaves nothing on the server, and the text saves.
-    if (noteCopyMayHaveLanded(note.id)) return
+    if (noteCopyMayHaveLanded(note.id)) {
+      setWaitsForEdit(true)
+      return
+    }
     retryReadOnlyRef.current = false
     listedReadOnlyRef.current = false
     copyLandedRef.current = false
@@ -1403,7 +1409,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       {(refusal || letGo || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-[rgb(var(--foreground))]">
           <div className="space-y-1">
-            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? readOnlyKey : REFUSAL_KEY[refusal])}</p>}
+            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? (waitsForEdit ? 'textWaitsForEdit' : readOnlyKey) : REFUSAL_KEY[refusal])}</p>}
             {letGo && <p>{t('textLetGo')}</p>}
             {unsavedInGoneNotebook && refusal !== 'notebook-deleted' && <p>{t(unavailableKey)}</p>}
             {unsavedInReadOnlyNotebook && refusal !== 'read-only' && <p>{t(readOnlyKey)}</p>}

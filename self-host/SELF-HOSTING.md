@@ -506,7 +506,7 @@ stage with the installer of the release you are moving to instead. Then run the
 same `update.sh` command as above.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh | bash -s -- --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
+curl -fsSL -o ../install-vX.Y.Z.sh https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh && bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 ```
 
 If staging stops with a message that the release is a draft or is missing files,

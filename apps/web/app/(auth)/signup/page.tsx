@@ -3233,7 +3233,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
               onRememberDeviceChange={setRememberDevice}
             />}
             {(sendingEmail || awaitingEmailProof) && <section aria-label="Email verification" className="flex flex-col items-center justify-center gap-5 py-8 text-center">
-              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">We sent a link to <strong className="break-words">{sentEmailContext.email}</strong>.</p>}
+              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">We sent a link to <strong className="[overflow-wrap:anywhere]">{sentEmailContext.email}</strong>.</p>}
               <p role="status" className="text-sm text-[rgb(var(--muted))]">{sendingEmail
                 ? 'Sending verification email...'
                 : emailConfirmedElsewhere

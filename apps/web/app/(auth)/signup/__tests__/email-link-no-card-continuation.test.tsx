@@ -319,7 +319,7 @@ describe('email-link seven-day no-card continuation', () => {
     render(<StrictMode><SignupPage /></StrictMode>)
     fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
     expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
-    expect(screen.getAllByText('Confirm email').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 3 of 3: Password')
     const complete = screen.getByRole('button', { name: 'Create account' })
     expect(complete).toBeDisabled()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()

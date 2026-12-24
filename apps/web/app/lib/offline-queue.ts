@@ -1263,13 +1263,18 @@ async function writeSessionEnded(accountFingerprint: string, ended: boolean): Pr
  * from any tab that waited for it is refused instead of landing in a queue about to be cleared.
  * That record outlives the clear (clearAll with `keepSessionEnded`) until a session of the account
  * starts again (reopenAfterSessionEnd), or reopen() when the session stays after all.
- * Null when the lock was not granted within `waitMs`, and where Web Locks are missing: no change is
+ * Null when the lock was not granted within `waitMs`, when `current` no longer holds once it is, and where Web Locks are missing: no change is
  * kept there.
  */
-export async function holdQueueForSessionEnd(accountFingerprint: string, waitMs: number): Promise<SessionEndHold | null> {
+export async function holdQueueForSessionEnd(accountFingerprint: string, waitMs: number, current: () => boolean = () => true): Promise<SessionEndHold | null> {
   if (!accountFingerprint || !hasReplayLock()) return null
   const unlock = await holdReplayLock('exclusive', waitMs)
   if (!unlock) return null
+  // The end stopped while it waited: a sign-in since then may use this queue, so nothing is recorded.
+  if (!current()) {
+    unlock()
+    return null
+  }
   const tracked: Promise<unknown>[] = []
   let released = false
   const release = () => {

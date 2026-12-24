@@ -36,7 +36,7 @@ For a connected booking destination, the provider receives a plain booking event
 
 Turning off **External sharing** stops this browser from updating Full access and Read only shares. Signed-in browsers with write access keep Scheduling and Availability only shares current. Existing shares stay active.
 
-Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop.
+Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop. Revoke your shares before you use **Delete my account**, which does not revoke them.
 
 ## Create a Share
 

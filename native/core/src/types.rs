@@ -121,7 +121,7 @@ pub enum RepeatEnd {
     AfterCount {
         count: i32,
     },
-    /// The last day an occurrence can start on.
+    /// The last day an occurrence can start on. Not before the series starts, or it is `InvalidInput`.
     OnDate {
         last_day: CivilDate,
     },

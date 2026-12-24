@@ -242,6 +242,7 @@ impl FakeAccount {
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
+        check_end(&draft.repeat, civil(start_day(&draft.span)?))?;
         let id = self.next_id;
         self.next_id += 1;
         let change = UnconfirmedSave {
@@ -299,6 +300,7 @@ impl FakeAccount {
                 });
             };
             let first = add_days(start_day(&event.draft.span)?, moved)?;
+            check_end(&repeat, civil(first))?;
             let offset = days_between(start_day(&draft.span)?, first);
             event.draft = EventDraft {
                 span: move_span(&draft.span, offset)?,

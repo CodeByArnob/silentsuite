@@ -601,5 +601,15 @@ fn impossible_input_is_an_error() {
         last_day: day(2026, 6, 1),
     };
     assert!(block_on(client.create_event(event)).is_err());
+    let mut event = draft("Over", day(2026, 6, 2));
+    event.repeat = RepeatRule::Every {
+        frequency: RepeatFrequency::Daily,
+        interval: 1,
+        weekdays: Vec::new(),
+        ends: RepeatEnd::OnDate {
+            last_day: day(2026, 6, 1),
+        },
+    };
+    assert!(block_on(client.create_event(event)).is_err());
     assert!(!device_zone().is_empty());
 }

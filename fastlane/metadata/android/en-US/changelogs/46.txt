@@ -1,3 +1,5 @@
-Signing in now uses the web app built into SilentSuite and opens a new home. Use the recommended setup, or choose if contacts, calendar and tasks go to your phone's apps or stay in SilentSuite. For your own server, tap "Own server or classic app". If you update, your sync settings stay the same.
+The hosted service now has a Free plan with no time limit. Notes is in the new home's menu.
 
-First setup no longer stores contacts twice on the phone. When Android stops a sync partway, SilentSuite no longer shows an error. The next sync picks up where it left off.
+Signing in now uses the web app built into SilentSuite and opens a new home. Use the recommended setup, or choose where contacts, calendar and tasks appear. For your own server, tap "Own server or classic app". If you update, your sync settings stay the same.
+
+First setup no longer stores contacts twice on the phone. When Android stops a sync partway, SilentSuite no longer shows an error.

@@ -375,6 +375,34 @@ def test_calendar_file_merges_events_and_lists_what_has_no_entry():
     assert body.count("X-SILENTSUITE-CONTENT") == 2
 
 
+def test_calendar_file_keeps_different_rules_of_one_time_zone_name():
+    zone = "Customized Time Zone"
+    west = _event("west", zone).replace(b"+0200", b"-0700").replace(b"+0100", b"-0800")
+    west = west.replace(b"SUMMARY:west", b"EXDATE;VALUE=DATE-TIME;TZID=\"Customized \r\n Time Zone\":20270102T100000\r\n"
+                        b"DESCRIPTION:Use ;TZID=Customized Time Zone:")
+    body = refused_changes.build_file(".ics", [
+        ("east", False, _event("east", zone)),
+        ("west", False, west),
+        ("also-west", False, west.replace(b"UID:west", b"UID:also-west")),
+        ("also-east", False, _event("also-east", zone)),
+    ]).decode()
+
+    zones = {
+        block.split("TZID:")[1].split("\r\n")[0]: block.split("TZOFFSETTO:")[1][:5]
+        for block in body.split("BEGIN:VTIMEZONE")[1:]
+    }
+    assert zones == {zone: "+0100", f"{zone} 2": "-0800"}
+    events = {
+        block.split("UID:")[1].split("\r\n")[0]: block for block in body.split("BEGIN:VEVENT")[1:]
+    }
+    for uid in ("east", "also-east"):
+        assert f"DTSTART;TZID={zone}:20270101T100000" in events[uid]
+    for uid in ("west", "also-west"):
+        assert f'DTSTART;TZID="{zone} 2":20270101T100000' in events[uid]
+        assert f'EXDATE;VALUE=DATE-TIME;TZID="{zone} 2":20270102T100000' in events[uid]
+        assert "DESCRIPTION:Use ;TZID=Customized Time Zone:" in events[uid]
+
+
 def test_file_without_deletions_has_only_the_changes():
     body = refused_changes.build_file(".ics", [("one", False, _event("one"))])
     assert b"VJOURNAL" not in body and b"X-SILENTSUITE" not in body

@@ -4,6 +4,7 @@ They would wait for upload forever, so the dashboard can download them as one
 file and then replace them with the server's versions.
 """
 
+import re
 import time
 import uuid
 from base64 import b64encode
@@ -70,10 +71,58 @@ def _read(content, kind):
     return lines, components
 
 
+def _unfold(lines):
+    return re.sub(r"\n[ \t]", "", "\n".join(lines)).split("\n")
+
+
+def _plain(name):
+    return re.sub(r"\\([,;\\])", r"\1", name)
+
+
+def _merge_zones(blocks, zones):
+    """Add an item's time zones to ``zones`` and return its other lines.
+
+    Items repeat the zones they use, and a file may define each name once. Two
+    items can use one name for different rules (Outlook's "Customized Time
+    Zone"), so a different definition gets its own name, here and in the item.
+    """
+    renamed, lines = {}, []
+    for block in blocks:
+        if not block[0].upper().startswith("BEGIN:VTIMEZONE"):
+            lines += block
+            continue
+        zone = _unfold(block)
+        at = next((i for i, line in enumerate(zone) if re.match(r"TZID[;:]", line, re.I)), None)
+        if at is None:
+            lines += block
+            continue
+        prop, _, name = zone[at].partition(":")
+        free, number = name, 1
+        while free in zones and zones[free] != zone:
+            number += 1
+            free = f"{name} {number}"
+            zone[at] = f"{prop}:{free}"
+        zones[free] = zone
+        if free != name:
+            # The property escapes commas and semicolons, the parameter quotes them.
+            renamed[_plain(name)] = _plain(free)
+    if not renamed:
+        return lines
+
+    def rename(match):
+        name = match[2].strip('"')
+        return match[1] + (f'"{renamed[name]}"' if name in renamed else match[2])
+
+    # Only the parameter, never the same words in a title or description.
+    param = re.compile(r'^((?:[^":]|"[^"]*")*?;TZID=)("[^"]*"|[^";:,]*)', re.I)
+    return [_fold(param.sub(rename, line)) for line in _unfold(lines)]
+
+
 def build_file(suffix, entries):
     """One .ics or .vcf file with every ``(uid, deleted, content)`` change.
 
-    Edited and new items keep their exact text. Deletions, and content that is
+    Edited and new items keep their own properties; what a calendar file says about
+    itself (its name, for example) is left out. Deletions, and content that is
     not a readable item, are listed in one extra entry (a journal note or a
     contact) so that nothing is left out silently. Their UIDs are in X-
     properties only: importing the file must not touch the real items.
@@ -89,12 +138,7 @@ def build_file(suffix, entries):
             if kind == "VCARD":
                 cards += lines
                 continue
-            for block in blocks:
-                if block[0].upper().startswith("BEGIN:VTIMEZONE"):
-                    # Items repeat the zones they use; a file may define each once.
-                    zones.setdefault(next((x for x in block if x.upper().startswith("TZID")), ""), block)
-                else:
-                    components += block
+            components += _merge_zones(blocks, zones)
         elif is_deleted:
             deleted += 1
             notes.append("X-SILENTSUITE-DELETED:" + _escape_text(uid))
@@ -113,7 +157,7 @@ def build_file(suffix, entries):
             lines += ["BEGIN:VCARD", "VERSION:3.0", "FN:" + title, f"N:{title};;;;", *notes, "END:VCARD"]
     else:
         lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SilentSuite//Bridge//EN"]
-        lines += [line for zone in zones.values() for line in zone]
+        lines += [_fold(line) for zone in zones.values() for line in zone]
         lines += components
         if notes:
             lines += [

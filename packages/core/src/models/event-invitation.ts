@@ -521,12 +521,13 @@ export function occurrenceInvitation(series: CalendarEvent, instance: Date): Inv
 export function withOccurrenceOverride(series: CalendarEvent, instance: Date, occurrence: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> {
   const form = invitationTimeForm(series);
   assertSameValueType(invitationTimeForm(occurrence), form);
-  const retained = (occurrence.unknownProperties ?? []).filter((line) => {
+  const stored = inUtcForm(occurrence);
+  const retained = (stored.unknownProperties ?? []).filter((line) => {
     const name = propertyName(line);
     return name !== 'RECURRENCE-ID' && name !== 'RRULE' && name !== 'RDATE' && name !== 'EXRULE' && name !== 'EXDATE';
   });
   const written = toVEvent({
-    ...inUtcForm(occurrence),
+    ...stored,
     uid: series.uid,
     recurrenceRule: null,
     exceptions: [],

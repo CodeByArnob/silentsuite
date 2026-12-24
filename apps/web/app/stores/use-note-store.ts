@@ -637,14 +637,29 @@ function queuedOverListed(row: StoredNote, shown: StoredNote): boolean {
 /**
  * Whether `row` lists text further back than the row `record` was typed over. Once the server has
  * accepted `record`, it had that row's text before it, so such a listing is older than the save,
- * even when the edits between no longer count as queued.
+ * even when the edits between no longer count as queued. With `replaced` null the server held the
+ * record's text before its save wrote anything, so a listing of the row it was typed over is older too.
  */
-function listsEarlierText(row: StoredNote, record: StoredNote): boolean {
+function listsEarlierText(row: StoredNote, record: StoredNote, replaced: string | null | undefined): boolean {
   const typedOver = optimisticNoteRecords.get(record)
-  for (let earlier = typedOver && optimisticNoteRecords.get(typedOver); earlier; earlier = optimisticNoteRecords.get(earlier)) {
+  for (let earlier = replaced === null ? typedOver : typedOver && optimisticNoteRecords.get(typedOver); earlier; earlier = optimisticNoteRecords.get(earlier)) {
     if (isListingOf(row, earlier)) return true
   }
   return false
+}
+
+/**
+ * The server accepted `record` as `saved`, written over the listed row under it, whose revision this
+ * page may not have known: a later save typed over the record is now over `saved`. That row's own
+ * revision tells its old listings (noteWriteAccepted), so a listing of its text at another revision,
+ * as when another device puts it back, is no longer taken for one of them.
+ */
+function laterSaveIsOver(shown: StoredNote, record: StoredNote, saved: StoredNote): void {
+  const under = optimisticNoteRecords.get(record)
+  if (!under || optimisticNoteRecords.has(under)) return
+  for (let typed: StoredNote | undefined = shown; typed; typed = optimisticNoteRecords.get(typed)) {
+    if (optimisticNoteRecords.get(typed) === record) optimisticNoteRecords.set(typed, saved)
+  }
 }
 
 /** The newest listing kept over `record` or over a record it was typed over. */
@@ -2688,9 +2703,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
               // be newer than this save: it is shown, not the saved text.
               const shown = get().notes.find((n) => n.id === id)
               const kept = shown && keptListing(shown)
-              const other = kept && kept.row.revision !== null && !older.has(kept.row.revision) && !listsEarlierText(kept.row, pending) ? kept.row : undefined
+              const other = kept && kept.row.revision !== null && !older.has(kept.row.revision) && !listsEarlierText(kept.row, pending, replaced) ? kept.row : undefined
               // A later save typed over this one is shown: if it is refused, the list ends on this one's row.
               if (shown && !other && saveRunsOver(pending)) deferredListings.set(shown, { row: saved, overQueued: false })
+              if (shown && replaced) laterSaveIsOver(shown, pending, saved)
               set((state) => ({ notes: state.notes.map((n) => (givesWay(n) ? other ?? saved : n)) }))
               capture.onSaved?.(etag)
             },

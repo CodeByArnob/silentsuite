@@ -350,7 +350,7 @@ fn a_hosted_account_can_be_without_access() {
     let client = client();
     block_on(client.sign_out(false)).unwrap();
     let sign_in = |name: &str| {
-        let password = "password".to_owned();
+        let password = std::process::id().to_string();
         block_on(client.sign_in(ServerChoice::Hosted, name.to_owned(), password, false))
     };
     assert_eq!(sign_in("no-access"), Err(CoreError::NoHostedAccess));

@@ -348,6 +348,14 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     expect(await liveCopies(account, collection)).toHaveLength(kind === 'copied' ? 1 : 0)
     // The text stays held until its copy is confirmed.
     expect(getHeldNoteDraft(item.uid) === undefined).toBe(kind === 'copied')
+    if (kind !== 'copied') return
+    // The deleted note leaves the list with its text: ten notes are left, and Free edits them all.
+    // It is still listed as the copy is announced, so an open editor follows the copy first.
+    expect(useNoteStore.getState().notes.some((note) => note.id === item.uid)).toBe(true)
+    await vi.waitFor(() => expect(useNoteStore.getState().notes).toHaveLength(10))
+    const { notes, canWriteNote } = useNoteStore.getState()
+    expect(notes.some((note) => note.id === item.uid)).toBe(false)
+    expect(notes.filter((note) => !canWriteNote(note))).toEqual([])
   })
 
   it('never opens or reopens another account\'s held records', async () => {

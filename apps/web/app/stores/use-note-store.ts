@@ -657,6 +657,9 @@ function listsEarlierText(row: StoredNote, record: StoredNote, replaced: string 
 function laterSaveIsOver(shown: StoredNote, record: StoredNote, saved: StoredNote): void {
   const under = optimisticNoteRecords.get(record)
   if (!under || optimisticNoteRecords.has(under)) return
+  // A listing kept over the record stays under the later save, which ends on it when it is refused.
+  const listing = deferredListings.get(record)
+  if (listing) deferredListings.set(saved, listing)
   for (let typed: StoredNote | undefined = shown; typed; typed = optimisticNoteRecords.get(typed)) {
     if (optimisticNoteRecords.get(typed) === record) optimisticNoteRecords.set(typed, saved)
   }
@@ -1822,6 +1825,16 @@ async function runNoteCopy(
     // Unknown, as anything after a send can be: the attempt stays for a retry.
     return failed('unconfirmed')
   }
+}
+
+/**
+ * A note the list has only from its held record leaves the list once that text is in its copy: the server
+ * does not list it, and it would count as one of the notes Free includes. Text typed since stays listed.
+ */
+function dropReopenedRow(id: string): void {
+  const reopened = reopenedHeldRows.get(id)?.row
+  if (!reopened || getHeldNoteDraft(id) !== undefined) return
+  useNoteStore.setState((state) => (state.notes.includes(reopened) ? { notes: state.notes.filter((note) => note !== reopened) } : {}))
 }
 
 /** Whether an editor that closed still has a save of this note running. */
@@ -2998,8 +3011,11 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const record: HeldNoteDraft = { ...held, copy: 'running' }
       holdNoteDraft(id, record)
       const settled: Promise<NoteCopyResult> = runNoteCopy(id, record, accountEpoch, get, set, notebookId).then((result) => {
-        if (result.kind === 'copied') releaseHeldNoteDraft(id, record)
-        else if (result.kind === 'failed') replaceHeldNoteDraft(id, record, { ...record, copy: result.reason })
+        if (result.kind === 'copied') {
+          releaseHeldNoteDraft(id, record)
+          // After the open editor has followed the copy: closed by the row leaving first, it would save its text again.
+          setTimeout(() => dropReopenedRow(id), 0)
+        } else if (result.kind === 'failed') replaceHeldNoteDraft(id, record, { ...record, copy: result.reason })
         if (noteCopiesInFlight.get(id)?.running === settled) noteCopiesInFlight.delete(id)
         syncUnloadGuard()
         return result

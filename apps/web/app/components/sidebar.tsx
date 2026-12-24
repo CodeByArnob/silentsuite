@@ -3,6 +3,7 @@
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, type FocusEvent } from 'react'
 import Link from 'next/link'
+import { BrandName } from '@/app/components/brand-name'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -68,7 +69,7 @@ export function Sidebar() {
         </div>
         {isExpanded && (
           <span className="truncate text-sm font-semibold tracking-[-0.04em]">
-            <span className="text-[rgb(var(--primary-text))]">app.</span><span className="text-[rgb(var(--foreground))]">silentsuite</span><span className="text-[rgb(var(--primary-text))]">.io</span>
+            <BrandName accent="text-[rgb(var(--primary-text))]" name="text-[rgb(var(--foreground))]" />
           </span>
         )}
       </div>

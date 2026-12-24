@@ -71,6 +71,16 @@ def _read(content, kind):
     return lines, components
 
 
+# IANA and Windows time zone names. Calendar apps look these up themselves, so they
+# must stay as they are, whatever definition an item brings along.
+_KNOWN_ZONE = re.compile(
+    r"[^\s:]+/[^\s:]+|(?:UTC|GMT)(?:[+-]?\d+)?|[A-Z]{2,3}(?:\d[A-Z]{3})?|GB-Eire|NZ-CHAT|W-SU"
+    r"|Cuba|Egypt|Eire|Greenwich|Hongkong|Iceland|Iran|Israel|Jamaica|Japan|Kwajalein|Libya"
+    r"|Navajo|Poland|Portugal|Singapore|Turkey|Universal|Zulu"
+    r"|.+ Standard Time(?: \(Mexico\))?|Russia Time Zone \d+"
+)
+
+
 def _unfold(lines):
     return re.sub(r"\n[ \t]", "", "\n".join(lines)).split("\n")
 
@@ -83,8 +93,9 @@ def _merge_zones(blocks, zones):
     """Add an item's time zones to ``zones`` and return its other lines.
 
     Items repeat the zones they use, and a file may define each name once. Two
-    items can use one name for different rules (Outlook's "Customized Time
-    Zone"), so a different definition gets its own name, here and in the item.
+    items can use one made-up name for different rules (Outlook's "Customized
+    Time Zone"), so a different definition gets its own name, here and in the
+    item. A known name keeps its first definition.
     """
     renamed, lines = {}, []
     for block in blocks:
@@ -97,6 +108,9 @@ def _merge_zones(blocks, zones):
             lines += block
             continue
         prop, _, name = zone[at].partition(":")
+        if _KNOWN_ZONE.fullmatch(name.strip()):
+            zones.setdefault(name, zone)
+            continue
         free, number = name, 1
         while free in zones and zones[free] != zone:
             number += 1
@@ -110,7 +124,7 @@ def _merge_zones(blocks, zones):
         return lines
 
     def rename(match):
-        name = match[2].strip('"')
+        name = _plain(match[2].strip('"'))
         return match[1] + (f'"{renamed[name]}"' if name in renamed else match[2])
 
     # Only the parameter, never the same words in a title or description.

@@ -403,6 +403,22 @@ def test_calendar_file_keeps_different_rules_of_one_time_zone_name():
         assert "DESCRIPTION:Use ;TZID=Customized Time Zone:" in events[uid]
 
 
+@pytest.mark.parametrize("zone", [
+    "Europe/Berlin", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "UTC", "CET", "EST5EDT", "Japan",
+    "W. Europe Standard Time", "Central Standard Time (Mexico)", "Russia Time Zone 3", "UTC-11",
+])
+def test_calendar_file_never_renames_a_zone_that_apps_know(zone):
+    other = _event("two", zone).replace(b"BEGIN:STANDARD", b"X-LIC-LOCATION:Somewhere\r\nBEGIN:STANDARD")
+    body = refused_changes.build_file(".ics", [("one", False, _event("one", zone)), ("two", False, other)]).decode()
+    assert body.count(f"TZID:{zone}\r\n") == body.count("BEGIN:VTIMEZONE") == 1
+    assert body.count(f"DTSTART;TZID={zone}:20270101T100000\r\n") == 2
+
+
+@pytest.mark.parametrize("zone", ["Customized Time Zone", "tzone://Microsoft/Custom", "TZ1"])
+def test_calendar_file_does_not_take_a_made_up_zone_for_a_known_one(zone):
+    assert not refused_changes._KNOWN_ZONE.fullmatch(zone)
+
+
 def test_file_without_deletions_has_only_the_changes():
     body = refused_changes.build_file(".ics", [("one", False, _event("one"))])
     assert b"VJOURNAL" not in body and b"X-SILENTSUITE" not in body

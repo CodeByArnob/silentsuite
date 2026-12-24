@@ -4,7 +4,11 @@
 //! to the core's own thread and is awaited. A [`ChangeListener`] says when to read again.
 
 mod fake;
+#[allow(dead_code)] // For the real account, which replaces the fake one.
+mod recurrence;
 mod types;
+#[allow(dead_code)]
+mod zones;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};

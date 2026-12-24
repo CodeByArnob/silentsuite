@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - native/core/**
+      - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/windows-zones.ts
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
@@ -11,6 +13,8 @@ on:
     branches: [main]
     paths:
       - native/core/**
+      - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/windows-zones.ts
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml

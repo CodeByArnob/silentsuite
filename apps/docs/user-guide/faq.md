@@ -28,8 +28,8 @@ New accounts return to Free and keep their data. You choose which collections an
 
 SilentSuite currently supports the web, Android, and compatible desktop clients. iOS is listed separately below as roadmap work:
 
-- **Web:** The web app is live at [app.silentsuite.io](https://app.silentsuite.io). It also has experimental [Notes](./notes.md).
-- **Android:** A dedicated Android sync adapter is available from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore, and [GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases). It also has experimental notes.
+- **Web:** The web app is live at [app.silentsuite.io](https://app.silentsuite.io). It also has [Notes](./notes.md).
+- **Android:** A dedicated Android sync adapter is available from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore, and [GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases). It also has notes.
 - **iOS:** Planned. Native iOS sync is not supported yet, and the scope and timing of a native app haven't been decided. The EteSync iOS app does not work with silentsuite.io accounts. The web app works in an iOS browser but does not sync with native iOS Calendar, Contacts, or Reminders.
 - **Desktop:** Use the [SilentSuite Bridge](./apps/dav-bridge.md) with supported CalDAV/CardDAV apps (Thunderbird, macOS Calendar, GNOME Calendar, and more). The Bridge does not sync notes.
 
@@ -67,7 +67,7 @@ It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desk
 
 ### Will offline edits sync when I reconnect?
 
-It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You cannot create a task offline. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them. On the hosted service with "Keep me signed in on this device" off, closing the tab can lose them too, so the web app asks before you close or reload a tab while changes wait. No question appears in Safari on iPhone and iPad, in a tab you have not clicked or typed in since it loaded, or when the browser crashes or closes the tab itself.
+It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You can create events in your SilentSuite calendars offline, but new contacts, tasks and notes need a connection. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them. On the hosted service with "Keep me signed in on this device" off, closing the tab can lose them too, so the web app asks before you close or reload a tab while changes wait. No question appears in Safari on iPhone and iPad, in a tab you have not clicked or typed in since it loaded, or when the browser crashes or closes the tab itself.
 
 For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 
@@ -94,10 +94,14 @@ Yes. See the [Self-Hosting guide](/self-hosting/) for instructions. Self-hosting
 
 A Linux server with Docker, 1 GB RAM minimum, a domain name, and a reverse proxy you control (Caddy, nginx, Traefik or Cloudflare Tunnel) for TLS. See [Requirements](/self-hosting/requirements) for full details.
 
+### How can I support SilentSuite if I self-host?
+
+The simplest way is to subscribe to yearly hosted Premium. You can keep using your own server. You can also make a one-time donation in Bitcoin, Lightning or Monero. Both are optional and don't change what your server can do. See [Support the project](https://silentsuite.io/support).
+
 ### Can one account use both a self-hosted server and the hosted service?
 
 No. An account belongs to a single server, which you pick when you sign up. To move later, use the web app: on the old server, export each calendar, task list, and address book under **Settings → Export**, then import each file under **Settings → Import** on the new one.
 
 If you import your contacts and turn on **Birthdays** on the new server, skip the old Birthdays calendar file. SilentSuite generates those events from contacts, so importing the file too can give you duplicate birthdays.
 
-SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [turn on Notes](./notes.md#turn-on-notes) there, [create the note](./notes.md#create-a-note), type its title, and paste in the text that follows the header at the top of its file.
+SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [open Notes](./notes.md#open-notes) there and [create the note](./notes.md#create-a-note). Then type its title and paste in the text that follows the header at the top of its file.

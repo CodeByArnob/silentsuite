@@ -93,7 +93,7 @@ beforeEach(() => {
   approval.remove.mockReset().mockResolvedValue(undefined)
   approval.load.mockReset().mockResolvedValue(approval.loaded)
   approval.approved.mockReset().mockRejectedValue(new Error('approvals unavailable'))
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: [] })
+  useExperimentalStore.setState({ hydrated: true })
   useEtebaseStore.setState({ collections: { calendar: [{ uid: 'owned' }, { uid: 'shared' }, { uid: 'birthdays' }, { uid: 'replica' }] } } as never)
   vi.stubGlobal('isSecureContext', true)
   fixture.canWrite.mockReturnValue(true)
@@ -514,21 +514,19 @@ async function openForm() {
   await screen.findByRole('checkbox', { name: 'cal-a' })
 }
 
-it('offers each kind of collection and shows notebooks only when Notes is on', async () => {
+it('offers each kind of collection, notebooks included, to a signed-in account whatever the old Notes choice says', async () => {
+  localStorage.setItem('silentsuite-experimental-v1', '[]')
   useMixedCollections()
   mixedFetch()
   await openForm()
+  expect(await screen.findByRole('checkbox', { name: 'note-a' })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   const picker = screen.getByRole('group', { name: 'What to share' })
-  for (const [group, name] of [['Calendars', 'cal-a'], ['Task lists', 'task-a'], ['Address books', 'book-a']]) {
+  for (const [group, name] of [['Calendars', 'cal-a'], ['Task lists', 'task-a'], ['Address books', 'book-a'], ['Notebooks', 'note-a']]) {
     expect(within(screen.getByRole('group', { name: group })).getByRole('checkbox', { name })).not.toBeChecked()
   }
   expect(picker).toContainElement(screen.getByRole('group', { name: 'Address books' }))
-  expect(screen.queryByRole('group', { name: 'Notebooks' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('checkbox', { name: 'note-a' })).not.toBeInTheDocument()
-  act(() => { useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] }) })
-  expect(await screen.findByRole('checkbox', { name: 'note-a' })).toBeInTheDocument()
-  expect(screen.getByRole('group', { name: 'Notebooks' })).toBeInTheDocument()
+  expect(picker).toContainElement(screen.getByRole('group', { name: 'Notebooks' }))
 })
 
 it('limits scheduling access to calendars', async () => {
@@ -547,7 +545,6 @@ it('limits scheduling access to calendars', async () => {
 
 it('stacks one warning per ticked kind and shows the timezone only for calendars and task lists', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   mixedFetch()
   await openForm()
   await screen.findByRole('checkbox', { name: 'note-a' })
@@ -576,7 +573,6 @@ it('stacks one warning per ticked kind and shows the timezone only for calendars
 
 it('creates a read-only share across kinds after consent and shows one address per kind', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   const send = mixedFetch()
   await openForm()
   await screen.findByRole('checkbox', { name: 'note-a' })
@@ -904,7 +900,6 @@ it('creates a single full-access calendar share in the original request shape on
 
 it('reads approvals again after creating a share the list already showed', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   // The publisher listed the new share before its approval was saved.
   mixedFetch([mixedGrant])
   approval.state.mockReturnValue('needs_confirmation')
@@ -1124,9 +1119,27 @@ async function reviewAgent() {
   await screen.findByRole('button', { name: 'Deny' })
 }
 
+it('keeps the typed agent code for retry after a rate-limited lookup', async () => {
+  const { routes } = useAgentFetch()
+  const lookup = routes['/pairings/lookup']!
+  routes['/pairings/lookup'] = () => new Response(null, { status: 429 })
+  renderSettings()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  const typed = sampleCode.toLowerCase()
+  fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: typed } })
+  const review = screen.getByRole('button', { name: 'Review request' })
+  fireEvent.click(review)
+  await screen.findByText(/Could not find a pending request/)
+  expect(screen.getByLabelText('Agent code')).toHaveValue(typed)
+  routes['/pairings/lookup'] = lookup
+  fireEvent.click(review)
+  await screen.findByRole('button', { name: 'Deny' })
+})
+
 it('looks up only a manually entered code and can deny a request without eligible collections', async () => {
   const { request, send, paths } = useAgentFetch()
-  request.kinds = ['notes']
+  // Address books are requested but this server does not support them.
+  request.kinds = ['contacts']
   request.accessLevel = 'read_only'
   renderSettings()
   fireEvent.click(screen.getByRole('switch', { name: toggleName }))
@@ -1156,7 +1169,9 @@ async function selectForAgent() {
   const calendar = await screen.findByRole('checkbox', { name: 'cal-a' })
   expect(calendar).not.toBeChecked()
   expect(screen.queryByRole('option', { name: 'Scheduling access' })).toBeNull()
-  for (const name of ['task-a', 'book-a', 'note-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
+  // Requested and supported: calendars and notebooks. Task lists were not requested; address books are not supported.
+  expect(screen.getByRole('checkbox', { name: 'note-a' })).not.toBeChecked()
+  for (const name of ['task-a', 'book-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
   const access = screen.getByLabelText('Access')
   expect(access).toHaveValue('read_only')
   fireEvent.click(calendar)
@@ -1202,6 +1217,25 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
 })
 
+it('clears both automatic lists on toggle-off and still allows manual listing', async () => {
+  const { routes, state } = useAgentFetch()
+  routes['/capability'] = () => Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'], agentPairing: true })
+  routes['/grants-v2'] = () => Response.json({ grants: [
+    { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 },
+  ] })
+  state.grants = [pairedGrant]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/, undefined, { timeout: 4000 })
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByText('My desk')).toBeNull()
+  expect(screen.queryByText(/Unavailable share cfed0667/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/)
+})
+
 it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [{ ...waiting, state: 'preparing' }]
@@ -1214,7 +1248,7 @@ it('recovers an abandoned preparation through List shares without write access o
   expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
 })
 
-it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the ordinary share %s', async (outcome) => {
+it.each(['active', 'absent', 'offline', 'clock behind'])('rechecks both lists when a pairing disappears (%s)', async (outcome) => {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const { routes, paths, state, waiting } = useAgentFetch()
   state.waiting = [{ ...waiting, expiresAt: new Date(Date.now() + 30_000).toISOString() }]
@@ -1225,10 +1259,10 @@ it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the
   paths.length = 0
   if (outcome === 'active') state.grants = [pairedGrant]
   if (outcome === 'offline') routes['/grants'] = () => new Response(null, { status: 503 })
-  vi.setSystemTime(Date.now() + 30_000)
+  if (outcome !== 'clock behind') vi.setSystemTime(Date.now() + 30_000)
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(paths.slice(0, 2)).toEqual(['/pairings', '/grants'])
-  if (outcome === 'absent') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
+  if (outcome === 'absent' || outcome === 'clock behind') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
   else expect(approval.remove).not.toHaveBeenCalled()
 })
 
@@ -1308,9 +1342,8 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 
-it('stops approval if Notes is switched off while checking a selected notebook', async () => {
+it('stops approval if Notes goes away with the account while checking a selected notebook', async () => {
   const { paths } = useAgentFetch()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   await reviewAgent()
   fireEvent.click(await screen.findByRole('checkbox', { name: 'note-a' }))
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Notes share' } })
@@ -1324,11 +1357,11 @@ it('stops approval if Notes is switched off while checking a selected notebook',
   })
   fireEvent.click(screen.getByRole('button', { name: 'Approve agent' }))
   await waitFor(() => expect(fixture.source.mock.calls.filter(([uid]) => uid === 'note-a')).toHaveLength(1))
-  act(() => { useExperimentalStore.setState({ notesAccounts: [] }) })
+  act(() => { useEtebaseStore.setState({ accountFingerprint: null }) })
   await act(async () => finish())
   expect(paths).not.toContain('/pairings/prepare')
   expect(approval.write).not.toHaveBeenCalled()
-  expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+  expect(screen.queryByRole('checkbox', { name: /I confirm/, checked: true })).toBeNull()
 })
 
 it('polls waiting shares every five seconds until pickup and clears the review at its deadline', async () => {

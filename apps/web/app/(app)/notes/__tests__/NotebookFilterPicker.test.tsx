@@ -138,7 +138,7 @@ beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
   storeMock.initializing = false
   storeMock.syncState.isOnline = true
@@ -250,8 +250,8 @@ describe('the sheet', () => {
       open()
       // Rounded up, so a row never starts under a fraction of a pixel of the heading.
       expect(padding()).toBe('53px')
-      // It watches the heading row itself. The page watches its own notebook-row host too (it keeps that row's height while a note closes): not this sheet's.
-      expect(watched.filter((element) => !element.classList.contains('empty:hidden'))).toEqual([within(dialog()).getByRole('heading', { name: 'Show notes from' }).parentElement])
+      // It watches the heading row itself. The page watches its own notebook-row host too (it keeps that row's height while a note closes), outside this sheet.
+      expect(watched.filter((element) => dialog().contains(element))).toEqual([within(dialog()).getByRole('heading', { name: 'Show notes from' }).parentElement])
       // The heading wrapped to two lines under large text.
       rowHeight = 96
       act(() => { observed!() })

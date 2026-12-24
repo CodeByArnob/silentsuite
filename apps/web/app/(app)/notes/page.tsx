@@ -701,6 +701,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       } else if (refusedWith && !clean) {
         setRefusal(refusedWith)
         setLetGo(false)
+        // Refused again after an edit: the notebook takes no writes after all.
+        setWaitsForEdit(false)
       }
       // After a save that was not accepted (refused or failed) the row may be newer than the
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read
@@ -853,9 +855,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // refused before any write, so a list that is behind never loops it.
   const retryReadOnlyRef = useRef(held?.failed === 'read-only')
   const listedReadOnlyRef = useRef(false)
+  // Text refused as read-only that is not sent on its own although the notebook can be edited again.
+  const [waitsForEdit, setWaitsForEdit] = useState(false)
   useEffect(() => {
     if (notebookReadOnly) {
       listedReadOnlyRef.current = true
+      setWaitsForEdit(false)
       return
     }
     if (!canWrite || !isOnline || refusal !== 'read-only' || copy === 'running') return
@@ -863,7 +868,10 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     // A copy of this text may already be on the server: only an edit or a copy saves it then. A copy
     // that failed before anything of it could be sent (offline, the note limit, a notebook that takes
     // no copy) leaves nothing on the server, and the text saves.
-    if (noteCopyMayHaveLanded(note.id)) return
+    if (noteCopyMayHaveLanded(note.id)) {
+      setWaitsForEdit(true)
+      return
+    }
     retryReadOnlyRef.current = false
     listedReadOnlyRef.current = false
     copyLandedRef.current = false
@@ -1403,7 +1411,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       {(refusal || letGo || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-[rgb(var(--foreground))]">
           <div className="space-y-1">
-            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? readOnlyKey : REFUSAL_KEY[refusal])}</p>}
+            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? (waitsForEdit ? 'textWaitsForEdit' : readOnlyKey) : REFUSAL_KEY[refusal])}</p>}
             {letGo && <p>{t('textLetGo')}</p>}
             {unsavedInGoneNotebook && refusal !== 'notebook-deleted' && <p>{t(unavailableKey)}</p>}
             {unsavedInReadOnlyNotebook && refusal !== 'read-only' && <p>{t(readOnlyKey)}</p>}
@@ -1531,19 +1539,34 @@ export default function NotesPage() {
   const androidNotes = useTranslations('AndroidNotes')
   const enabled = useNotesEnabled()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
+  const initializing = useDomainInitializing('notes')
   useEffect(() => {
     if (!enabled) discardLinkedItem('notes')
   }, [enabled])
-  if (!enabled) {
+  // Outside the Android app Notes is shown for every signed-in account, so the page keeps its
+  // loading state while the account is not known yet. A start that ends without an account
+  // shows the page, like the other lists.
+  if (!enabled && !isAndroidBundle && initializing) return <NotesListSkeleton />
+  if (!enabled && isAndroidBundle) {
     return (
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('disabledTitle')}</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">{isAndroidBundle ? androidNotes('nativeOwns') : t('disabledDescription')}</p>
-        <Link href={isAndroidBundle ? androidNotesSettingsHref : '/settings/experimental'} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openExperimentalSettings')}</Link>
+        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
+        <p className="text-sm text-[rgb(var(--muted))]">{androidNotes('nativeOwns')}</p>
+        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openExperimentalSettings')}</Link>
       </section>
     )
   }
   return <NotesPageBody key={fingerprint} fingerprint={fingerprint} />
+}
+
+function NotesListSkeleton() {
+  return (
+    <div className="space-y-2">
+      {[1, 2, 3, 4].map((i) => (
+        <div key={i} className="h-12 rounded-lg skeleton-shimmer" />
+      ))}
+    </div>
+  )
 }
 
 function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
@@ -1919,6 +1942,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
     // Modified keys (Alt+Home, Ctrl+End) keep their browser meaning.
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    // The Enter that pressed Back gives focus to the row and may still be held; it must not open the note again.
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
     const rows = listedRows()
     const index = rows.findIndex((row) => row === document.activeElement)
     if (index === -1) return
@@ -2051,6 +2076,20 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
   const focusBack = useCallback(() => backRef.current?.focus(), [])
+  // Back hides when the screen widens and the list comes back beside the note, so the open note's row takes its
+  // focus. Chromium can take the focus away before this effect runs; the blur then finds Back already hidden.
+  const backHidWithFocus = useRef(false)
+  useLayoutEffect(() => {
+    const hid = backHidWithFocus.current
+    backHidWithFocus.current = false
+    if (isOnePane || !selectedNote) return
+    const active = document.activeElement
+    if (active === backRef.current || (hid && (active === null || active === document.body))) {
+      setFocusRequest({ kind: 'row', id: selectedNote.id })
+    }
+    // Only when the layout changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnePane])
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
@@ -2115,6 +2154,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       <button
         ref={backRef}
         type="button"
+        onBlur={(event) => { backHidWithFocus.current = event.currentTarget.getClientRects().length === 0 }}
         onClick={() => {
           // Back returns focus to the note's row, which this hides on a narrow layout.
           setFocusRequest({ kind: 'row', id: selectedNote.id })
@@ -2143,7 +2183,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      {isAndroidBundle && fingerprint && <FirstNotebookSetup fingerprint={fingerprint} />}
+      {fingerprint && <FirstNotebookSetup fingerprint={fingerprint} />}
       {/* Always rendered, so screen readers announce the banner when it appears. While empty it
           takes back the gap it would add above the header. */}
       <div aria-live="polite" data-testid="offline-live-region" className="empty:-mb-3">
@@ -2163,18 +2203,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           leaves no room. Spacing is tighter on phones, where Back and both parts share the row. */}
       <div ref={headingRowRef} className={`flex flex-wrap items-center justify-between gap-x-1 gap-y-2 md:gap-x-3 ${noteReplacesHeading ? layout.headingRowOpen : ''}`}>
         <div className="flex flex-1 items-center gap-1 md:gap-3">
-          {/* The explicit space keeps the accessible name "Notes Experimental";
-              inline text lets the label wrap under the title on narrow phones. It takes focus
-              only from code, as the last place left when a row or button is gone. */}
+          {/* In the Android app the title is for screen readers only. The heading takes focus only
+              from code, as the last place left when a row or button is gone. */}
           <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[rgb(var(--foreground))]">
             <span className={isAndroidBundle ? 'sr-only' : undefined}>{t('title')}</span>
-            {' '}
-            <span
-              data-testid="notes-experimental-label"
-              className="text-xs font-medium text-[rgb(var(--muted))]"
-            >
-              {t('experimentalWebOnly')}
-            </span>
           </h2>
         </div>
         <div className={`ml-auto flex max-w-full items-center gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
@@ -2204,7 +2236,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
-      {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
+      {atNoteLimit && <PremiumPrompt>{t('noteLimitPrompt')}</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
           {/* Above every loaded state while notebooks are selected, so there is always a way back. */}
@@ -2226,11 +2258,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             </>
           )}
           {isLoading ? (
-            <div className="space-y-2">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-12 rounded-lg skeleton-shimmer" />
-              ))}
-            </div>
+            <NotesListSkeleton />
           ) : visibleNotes.length === 0 ? (
             <NotesEmptyState
               title={notes.length > 0 ? t('noVisibleNotes') : t('noNotesYet')}

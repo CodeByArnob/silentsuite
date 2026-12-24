@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Shield, ShieldCheck, Calendar, CheckSquare, Users, Sun, Moon, Lock, EyeOff, Globe } from 'lucide-react'
+import { BrandName } from '@/app/components/brand-name'
 import { PublicWebVitals } from './public-web-vitals'
 
 export default function AuthLayout({
@@ -100,7 +101,7 @@ export default function AuthLayout({
               <span className="h-8 w-8 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
             </div>
             <span className="font-semibold text-lg tracking-[-0.04em] transition-colors">
-              <span className="text-[rgb(var(--primary))]">app.</span><span className={isDark ? 'text-white' : 'text-gray-900'}>silentsuite</span><span className="text-[rgb(var(--primary))]">.io</span>
+              <BrandName accent="text-[rgb(var(--primary))]" name={isDark ? 'text-white' : 'text-gray-900'} />
             </span>
           </div>
           <div className="mt-2 sm:mt-3 flex items-center gap-1.5">

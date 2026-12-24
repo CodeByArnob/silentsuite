@@ -10,7 +10,7 @@ import { z } from 'zod'
 import {
   Shield, Lock, Check, KeyRound, ChevronRight, Crown,
   ShieldCheck,
-  Users, Settings, Activity, ExternalLink, CreditCard,
+  CreditCard,
   Gift, ArrowLeft, Bitcoin,
 } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
@@ -1525,86 +1525,10 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 2c: Admin Info (self-hosters only)
-// ---------------------------------------------------------------------------
-
-function StepAdminInfo({ serverUrl, onNext }: { serverUrl: string; onNext: () => void }) {
-  const adminUrl = serverUrl ? `${serverUrl.replace(/\/+$/, '')}/admin/` : ''
-
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10">
-          <Shield className="h-7 w-7 text-emerald-500" />
-        </div>
-        <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">You&apos;re the admin</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">
-          As the first user on this server, you have admin privileges.
-        </p>
-      </div>
-
-      <div className="space-y-3">
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Users className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">User management</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              View, create, and manage all user accounts on your server via the admin panel.
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Activity className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Server monitoring</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              Monitor collections, check database state, and review server health.
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Settings className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Full control</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              All features are unlocked for every user. No subscription tiers or feature gates.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {adminUrl && (
-        <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-4">
-          <p className="text-xs text-[rgb(var(--muted))] mb-2">Your admin panel:</p>
-          <a
-            href={adminUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 text-sm font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-500 dark:hover:text-emerald-400 transition-colors"
-          >
-            {adminUrl}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          <p className="text-[10px] text-[rgb(var(--muted))] mt-2">
-            Log in with the admin credentials from your .env file.
-          </p>
-        </div>
-      )}
-
-      <Button onClick={onNext} className="w-full">
-        Continue
-      </Button>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Progress Stepper
 // ---------------------------------------------------------------------------
 
-type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'admin' | 'paidAccount' | 'vault'
+type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'paidAccount' | 'vault'
 
 const STEPS_SIGNUP = [
   { key: 'account', label: 'Email', number: 1 },
@@ -1624,8 +1548,7 @@ const STEPS_HOSTED = [
 const STEPS_SELFHOST = [
   { key: 'account' as const, label: 'Account', number: 1 },
   { key: 'selfhost' as const, label: 'Self-Hosting', number: 2 },
-  { key: 'admin' as const, label: 'Admin Setup', number: 3 },
-  { key: 'vault' as const, label: 'Setup', number: 4 },
+  { key: 'vault' as const, label: 'Setup', number: 3 },
 ]
 
 function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify'; steps: readonly { key: string; label: string; number: number }[] }) {
@@ -2279,12 +2202,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } catch {
       // Error displayed by store
     }
-    setStep('admin')
-  }, [signup])
-
-  const handleAdminInfoComplete = useCallback(() => {
     setStep('vault')
-  }, [])
+  }, [signup])
 
   // The password screen can also be reached after an existing-account error.
   // A reserved checkout still belongs to that attempt until cancellation succeeds.
@@ -3282,9 +3201,6 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         )}
         {step === 'selfhost' && (
           <StepSelfHostSupport onNext={handleSelfHostChoice} />
-        )}
-        {step === 'admin' && (
-          <StepAdminInfo serverUrl={serverUrl.trim()} onNext={handleAdminInfoComplete} />
         )}
         {step === 'plan' && paymentSwitch && <PaymentBackModal provider={paymentSwitch} restoreFocusTo={paymentBackOpener.current}
           cooldownUntil={cancelCooldown && cancelCooldown.identity === useAuthStore.getState().pendingSignup?.paymentSessionRequestKey ? cancelCooldown.until : undefined}

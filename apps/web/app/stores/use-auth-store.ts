@@ -1294,6 +1294,18 @@ function accountStoreResets(
     // On a page still signed in the scope names the last account until the sign-in moves it, so login() lets go.
     // If a step before that fails, login() gives the account shown its names back.
     () => { if (reason === 'hosted-login') holdOwnedPreferences(true) },
+    // The last sync, queue counts and partial load shown are the departing account's. Before the
+    // resets that write storage: one that fails there ends this list.
+    sync && (() => sync.useSyncStore.setState((state) => ({
+      syncStatus: state.isOnline ? 'synced' : 'offline',
+      lastSyncedAt: null,
+      error: null,
+      pendingQueueCount: 0,
+      failedQueueCount: 0,
+      heldQueueCount: 0,
+      partialLoad: false,
+      partialLoadDomainCount: 0,
+    }))),
     calendar && (() => calendar.useCalendarStore.setState({
       events: [],
       syncStatus: 'synced',
@@ -1327,17 +1339,6 @@ function accountStoreResets(
     labelColor && (() => resetPreference(() => labelColor.useLabelColorStore.setState({ colors: {} }))),
     preferencesSync && (() => preferencesSync.usePreferencesSyncStore.getState().destroy()),
     preferences && (() => { if (reason !== 'elsewhere') preferences.usePreferencesStore.getState().resetSyncedPreferences() }),
-    // The last sync, queue counts and partial load shown are the departing account's.
-    sync && (() => sync.useSyncStore.setState((state) => ({
-      syncStatus: state.isOnline ? 'synced' : 'offline',
-      lastSyncedAt: null,
-      error: null,
-      pendingQueueCount: 0,
-      failedQueueCount: 0,
-      heldQueueCount: 0,
-      partialLoad: false,
-      partialLoadDomainCount: 0,
-    }))),
     // A toast can quote the departing account's note titles or contact names.
     () => clearToasts(),
     // The stores hold no account's names now, so they may be saved and read again. A restore that lacks a

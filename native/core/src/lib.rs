@@ -191,6 +191,14 @@ impl CoreClient {
         self.save(move |account| account.retry_save(&save_id)).await
     }
 
+    /// The changes that got no answer. A sync takes out those it finds on the server. It never sends
+    /// one again: the event may have changed since, so that is for the user to decide. They are
+    /// gone when the app is closed.
+    pub async fn unconfirmed_saves(&self) -> Result<Vec<UnconfirmedSave>> {
+        self.run(|worker| Ok(worker.account.unconfirmed_saves()))
+            .await
+    }
+
     pub async fn sync_status(&self) -> Result<SyncStatus> {
         self.run(|worker| Ok(worker.account.sync.clone())).await
     }

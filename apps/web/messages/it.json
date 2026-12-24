@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "NowFree": {
+    "title": "SilentSuite ora è gratuito",
+    "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",
+    "limits": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note, una raccolta condivisa con te e 25 MB di spazio. Le tue altre raccolte e note rimangono leggibili. Le altre raccolte condivise con te vengono sospese, le tue condivisioni con altri terminano e per collegare app tramite Bridge serve Premium.",
+    "trial": "La tua prova resta attiva fino alla scadenza.",
+    "continue": "Continua con Free",
+    "switching": "Passaggio in corso…",
+    "notNow": "Non ora",
+    "failed": "Non ha funzionato. Riprova.",
+    "close": "Chiudi"
+  },
   "CollectionLoad": {
     "calendar": "Impossibile caricare il calendario",
     "contacts": "Impossibile caricare i contatti",
@@ -22,6 +33,14 @@
   },
   "Signup": {
     "suggestDomain": "Intendevi {domain}?"
+  },
+  "AuthLayout": {
+    "tagline": "Produttività crittografata end-to-end",
+    "encrypted": "Crittografia end-to-end",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "I tuoi dati, sotto il tuo controllo",
+    "lightMode": "Passa al tema chiaro",
+    "darkMode": "Passa al tema scuro"
   },
   "Login": {
     "forgotPassword": "Password dimenticata?",
@@ -99,7 +118,9 @@
     "connectionHelp": "Controlla la connessione e l'indirizzo del server. Se gestisci il server, potrebbe essere necessario consentire l'accesso all'app desktop.",
     "checkAgain": "Controlla di nuovo",
     "finishInBrowser": "Completa nel browser",
-    "logOut": "Esci"
+    "logOut": "Esci",
+    "offline": "Sei ancora connesso. SilentSuite si apre quando torna la connessione.",
+    "logOutOffline": "Uscire? Le modifiche non sincronizzate verranno eliminate."
   },
   "KeptChanges": {
     "title": "Modifiche conservate su questo dispositivo",
@@ -266,6 +287,7 @@
     "formatAnyway": "Formatta comunque",
     "formatAnywayHint": "Questa scheda potrebbe non rispondere mentre la nota viene formattata.",
     "offlineMessage": "Sei offline. Le modifiche a una nota aperta vengono salvate in forma crittografata su questo dispositivo e sincronizzate alla riconnessione, a meno che la nota non sia cambiata altrove o l'editor mostri Non salvata. Le nuove note e gli spostamenti richiedono una connessione, quindi il pulsante Nuova nota e il selettore del blocco appunti sono disattivati.",
+    "offlineMessageTab": "Sei offline. Le modifiche a una nota aperta vengono salvate in forma crittografata su questo dispositivo e sincronizzate alla riconnessione, a meno che la nota non sia cambiata altrove o l'editor mostri Non salvata. Tieni aperta la scheda fino ad allora, altrimenti possono andare perse. Le nuove note e gli spostamenti richiedono una connessione, quindi il pulsante Nuova nota e il selettore del blocco appunti sono disattivati.",
     "storageWarningNotSaved": "Questo browser può eliminare questo testo dopo sette giorni di navigazione senza usare SilentSuite. Il pulsante Salva come copia lo conserva come nuova nota crittografata.",
     "storageWarningOffline": "Questo browser può eliminare le modifiche conservate su questo dispositivo dopo sette giorni di navigazione senza usare SilentSuite.",
     "backToNotes": "Torna alle note",
@@ -299,6 +321,8 @@
     "saveStateSaved": "Salvata",
     "saveStateQueuedOffline": "Salvata su questo dispositivo. In attesa di connessione.",
     "saveStateQueuedOnline": "Salvata su questo dispositivo. In attesa di sincronizzazione.",
+    "saveStateQueuedOfflineTab": "Non ancora sincronizzata. Tieni aperta questa scheda finché non torni online.",
+    "saveStateQueuedOnlineTab": "Non ancora sincronizzata. Tieni aperta questa scheda fino alla sincronizzazione.",
     "saveStateFailed": "Non salvata",
     "closingSave": "Salvataggio delle ultime modifiche a questa nota…",
     "reopeningHeldText": "Ricerca in questo browser di testo non salvato…",
@@ -754,6 +778,8 @@
     "error": "Impossibile salvare le viste del calendario. Riprova."
   },
   "CalendarWorkspace": {
+    "offline": "Sei offline. La maggior parte delle modifiche verrà sincronizzata quando ti riconnetterai.",
+    "offlineNotLoaded": "Sei offline. Il tuo calendario comparirà qui quando tornerai online.",
     "today": "Oggi",
     "previous": "Indietro",
     "next": "Avanti",
@@ -1067,6 +1093,8 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# modifica in attesa di sincronizzazione} other {# modifiche in attesa di sincronizzazione}}",
     "failedChanges": "{count, plural, one {# non riuscita} other {# non riuscite}}",
+    "keptInTabOnly": "tieni aperta questa scheda",
+    "heldKeptInTabOnly": "Queste modifiche possono andare perse se chiudi questa scheda.",
     "retry": "Riprova",
     "discard": "Scarta",
     "dismiss": "Ignora",
@@ -1275,7 +1303,8 @@
     "saveFailed": "Impossibile salvare l’attività. Riprova.",
     "createNotSaved": "Attività non salvata. Riprova.",
     "createUnconfirmed": "Impossibile confermare che questa attività sia stata salvata. Se compare nel tuo elenco dopo la prossima sincronizzazione, non aggiungerla di nuovo.",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai.",
+    "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
+    "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
     "invalidDateFormat": "Usa il formato {dateExample}"
   },
   "TasksLists": {
@@ -1448,7 +1477,7 @@
     "organizationLabel": "Organizzazione:",
     "titleLabel": "Qualifica:",
     "otherFields": "Altri campi",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai."
+    "offline": "Sei offline. Per i nuovi contatti e le modifiche serve una connessione. Preferiti ed eliminazioni si sincronizzano più tardi."
   },
   "ContactsMap": {
     "loadFailed": "Impossibile caricare i dati della mappa. Ricarica la pagina e riprova.",

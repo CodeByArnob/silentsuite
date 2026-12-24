@@ -971,6 +971,14 @@ describe('NotesPage', () => {
     expect(screen.getByRole('button', { name: /Alpha/ })).toBeInTheDocument()
   })
 
+  it('asks Grammarly and browser writing suggestions to stay out of Search notes', () => {
+    loaded([note('a', { title: 'Alpha' })])
+    renderWithIntl(<NotesPage />)
+    const search = screen.getByRole('searchbox', { name: 'Search notes' })
+    expect(search).toHaveAttribute('writingsuggestions', 'false')
+    expect(search).toHaveAttribute('data-gramm', 'false')
+  })
+
   it('finds notes whatever accents or Unicode form the note and the query use', () => {
     const cityComposed = 'citt' + String.fromCharCode(0xe0)
     const cityDecomposed = 'citta' + String.fromCharCode(0x300)
@@ -2269,6 +2277,26 @@ describe('NotesPage', () => {
       })
       afterEach(() => Reflect.deleteProperty(window, 'visualViewport'))
       const count = () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0)
+
+      it.each([[true, 'on', '391px'], [false, undefined, '']])('fits the open note above an iPhone keyboard where it is alone on the screen: %s', (alone, fit, height) => {
+        vi.stubGlobal('GestureEvent', class {})
+        vi.stubGlobal('scrollTo', vi.fn())
+        vi.stubGlobal('matchMedia', (query: string) => ({ matches: alone, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+        viewport.height = 391
+        const root = document.documentElement
+        try {
+          openNote(LONG)
+          expect(root.dataset.noteFit).toBe(fit)
+          expect(root.style.getPropertyValue('--note-fit-height')).toBe(height)
+          const hint = screen.getByText(/^Tab indents/)
+          expect(hint).toHaveClass('[[data-note-fit=on]_&]:!hidden')
+          expect(hint.parentElement).toHaveClass('min-h-[16rem]', '[[data-note-fit=on]_&]:min-h-[6rem]')
+          cleanup()
+          expect(root.dataset.noteFit).toBeUndefined()
+        } finally {
+          vi.unstubAllGlobals()
+        }
+      })
 
       it('stops at the bottom of what can be seen, follows the viewport and lets go on close', () => {
         openNote(LONG)

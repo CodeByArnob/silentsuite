@@ -2,15 +2,27 @@
 
 ## General
 
-New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
-
 ### What is SilentSuite?
 
 SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryption by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ### Is SilentSuite free?
 
-SilentSuite offers a hosted service with paid plans to fund development. Self-hosting is free and includes all features. See [Self-Hosting](/self-hosting/) for details.
+Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
+
+Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
+
+### What does Premium cost?
+
+**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. It adds more collections and notes, encrypted shares with others, External sharing and the [Bridge](./apps/dav-bridge.md) for desktop apps.
+
+Card payments renew each year until you cancel. A year prepaid with Bitcoin, Lightning or Monero does not renew. New accounts can request a full refund within 14 days of their first payment.
+
+Accounts created before the Free plan opened on December 23, 2026 keep their earlier [Terms](https://silentsuite.io/terms), including the 30-day refund, until we email about a change.
+
+### What happens when Premium ends?
+
+New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. You can still export or delete your data.
 
 ### What platforms are supported?
 
@@ -51,11 +63,11 @@ Use the same channel for install and updates:
 
 ### How does the desktop Bridge work?
 
-It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. Install commands are in **Settings → Desktop bridge** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
+It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. The download link is in **Settings → Desktop bridge** in the web app; for installation, see [SilentSuite Bridge](./apps/dav-bridge.md).
 
 ### Will offline edits sync when I reconnect?
 
-It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You cannot create a task offline. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
+It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You cannot create a task offline. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them. On the hosted service with "Keep me signed in on this device" off, closing the tab can lose them too, so the web app asks before you close or reload a tab while changes wait. No question appears in Safari on iPhone and iPad, in a tab you have not clicked or typed in since it loaded, or when the browser crashes or closes the tab itself.
 
 For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 

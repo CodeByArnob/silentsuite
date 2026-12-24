@@ -41,6 +41,11 @@ vi.mock('lucide-react', () => ({
 }))
 
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
+const secureGet = vi.hoisted(() => vi.fn(async (): Promise<string | null> => null))
+vi.mock('@/app/lib/secure-storage', async (original) => ({
+  ...await original<typeof import('@/app/lib/secure-storage')>(), secureGet,
+}))
+vi.mock('@/app/lib/etebase-auth', () => ({ issueBillingLinkProof: vi.fn(async () => 'link-proof') }))
 vi.mock('@/app/lib/date', () => ({
   formatDate: (date: Date) => date.toISOString().slice(0, 10),
 }))
@@ -173,6 +178,49 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       cleanup()
       seedAccount(null)
       useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
+  it.each([[true, 1], [false, 0], ['true', 0], [undefined, 0]])('offers the Free plan in the card only for freeOffer true (%s)', async (freeOffer, shown) => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({ status: 'trialing', trialPath: '7day', renewalDate: null, freeOffer })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByRole('heading', { name: 'Subscription' })).toBeInTheDocument()
+      expect(screen.queryAllByRole('button', { name: 'Continue on Free' })).toHaveLength(shown)
+      expect(screen.queryAllByText(/^Free includes one calendar/)).toHaveLength(shown)
+      expect(screen.queryByRole('button', { name: 'Not now' })).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
+    }
+  })
+
+  it('moves to Free from the card and shows the chooser without a reload', async () => {
+    seedAccount(ACCOUNT_A)
+    secureGet.mockResolvedValue('saved-session')
+    let moved = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === 'https://billing.test/subscription/continue-free') {
+        moved = true
+        return { ok: true, status: 200, json: async () => ({ hostedPlan: 'free' }) }
+      }
+      if (url === 'https://billing.test/subscription') {
+        return { ok: true, status: 200, json: async () => ({
+          ...baseSubscription, status: 'trialing', trialPath: '7day', renewalDate: null,
+          ...(moved ? { hostedPlan: 'free' } : { freeOffer: true }),
+        }) }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }))
+    try {
+      render(<SubscriptionPage />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue on Free' }))
+      expect(await screen.findByRole('button', { name: 'Check storage and collections' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Continue on Free' })).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
     }
   })
 
@@ -1070,6 +1118,46 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await settle()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(calls.gets).toBe(2)
+  })
+
+  it('waits for Billing to record the cancellation before it closes the dialog', async () => {
+    vi.useFakeTimers()
+    const calls = routeBilling([() => json(baseSubscription), () => json(baseSubscription), () => json(cancelScheduled)], () => json({}))
+    render(<SubscriptionPage />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /cancel subscription/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+    await settle()
+    // The first read still names a renewal, so the dialog stays busy.
+    expect(calls.gets).toBe(2)
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: /cancelling/i })).toBeDisabled()
+    await settle(1000)
+    expect(calls.gets).toBe(3)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText(/will be cancelled at the end of the current period/i)).toBeInTheDocument()
+  })
+
+  it('stops waiting when Billing never records the cancellation', async () => {
+    vi.useFakeTimers()
+    const calls = routeBilling([() => json(baseSubscription)], () => json({}))
+    render(<SubscriptionPage />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /cancel subscription/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+    await settle()
+    for (const delayMs of [1000, 2000, 4000]) await settle(delayMs)
+    expect(calls.gets).toBe(5)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['premium', /your account returns to Free/i],
+    [undefined, /your account becomes read-only/i],
+  ])('says what follows the paid period for hostedPlan %s', async (hostedPlan, text) => {
+    routeBilling([() => json({ ...baseSubscription, hostedPlan })])
+    render(<SubscriptionPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /cancel subscription/i }))
+    expect(within(await screen.findByRole('dialog')).getAllByText(text).length).toBeGreaterThan(0)
   })
 
   it.each(['fetch', 'JSON'])('does not publish a cancellation failure after account takeover during %s', async (stage) => {

@@ -34,9 +34,9 @@ import {
 } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { highlightSelectionMatches, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
-import { keyboardOpen, visibleTop } from './visible-area'
+import { keyboardOpen, noteFitsAboveKeyboard, onNoteFit, visibleTop } from './visible-area'
 
 interface MarkdownEditorProps {
   value: string
@@ -154,6 +154,20 @@ const editorTheme = EditorView.theme({
   '@media not all and (min-width: 768px)': {
     '.cm-content': { paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom))' },
   },
+  // Fitted above an iPhone's keyboard (visible-area.ts), the nav is behind the keyboard and the box is a
+  // few lines tall, so that room goes. Outside the at-rule, which takes no & (see above); the attribute
+  // makes it more specific than the rule there.
+  '[data-note-fit=on] & .cm-content': { paddingBottom: '0.75rem' },
+})
+
+/** Asks Grammarly and the browser's spelling and writing suggestions to stay out of Find and Replace, which CodeMirror builds. */
+const quietFindFields = EditorView.updateListener.of((update) => {
+  if (searchPanelOpen(update.startState) || !searchPanelOpen(update.state)) return
+  for (const field of update.view.dom.querySelectorAll('.cm-search input.cm-textfield')) {
+    field.setAttribute('spellcheck', 'false')
+    field.setAttribute('writingsuggestions', 'false')
+    field.setAttribute('data-gramm', 'false')
+  }
 })
 
 /** Reads how far the caret reaches under the app's bottom nav, and scrolls by that much. */
@@ -254,8 +268,13 @@ const caretAboveNav = EditorView.scrollHandler.of((view) => {
  * keyboard for several lines. Scrolling an element into view is what pans the visual viewport; a
  * scroll of the window does not. Nothing happens without a keyboard, while zoomed, or with the
  * caret already in view.
+ * Where the note is fitted above the keyboard (an iPhone, see visible-area.ts) the page must stay
+ * where it is: the text scrolls inside its box, and only to a caret that was in it until the box
+ * became shorter (by shorterBy px, Infinity when the note has just been fitted). In any other case the
+ * person has scrolled away from the caret, and the text must not jump back to it; CodeMirror itself
+ * follows the caret while typing.
  */
-export function revealCaretAboveKeyboard(view: EditorView) {
+export function revealCaretAboveKeyboard(view: EditorView, shorterBy = 0) {
   const viewport = window.visualViewport
   if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
   if (!keyboardOpen(viewport)) return
@@ -263,6 +282,14 @@ export function revealCaretAboveKeyboard(view: EditorView) {
   const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
   // A selector list returns the first match in document order, which can be a secondary cursor.
   const cursor = view.dom.querySelector<HTMLElement>('.cm-cursor-primary') ?? view.dom.querySelector<HTMLElement>('.cm-cursor')
+  if (noteFitsAboveKeyboard(viewport)) {
+    if (shorterBy <= 0) return
+    const box = view.scrollDOM.getBoundingClientRect()
+    const inBox = (bottom: number) => !!caret && caret.top >= box.top && caret.bottom <= bottom
+    const wasInBox = shorterBy === Infinity || inBox(box.bottom + shorterBy)
+    if (wasInBox && !inBox(box.bottom)) view.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'nearest', yMargin: 8 }) })
+    return
+  }
   if (!caret || !cursor) return
   // The pinned bar covers the top of what can be seen; Back and the title must not hide the caret.
   const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
@@ -281,11 +308,17 @@ export function revealCaretAboveKeyboard(view: EditorView) {
 
 const caretAboveKeyboard = ViewPlugin.fromClass(class {
   private frame = 0
+  private shorterBy = 0
   private readonly onViewportResize = () => this.schedule()
+  private readonly stopNoteFit: () => void
 
   constructor(private readonly view: EditorView) {
     // The keyboard opening resizes the visual viewport with the caret already placed.
     window.visualViewport?.addEventListener('resize', this.onViewportResize)
+    this.stopNoteFit = onNoteFit((shorterBy) => {
+      this.shorterBy += shorterBy
+      this.schedule()
+    })
   }
 
   update(update: ViewUpdate) {
@@ -295,12 +328,17 @@ const caretAboveKeyboard = ViewPlugin.fromClass(class {
   private schedule() {
     cancelAnimationFrame(this.frame)
     // After CodeMirror has measured and moved its cursor layer in this frame.
-    this.frame = requestAnimationFrame(() => revealCaretAboveKeyboard(this.view))
+    this.frame = requestAnimationFrame(() => {
+      const { shorterBy } = this
+      this.shorterBy = 0
+      revealCaretAboveKeyboard(this.view, shorterBy)
+    })
   }
 
   destroy() {
     cancelAnimationFrame(this.frame)
     window.visualViewport?.removeEventListener('resize', this.onViewportResize)
+    this.stopNoteFit()
   }
 })
 
@@ -791,6 +829,24 @@ const capsLockShift = Prec.high(
   }),
 )
 
+/**
+ * Chromium and WebKit keep one undo history for the whole page. When its
+ * newest step is an edit of the text, Ctrl+Z pressed in another field, such as
+ * the title, reaches the editor as a beforeinput event, and the history would
+ * undo the text there. This takes that event, so undo and redo change the
+ * text only while the text has the focus. Prec.high keeps it ahead of the
+ * history's own handler, also once the history is taken out and put back.
+ */
+const historyOnlyWithFocus = Prec.high(
+  EditorView.domEventHandlers({
+    beforeinput(event, view) {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+      // Not view.hasFocus, which is also false while the window does not have the focus.
+      return view.root.activeElement !== view.contentDOM
+    },
+  }),
+)
+
 /** Whether a paste or a drop carries what CodeMirror inserts as text: plain text, or else a list of links. */
 function carriesText(data: DataTransfer): boolean {
   return data.getData('text/plain') !== '' || data.getData('text/uri-list') !== ''
@@ -1050,7 +1106,8 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
  * Plain-text Markdown editor built on CodeMirror 6: syntax highlighting, list
  * and quote continuation on Enter, Tab/Shift-Tab indentation, undo history
  * (redo on Mod-Shift-z everywhere and Ctrl-y outside macOS; it starts afresh
- * when a new value comes from outside), find and replace
+ * when a new value comes from outside, and changes the text only while the text
+ * has the focus), find and replace
  * (Mod-f), Mod-b and Mod-i to turn bold and italic markup on or off, and
  * Mod-k for link markup.
  * Keyboard focus can still leave the editor through CodeMirror's tab-focus
@@ -1111,9 +1168,13 @@ export function MarkdownEditor({
           // Draw the caret and selection here rather than with the browser's own
           // caret, which sits above the placeholder text on an empty note.
           drawSelection(),
+          // Asks Grammarly to stay out of the note text.
+          EditorView.contentAttributes.of({ 'data-gramm': 'false', 'data-gramm_editor': 'false', 'data-enable-grammarly': 'false' }),
           search({ top: true }),
+          quietFindFields,
           highlightSelectionMatches(),
           capsLockShift,
+          historyOnlyWithFocus,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),
           keymap.of([...notesKeymap, ...baseKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           EditorView.lineWrapping,

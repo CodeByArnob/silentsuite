@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "NowFree": {
+    "title": "SilentSuite is now free",
+    "keep": "Keep using SilentSuite on the Free plan. No card and no time limit.",
+    "limits": "Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, one collection shared with you and 25 MB of storage. Your extra collections and notes stay readable. Other collections shared with you pause, shares you gave to others stop, and connecting apps through Bridge needs Premium.",
+    "trial": "Your trial stays active until it ends.",
+    "continue": "Continue on Free",
+    "switching": "Switching…",
+    "notNow": "Not now",
+    "failed": "That didn't work. Please try again.",
+    "close": "Close"
+  },
   "CollectionLoad": {
     "calendar": "Couldn't load your calendar",
     "contacts": "Couldn't load your contacts",
@@ -22,6 +33,14 @@
   },
   "Signup": {
     "suggestDomain": "Did you mean {domain}?"
+  },
+  "AuthLayout": {
+    "tagline": "End-to-End Encrypted Productivity",
+    "encrypted": "End-to-end encrypted",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "Your Data, Your Control",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode"
   },
   "Login": {
     "forgotPassword": "Forgot password?",
@@ -99,7 +118,9 @@
     "connectionHelp": "Check your connection and server address. If you run your own server, it may need to allow the desktop app.",
     "checkAgain": "Check again",
     "finishInBrowser": "Finish in browser",
-    "logOut": "Log out"
+    "logOut": "Log out",
+    "offline": "You're still signed in. SilentSuite opens when the connection returns.",
+    "logOutOffline": "Log out? Changes that haven't synced will be deleted."
   },
   "KeptChanges": {
     "title": "Changes kept on this device",
@@ -266,6 +287,7 @@
     "formatAnyway": "Format anyway",
     "formatAnywayHint": "This tab may stop responding while the note is formatted.",
     "offlineMessage": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. New notes and moves need a connection, so New note and the notebook picker are turned off.",
+    "offlineMessageTab": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. Keep the tab open until then: they can be lost if you close it. New notes and moves need a connection, so New note and the notebook picker are turned off.",
     "storageWarningNotSaved": "This browser can delete this text after seven days of browsing without using SilentSuite. Save as a copy keeps it as a new, encrypted note.",
     "storageWarningOffline": "This browser can delete edits kept on this device after seven days of browsing without using SilentSuite.",
     "backToNotes": "Back to notes",
@@ -299,6 +321,8 @@
     "saveStateSaved": "Saved",
     "saveStateQueuedOffline": "Saved on this device. Waiting for a connection.",
     "saveStateQueuedOnline": "Saved on this device. Waiting to sync.",
+    "saveStateQueuedOfflineTab": "Not synced yet. Keep this tab open until you are back online.",
+    "saveStateQueuedOnlineTab": "Not synced yet. Keep this tab open until this syncs.",
     "saveStateFailed": "Not saved",
     "closingSave": "Saving your last changes to this note…",
     "reopeningHeldText": "Checking this browser for text that was not saved…",
@@ -754,6 +778,8 @@
     "error": "Could not save your calendar views. Try again."
   },
   "CalendarWorkspace": {
+    "offline": "You are offline. Most changes sync when you reconnect.",
+    "offlineNotLoaded": "You're offline. Your calendar will show here when you're back online.",
     "today": "Today",
     "previous": "Previous",
     "next": "Next",
@@ -1067,6 +1093,8 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# change waiting to sync} other {# changes waiting to sync}}",
     "failedChanges": "{count} failed",
+    "keptInTabOnly": "keep this tab open",
+    "heldKeptInTabOnly": "These changes can be lost if you close this tab.",
     "retry": "Retry",
     "discard": "Discard",
     "dismiss": "Dismiss",
@@ -1275,7 +1303,8 @@
     "saveFailed": "Failed to save task. Please try again.",
     "createNotSaved": "Task not saved. Please try again.",
     "createUnconfirmed": "Couldn't confirm this task was saved. If it appears in your list after the next sync, don't add it again.",
-    "offline": "You are offline. Changes will sync when reconnected.",
+    "offline": "You are offline. New tasks and edits need a connection.",
+    "offlineWithCopy": "You are offline. New tasks need a connection.",
     "invalidDateFormat": "Use {dateExample} format"
   },
   "TasksLists": {
@@ -1448,7 +1477,7 @@
     "organizationLabel": "Organization:",
     "titleLabel": "Title:",
     "otherFields": "Other fields",
-    "offline": "You are offline. Changes will sync when reconnected."
+    "offline": "You are offline. New contacts and edits need a connection. Favorites and deletions sync later."
   },
   "ContactsMap": {
     "loadFailed": "Could not load the map data. Reload the page and try again.",

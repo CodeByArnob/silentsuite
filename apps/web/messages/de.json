@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Das Schließen konnte nicht synchronisiert werden. Auf einem anderen Gerät siehst du diese Hinweise möglicherweise erneut."
   },
+  "NowFree": {
+    "title": "SilentSuite ist jetzt kostenlos",
+    "keep": "Nutze SilentSuite im Free-Plan weiter. Ohne Karte und ohne Zeitlimit.",
+    "limits": "Free umfasst einen Kalender, eine Aufgabenliste, ein Adressbuch, ein Notizbuch mit bis zu 10 Notizen, eine für dich freigegebene Sammlung und 25 MB Speicher. Deine weiteren Sammlungen und Notizen bleiben lesbar. Andere für dich freigegebene Sammlungen pausieren, deine Freigaben für andere enden, und für Apps über Bridge brauchst du Premium.",
+    "trial": "Dein Testzeitraum läuft bis zu seinem Ende weiter.",
+    "continue": "Mit Free weitermachen",
+    "switching": "Wird umgestellt…",
+    "notNow": "Nicht jetzt",
+    "failed": "Das hat nicht geklappt. Bitte versuche es erneut.",
+    "close": "Schließen"
+  },
   "CollectionLoad": {
     "calendar": "Dein Kalender konnte nicht geladen werden",
     "contacts": "Deine Kontakte konnten nicht geladen werden",
@@ -22,6 +33,14 @@
   },
   "Signup": {
     "suggestDomain": "Meintest du {domain}?"
+  },
+  "AuthLayout": {
+    "tagline": "Ende-zu-Ende-verschlüsselte Produktivität",
+    "encrypted": "Ende-zu-Ende-verschlüsselt",
+    "zeroKnowledge": "Zero-Knowledge",
+    "control": "Deine Daten, deine Kontrolle",
+    "lightMode": "Zum hellen Design wechseln",
+    "darkMode": "Zum dunklen Design wechseln"
   },
   "Login": {
     "forgotPassword": "Passwort vergessen?",
@@ -99,7 +118,9 @@
     "connectionHelp": "Prüfe deine Verbindung und die Serveradresse. Wenn du einen eigenen Server betreibst, musst du dort möglicherweise den Zugriff für die Desktop-App erlauben.",
     "checkAgain": "Erneut prüfen",
     "finishInBrowser": "Im Browser abschließen",
-    "logOut": "Abmelden"
+    "logOut": "Abmelden",
+    "offline": "Du bist weiterhin angemeldet. SilentSuite öffnet sich, sobald die Verbindung wieder da ist.",
+    "logOutOffline": "Abmelden? Nicht synchronisierte Änderungen werden gelöscht."
   },
   "KeptChanges": {
     "title": "Änderungen auf diesem Gerät aufbewahrt",
@@ -266,6 +287,7 @@
     "formatAnyway": "Trotzdem formatieren",
     "formatAnywayHint": "Dieser Tab reagiert möglicherweise nicht mehr, während die Notiz formatiert wird.",
     "offlineMessage": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
+    "offlineMessageTab": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Lass den Tab bis dahin offen, sonst können sie verloren gehen. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
     "storageWarningNotSaved": "Dieser Browser kann diesen Text löschen, wenn du an sieben Tagen surfst, ohne SilentSuite zu verwenden. Mit „Als Kopie speichern“ behältst du ihn als neue, verschlüsselte Notiz.",
     "storageWarningOffline": "Dieser Browser kann Änderungen, die auf diesem Gerät gespeichert sind, löschen, wenn du an sieben Tagen surfst, ohne SilentSuite zu verwenden.",
     "backToNotes": "Zurück zu den Notizen",
@@ -299,6 +321,8 @@
     "saveStateSaved": "Gespeichert",
     "saveStateQueuedOffline": "Auf diesem Gerät gespeichert. Wartet auf eine Verbindung.",
     "saveStateQueuedOnline": "Auf diesem Gerät gespeichert. Wartet auf Synchronisierung.",
+    "saveStateQueuedOfflineTab": "Noch nicht synchronisiert. Lass diesen Tab offen, bis du wieder online bist.",
+    "saveStateQueuedOnlineTab": "Noch nicht synchronisiert. Lass diesen Tab offen, bis die Notiz synchronisiert ist.",
     "saveStateFailed": "Nicht gespeichert",
     "closingSave": "Deine letzten Änderungen an dieser Notiz werden gespeichert…",
     "reopeningHeldText": "Dieser Browser wird auf nicht gespeicherten Text geprüft…",
@@ -754,6 +778,8 @@
     "error": "Die Kalenderansichten konnten nicht gespeichert werden. Versuche es erneut."
   },
   "CalendarWorkspace": {
+    "offline": "Du bist offline. Die meisten Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
+    "offlineNotLoaded": "Du bist offline. Dein Kalender erscheint hier, sobald du wieder online bist.",
     "today": "Heute",
     "previous": "Zurück",
     "next": "Weiter",
@@ -1067,6 +1093,8 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# Änderung wartet auf Synchronisierung} other {# Änderungen warten auf Synchronisierung}}",
     "failedChanges": "{count} fehlgeschlagen",
+    "keptInTabOnly": "lass diesen Tab offen",
+    "heldKeptInTabOnly": "Diese Änderungen können verloren gehen, wenn du diesen Tab schließt.",
     "retry": "Erneut versuchen",
     "discard": "Verwerfen",
     "dismiss": "Ausblenden",
@@ -1275,7 +1303,8 @@
     "saveFailed": "Die Aufgabe konnte nicht gespeichert werden. Bitte versuche es erneut.",
     "createNotSaved": "Aufgabe nicht gespeichert. Bitte versuche es erneut.",
     "createUnconfirmed": "Es konnte nicht bestätigt werden, dass diese Aufgabe gespeichert wurde. Wenn sie nach der nächsten Synchronisierung in deiner Liste erscheint, füge sie nicht noch einmal hinzu.",
-    "offline": "Du bist offline. Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
+    "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
+    "offlineWithCopy": "Du bist offline. Neue Aufgaben brauchen eine Verbindung.",
     "invalidDateFormat": "Verwende das Format {dateExample}"
   },
   "TasksLists": {
@@ -1448,7 +1477,7 @@
     "organizationLabel": "Organisation:",
     "titleLabel": "Position:",
     "otherFields": "Weitere Felder",
-    "offline": "Du bist offline. Änderungen werden synchronisiert, sobald du wieder verbunden bist."
+    "offline": "Du bist offline. Neue Kontakte und Änderungen brauchen eine Verbindung. Favoriten und Löschungen werden später synchronisiert."
   },
   "ContactsMap": {
     "loadFailed": "Die Kartendaten konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.",

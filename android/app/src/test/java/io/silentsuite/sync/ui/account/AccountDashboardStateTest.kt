@@ -223,6 +223,20 @@ class AccountDashboardStateTest {
         })
     }
 
+    @Test fun `headline explains the missing task app only while no other issue takes its detail line`() {
+        val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
+        val offline = AccountDashboardModel(AccountDashboardState.TRANSIENT,
+            failure = SyncStatusStore.FailureCategory.NETWORK)
+        val noTaskApp = AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.PROVIDER)
+        fun headline(vararg services: AccountDashboardModel) =
+            presentAccountDashboard(aggregateAccountDashboard(services.toList()), null)
+
+        assertTrue(headline(success, success, noTaskApp).explainsTaskApp)
+        assertEquals(AccountDashboardLabel.TASK_APP_NEEDED, headline(offline, success, noTaskApp).label)
+        assertFalse(headline(offline, success, noTaskApp).explainsTaskApp)
+        assertFalse(headline(success, success, success).explainsTaskApp)
+    }
+
     @Test fun `restored aggregate safety never reports success for incomplete service sets`() {
         val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
         assertEquals(AccountDashboardState.NEVER_SYNCED,

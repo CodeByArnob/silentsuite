@@ -57,7 +57,10 @@ data class AccountDashboardPresentation(
     val lastMeaningfulAt: Long?,
     val accessibilityKey: String,
     val secondaryIssues: List<DashboardSecondaryIssue> = emptyList(),
-)
+) {
+    /** False when another service's issue takes the detail line that would name the task apps. */
+    val explainsTaskApp get() = label == AccountDashboardLabel.TASK_APP_NEEDED && secondaryIssues.isEmpty()
+}
 data class AccountDashboardResult(val timestamp: Long, val success: Boolean)
 
 /** Pure lifecycle precedence. Expiry is a store command, never a render side effect. */

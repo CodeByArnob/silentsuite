@@ -1273,9 +1273,11 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         val reminderShown = taskReminder && !reminderHidden
         findViewById<View>(R.id.dashboard_task_reminder_dismiss).visibility =
             if (reminderShown) View.VISIBLE else View.GONE
-        // The headline carries the explanation while it shows the reminder, so the Tasks row keeps
-        // only its status instead of repeating the same sentence.
-        findViewById<View>(R.id.taskdav_status_detail).visibility = if (reminderShown) View.GONE else View.VISIBLE
+        val latest = latestMeaningfulResult(headlineServices.map { it.status })
+        val overall = presentAccountDashboard(aggregate, latest?.timestamp)
+        // While the headline carries the explanation, the Tasks row keeps only its status instead of
+        // repeating the same sentence.
+        findViewById<View>(R.id.taskdav_status_detail).visibility = if (overall.explainsTaskApp) View.GONE else View.VISIBLE
         // An all-success headline would imply Tasks sync too, so the headline is omitted instead.
         if (headlineServices.size < services.size && aggregate.state == AccountDashboardState.SUCCESS) {
             row.visibility = View.GONE
@@ -1284,8 +1286,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
         row.visibility = View.VISIBLE
 
-        val latest = latestMeaningfulResult(headlineServices.map { it.status })
-        val overall = presentAccountDashboard(aggregate, latest?.timestamp)
         val statusText = dashboardStatusText(overall)
         val detailText = overall.secondaryIssues.firstOrNull()?.let { issue ->
             val service = headlineServices[issue.serviceIndex]

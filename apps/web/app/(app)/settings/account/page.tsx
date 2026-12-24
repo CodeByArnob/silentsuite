@@ -88,7 +88,7 @@ export default function AccountPage() {
     return normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? ETEBASE_SERVER_URL)
   }, [ownServer])
 
-  const email = account?.email ?? user?.email ?? '—'
+  const email = (account?.email ?? user?.email) || '—'
   const createdAt = account?.createdAt
     ? (() => {
         const d = new Date(account.createdAt)

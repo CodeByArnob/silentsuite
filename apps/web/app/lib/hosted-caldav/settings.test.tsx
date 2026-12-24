@@ -188,11 +188,13 @@ it('never offers credential entry over an insecure transport', () => {
 })
 
 it.each([
-  [404, false, false], [404, true, true], [200, false, true], [500, false, true],
+  [404, false, false], [404, true, true], [200, false, true], [0, false, false],
 ])('on the user\u2019s own server answering %s with the switch on = %s, shows it: %s', async (status, on, shown) => {
   useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
   if (on) localStorage.setItem('silentsuite-connected-caldav-v1:owner', 'on')
-  send.mockResolvedValue(status === 200 ? Response.json({ enabled: true, sources: [] }) : new Response(null, { status }))
+  // Without the feature, the hosted app sees no 404 but a failed cross-origin request (0).
+  if (!status) send.mockRejectedValue(new TypeError('Failed to fetch'))
+  else send.mockResolvedValue(status === 200 ? Response.json({ enabled: true, sources: [] }) : new Response(null, { status }))
   try {
     render(<ConnectedCalendarsSetting />)
     await waitFor(() => expect(send).toHaveBeenCalledOnce())

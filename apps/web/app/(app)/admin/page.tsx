@@ -55,7 +55,6 @@ function SelfHostedAdmin() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-lg font-semibold text-[rgb(var(--foreground))]">Self-Hosted Admin</h1>
-        <p className="mt-1 text-sm text-[rgb(var(--muted))]">The check below only confirms that the server responds.</p>
       </div>
 
       <div className="flex flex-col gap-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:flex-row sm:items-center sm:justify-between">

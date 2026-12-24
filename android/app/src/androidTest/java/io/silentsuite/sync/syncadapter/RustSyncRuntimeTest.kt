@@ -433,7 +433,7 @@ class RustSyncRuntimeTest {
             // As a real sync does first, so the run knows the calendar's newest token.
             refreshCollections()
             before()
-            val finished = if (rust) RustSync.finished else 0
+            val runs = RustSync.runs
             remoteSyncOverride = if (rust) RustSync::run else null
             val started = SystemClock.elapsedRealtime()
             val outcome = try {
@@ -443,11 +443,10 @@ class RustSyncRuntimeTest {
                 remoteSyncOverride = null
             }
             lastMs = SystemClock.elapsedRealtime() - started
-            if (rust && outcome == SyncManager.ProviderOutcome.SUCCESS)
-                assertEquals("Rust ran the sync", finished + 1, RustSync.finished)
+            assertEquals("Rust ran exactly its own side's sync", if (rust) runs + 1 else runs, RustSync.runs)
             return synchronized(cache) {
                 State(outcome, rows(calendar), cache.failedItems(remote.uid),
-                    cache.itemList(items, remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
+                    cache.itemList(items(remote), remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
                     cache.collectionLoadStoken(remote.uid), calendar.timeZoneRereadDone())
             }
         }

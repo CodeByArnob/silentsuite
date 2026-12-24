@@ -20,8 +20,8 @@ internal object RustSync {
         System.loadLibrary("silentsuite_sync_jni")
     }
 
-    /** Runs that reached an outcome, so a test can prove that Rust ran. */
-    @Volatile var finished = 0
+    /** Runs that Rust drove, failed ones included, so a test can prove that Rust ran. */
+    @Volatile var runs = 0
         private set
 
     private external fun start(writable: Boolean, shared: Long, remote: Long, rebuild: Boolean): Long
@@ -59,6 +59,7 @@ internal object RustSync {
         val replaying = sync.rebuild || sync.failed.isNotEmpty()
         val handle = start(!sync.discardsChanges, number(sync.sharedToken), number(sync.remoteToken), sync.rebuild)
         check(handle != 0L)
+        runs++
         fun offer(found: List<LocalEvent>) = found.forEach {
             rows += it
             row(handle, rows.size.toLong(), number(it.fileName), false)
@@ -100,15 +101,12 @@ internal object RustSync {
                     8 -> sync.postProcess()
                     9 -> sync.complete(optional(argument))
                     10 -> sync.markFailed(name(argument), false)
-                    11 -> {
-                        finished++
-                        return when ((argument and 7).toInt()) {
-                            0, 1 -> 0
-                            2 -> throw PagedListingStalledException("The Rust item listing stalled")
-                            3 -> (argument shr 3).toInt()
-                            4 -> throw CalendarStorageException("The server copy of a read-only event is unavailable")
-                            else -> error("Unknown Rust outcome")
-                        }
+                    11 -> return when ((argument and 7).toInt()) {
+                        0, 1 -> 0
+                        2 -> throw PagedListingStalledException("The Rust item listing stalled")
+                        3 -> (argument shr 3).toInt()
+                        4 -> throw CalendarStorageException("The server copy of a read-only event is unavailable")
+                        else -> error("Unknown Rust outcome")
                     }
 
                     12 -> {

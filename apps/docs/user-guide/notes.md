@@ -199,13 +199,13 @@ When the session ends for another reason, that text is not kept: the sign-in pag
 A second tab of the same account that is still signed in after another tab ended the session still stores its note text, as any signed-in tab does.
 
 - If that end deleted the key the text is encrypted with, the second tab stores its own copy of that key again.
-  - If you close the second tab before its own session ends, the sign-in page counts that text beside the kept changes, and says that it is encrypted with a key this browser keeps, not with your account's key. **Delete now** deletes it with them, as does another account opening in this browser, and it is deleted 30 days after it was first stored, as described below.
+  - Once you close the second tab, or it notices that the session ended and signs out, the sign-in page counts that text beside the kept changes, and says that it is encrypted with a key this browser keeps, not with your account's key. **Delete now** deletes it with them, as does another account opening in this browser, and it is deleted 30 days after it was first stored, as described below.
   - If this site's data was cleared before the second tab stored that text, the sign-in page does not count it, and neither **Delete now** nor the 30 days delete it ([Encryption Explained](./encryption-explained.md) says what does). Close every SilentSuite tab before you clear the site's data.
   - Until then, anyone who can use this browser profile, or who has a copy of its files, can read that text.
   - The key, and the copy of the account's data the second tab stored with it, stay after that text is deleted, as for any tab signed in here: signing in again as the same account uses them, and another account's sign-in or **Log out** deletes them.
 - That end also recorded that the session ended, so this browser stores no other change for the account until you sign in again. That record stays while such text is left.
-- When the second tab's own session ends, its text is kept with the rest. If the browser cannot store the text, the second tab does as described above.
-  - If that end signs out in that tab only, because it cannot confirm that this browser's saved session and local data are still that tab's account's, the key and the copy of the account's data stay. This browser can then still read that copy until another account opens in this browser or you log out; signing in again as the same account uses them.
+- When the second tab notices that the session ended, it signs out in that tab only. It stores its note text as described here and deletes nothing but its own saved session, because you may already have signed in again in another tab. If the browser cannot store the text, the sign-in page says so.
+- If a server refuses the second tab's own session first, its text is kept with the rest. If the browser cannot store the text, the second tab does as described above.
 - If that end had already kept earlier text of the same note, both texts come back when you sign in again, each listed at the top of the page.
 - An end that could not record that the session ended, because it could not hold the queue (in a browser without Web Locks, for example), still deletes the key. The second tab then cannot store that text, and does as described above when the browser cannot store it.
 

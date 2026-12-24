@@ -2,11 +2,11 @@
 
 //! JNI adapter for `Listing::action`. It passes integers only: the caller has
 //! already compared UIDs and revisions, so none of them cross the boundary.
-//! The constants mirror RustSyncPolicy.java. `listing` hosts a whole remote listing.
+//! The constants mirror RustSyncPolicy.java. `host` runs a whole calendar sync.
 
 #![deny(unsafe_code)]
 
-mod listing;
+mod host;
 
 use silentsuite_sync_core::{Action, Collection, Item, Listing, Local};
 use std::collections::HashSet;
@@ -48,36 +48,36 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSyncPolicy_actio
     catch_unwind(|| action_code(collection, flags)).unwrap_or(INTERNAL_ERROR)
 }
 
-/// `RustListing.start(int, long, long, boolean)`. Cursor 0 means none.
+/// `RustSync.start(boolean, long, long, boolean)`. Cursor 0 means none.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
-pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_start(
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_start(
     _env: *mut c_void,
     _this: *mut c_void,
-    collection: i32,
+    writable: u8,
     shared: i64,
     remote: i64,
     rebuild: u8,
 ) -> i64 {
-    catch_unwind(|| listing::start(collection, shared, remote, rebuild != 0)).unwrap_or(0)
+    catch_unwind(|| host::start(writable != 0, shared, remote, rebuild != 0)).unwrap_or(0)
 }
 
-/// `RustListing.block(long, long)`
+/// `RustSync.block(long, long)`
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
-pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_block(
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_block(
     _env: *mut c_void,
     _this: *mut c_void,
     handle: i64,
     uid: i64,
 ) {
-    let _ = catch_unwind(|| listing::block(handle, uid));
+    let _ = catch_unwind(|| host::block(handle, uid));
 }
 
-/// `RustListing.row(long, long, long, boolean)`
+/// `RustSync.row(long, long, long, boolean)`
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
-pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_row(
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
     _env: *mut c_void,
     _this: *mut c_void,
     handle: i64,
@@ -85,30 +85,30 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_row(
     etag: i64,
     deleted: u8,
 ) {
-    let _ = catch_unwind(|| listing::row(handle, uid, etag, deleted != 0));
+    let _ = catch_unwind(|| host::row(handle, uid, etag, deleted != 0));
 }
 
-/// `RustListing.next(long, long)`. Blocks until the runner needs the caller again.
+/// `RustSync.next(long, long)`. Blocks until the runner needs the caller again.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
-pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_next(
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_next(
     _env: *mut c_void,
     _this: *mut c_void,
     handle: i64,
     answer: i64,
 ) -> i64 {
-    catch_unwind(|| listing::next(handle, answer)).unwrap_or(-1)
+    catch_unwind(|| host::next(handle, answer)).unwrap_or(-1)
 }
 
-/// `RustListing.close(long)`
+/// `RustSync.close(long)`
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
-pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustListing_close(
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_close(
     _env: *mut c_void,
     _this: *mut c_void,
     handle: i64,
 ) {
-    let _ = catch_unwind(|| listing::close(handle));
+    let _ = catch_unwind(|| host::close(handle));
 }
 
 fn action_code(collection: i32, flags: i32) -> i32 {

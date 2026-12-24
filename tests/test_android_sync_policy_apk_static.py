@@ -49,9 +49,9 @@ def test_only_the_instrumentation_tests_load_the_rust_sync_core():
     # The seam is empty unless a test fills it.
     assignments = [line.strip() for path in (app / "main").rglob("*.kt")
                    for line in path.read_text(encoding="utf-8").splitlines()
-                   if "remoteListingOverride" in line and "=" in line]
+                   if "remoteSyncOverride" in line and "=" in line]
     assert assignments == [
-        "@Volatile internal var remoteListingOverride: ((SyncManager<*>.RemoteListing) -> Int)? = null"
+        "@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null"
     ]
 
 

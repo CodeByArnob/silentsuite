@@ -98,10 +98,10 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
 }
 
 /**
- * Test seam: lists the server's changes in place of [SyncManager.performSync]'s own loop, after its uploads,
- * and returns how many items still need a retry. The app never sets it.
+ * Test seam: uploads or discards the local changes and lists the server's in place of
+ * [SyncManager.performSync]'s own loops, and returns how many items still need a retry. The app never sets it.
  */
-@Volatile internal var remoteListingOverride: ((SyncManager<*>.RemoteListing) -> Int)? = null
+@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null
 
 abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
@@ -225,6 +225,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rebuild = replayFromStart(sharedToken)
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
+            remoteSyncOverride?.let { sync ->
+                val retry = sync(RemoteSync(sharedToken, rebuild))
+                return if (retry > 0) failUnresolved(retry) else finished()
+            }
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
@@ -252,11 +256,6 @@ constructor(protected val context: Context, protected val account: Account, prot
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
             uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
-
-            remoteListingOverride?.let { list ->
-                val retry = list(RemoteListing(sharedToken, rebuild))
-                return if (retry > 0) failUnresolved(retry) else finished()
-            }
 
             val paging = PagedListingGuard("item", stoken, PagedListingGuard.MAX_ITEM_PAGES)
             do {
@@ -396,9 +395,15 @@ constructor(protected val context: Context, protected val account: Account, prot
         return ProviderOutcome.SUCCESS
     }
 
-    /** What [performSync]'s listing reads and writes, for [remoteListingOverride]. It keeps no state of its own. */
-    internal inner class RemoteListing(val sharedToken: String?, val rebuild: Boolean) {
-        val type get() = serviceType
+    /** What [performSync]'s loops read and write, for [remoteSyncOverride]. It keeps no state of its own. */
+    internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
+        val manager get() = this@SyncManager
+        val local get() = localCollection!!
+        val items get() = itemMgr
+        val cache get() = etebaseLocalCache
+        val collection get() = cachedCollection.col.uid
+        val stats get() = syncResult.stats
+        val discardsChanges get() = discardsLocalChanges()
         val remoteToken get() = remoteCTag
         val failed get() = blocked
 
@@ -409,7 +414,6 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
-        fun isUploadEcho(item: Item) = uploads.keepPending(item.uid, item.etag)
         fun hasPendingChange(item: Item) = hasLocalChange(item)
 
         /** False for an item that cannot be stored. */
@@ -424,6 +428,10 @@ constructor(protected val context: Context, protected val account: Account, prot
 
         fun saveToken(token: String) = synchronized(etebaseLocalCache) {
             etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
+        }
+
+        fun discarded(count: Int) {
+            numDiscarded += count
         }
 
         fun postProcess() = this@SyncManager.postProcess()

@@ -44,16 +44,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * The Rust listing against the app's own: two device accounts sync the same encrypted calendar from the
- * in-process [FakeEtebaseServer], one through [SyncManager.performSync] as it ships and one with
- * [RustListing] in place of its download loop. After every step the outcome, the calendar rows, the cached
- * revisions, the saved cursor and the items marked for a retry must be equal. Uploads stay in Kotlin.
+ * The Rust sync against the app's own: two device accounts sync encrypted calendars from the in-process
+ * [FakeEtebaseServer], one through [SyncManager.performSync] as it ships and one with [RustSync] driving the
+ * uploads, the discarded changes and the listing. Outcome, provider rows, cached revisions, cursor and failed
+ * items must match after every step. Where the phones change something, each side has a server calendar of its
+ * own with the same start, so what the two send can be compared as well.
  */
 @RunWith(AndroidJUnit4::class)
-class RustListingRuntimeTest {
+class RustSyncRuntimeTest {
     @get:Rule
     val permissions: GrantPermissionRule = GrantPermissionRule.grant(
         Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
@@ -71,7 +73,9 @@ class RustListingRuntimeTest {
         com.etebase.client.Account.restore(
             Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl), session, null)
     }
-    private val items get() = server.collectionManager.getItemManager(server.collectionManager.fetch(remote.uid))
+    private val items get() = items(remote)
+    private fun items(calendar: Collection) =
+        server.collectionManager.getItemManager(server.collectionManager.fetch(calendar.uid))
     private val listingPath get() = Regex(Regex.escape("collection/${remote.uid}/item/"))
 
     @Before fun setUp() {
@@ -80,12 +84,15 @@ class RustListingRuntimeTest {
         HttpClient.testInterceptor = fake
         requestSyncDispatchOverride = { _, _, _ -> }
         provider = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY))
-        remote = server.collectionManager.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { name = "Personal" }, "")
-        server.collectionManager.upload(remote)
+        remote = newCalendar()
     }
 
+    private fun newCalendar(): Collection =
+        server.collectionManager.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { name = "Personal" }, "")
+            .also { server.collectionManager.upload(it) }
+
     @After fun tearDown() {
-        remoteListingOverride = null
+        remoteSyncOverride = null
         fake.releaseAll()
         fake.clearAnswers()
         val problems = mutableListOf<Throwable>()
@@ -191,6 +198,118 @@ class RustListingRuntimeTest {
         assertEquals(5, complete.rows.size)
     }
 
+    @Test fun newChangedAndDeletedEventsReachTheServerTheSameWay() {
+        val (kotlin, rust) = ownCalendars(timed("Moved"), timed("Removed"), weekly("Weekly"))
+        assertEquals(emptyList<Int>(), upload(kotlin, rust).sent)
+
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Moved", "Moved on the phone")
+            side.remove("Removed")
+            side.insert("New")
+        }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(3), sent.sent)
+        assertEquals(setOf("Moved on the phone", "New", "Weekly"), sent.rows.map { it.title }.toSet())
+        assertTrue("nothing is left to upload", sent.rows.all { it.dirty == 0L && it.deleted == 0 })
+        assertEquals(listOf("Moved on the phone", "New", "Weekly", null), sent.titles)
+
+        val after = upload(kotlin, rust)
+        assertEquals("the uploads are not sent again", emptyList<Int>(), after.sent)
+        assertEquals(sent.server, after.server)
+        assertEquals(sent.rows.map { it.title }.toSet(), after.rows.map { it.title }.toSet())
+    }
+
+    @Test fun changedAndCancelledOccurrencesTravelWithTheirSeries() {
+        val (kotlin, rust) = ownCalendars(weekly("Weekly"))
+        upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Only this week") }
+            side.changeOccurrence("Weekly", 2) { put(Events.STATUS, Events.STATUS_CANCELED) }
+        }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals("one item for the whole series", listOf(1), sent.sent)
+        assertTrue(sent.server.single(), sent.server.single().contains("SUMMARY:Only this week"))
+        val after = upload(kotlin, rust)
+        assertEquals("the series is not sent again", emptyList<Int>(), after.sent)
+        assertEquals(sent.server, after.server)
+    }
+
+    @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val (kotlin, rust) = ownCalendars()
+        for (side in listOf(kotlin, rust)) repeat(33) { side.insert("Event $it") }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(30, 3), sent.sent)
+        assertEquals(33, sent.titles.toSet().size)
+        assertTrue(sent.rows.all { it.dirty == 0L })
+    }
+
+    @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        for (reached in listOf(true, false)) {
+            val (kotlin, rust) = ownCalendars()
+            for (side in listOf(kotlin, rust)) side.insert("New")
+            val lost = upload(kotlin, rust) { side ->
+                if (reached) fake.loseAnswer("POST", side.batchPath) else fake.answer("POST", side.batchPath, null)
+            }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, lost.outcome)
+            assertEquals(if (reached) listOf("New") else emptyList(), lost.titles)
+            assertEquals("the event still waits for its upload", 1, lost.rows.count { it.title == "New" })
+
+            for (side in listOf(kotlin, rust)) side.rename("New", "New, edited since")
+            val sent = upload(kotlin, rust)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+            assertEquals("the same item carries the latest edit", listOf("New, edited since"), sent.titles)
+            assertEquals(listOf(0L), sent.rows.map { it.dirty })
+        }
+    }
+
+    @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
+        val (kotlin, rust) = ownCalendars(timed("First"))
+        upload(kotlin, rust)
+        val other = timed("From another device")
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val states = listOf(kotlin, rust).map { side ->
+                // The other device's event makes this sync list its own upload too.
+                add(side.remote, other)
+                side.rename("First", "Second")
+                val hold = fake.hold("POST", side.batchPath)
+                val run = executor.submit<Uploaded> { side.upload() }
+                hold.awaitArrival()
+                side.rename("Second", "Third")
+                hold.release()
+                run.get(60, TimeUnit.SECONDS)
+            }
+            assertEquals(states[0], states[1])
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, states[0].outcome)
+            assertEquals(listOf("From another device", "Second"), states[0].titles)
+            assertEquals(1L, states[0].rows.single { it.title == "Third" }.dirty)
+        } finally {
+            fake.releaseAll()
+            executor.shutdownNow()
+        }
+        val next = upload(kotlin, rust)
+        assertEquals(listOf("From another device", "Third"), next.titles)
+        assertTrue(next.rows.all { it.dirty == 0L })
+    }
+
+    @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {
+        val (kotlin, rust) = ownCalendars(timed("Kept"), timed("Also kept"))
+        val before = upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Kept", "Changed on the phone")
+            side.remove("Also kept")
+            side.insert("Only on the phone")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        val restored = upload(kotlin, rust)
+        assertEquals(before, restored)
+        assertEquals(setOf("Kept", "Also kept"), restored.rows.map { it.title }.toSet())
+        assertTrue(restored.rows.all { it.dirty == 0L && it.deleted == 0 })
+    }
+
     /**
      * Times whole syncs, provider writes and decryption included. `-e listingEvents 500` sets the size.
      * The four first downloads run Kotlin, Rust, Rust, Kotlin, so a warm-up does not favour one side.
@@ -222,10 +341,18 @@ class RustListingRuntimeTest {
         val deleted: Int, val etag: String?)
 
     private data class State(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val retry: Set<String>,
-        val cached: Map<String, String>, val token: String?)
+        val cached: Map<String, String>, val token: String?, val completed: Boolean)
+
+    /** What a side's phone and its own server calendar hold after a sync, without the ids that differ by side. */
+    private data class Uploaded(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val server: List<String>,
+        val sent: List<Int>) {
+        /** Sorted, with null for each deleted item at the end. */
+        val titles get() = server.map { text -> text.lines().firstOrNull { it.startsWith("SUMMARY:") }?.removePrefix("SUMMARY:") }
+            .sortedWith(nullsLast())
+    }
 
     /** One device account with its own copy of [remote], synced through Kotlin or Rust. */
-    private inner class Side(private val rust: Boolean) {
+    private inner class Side(private val rust: Boolean, val remote: Collection = this@RustSyncRuntimeTest.remote) {
         val label = if (rust) "Rust" else "Kotlin"
         val account = newAccount()
         private val settings = AccountSettings(context, account)
@@ -241,6 +368,63 @@ class RustListingRuntimeTest {
             calendar = checkNotNull(LocalCalendar.findByName(account, provider, LocalCalendar.Factory, remote.uid))
         }
 
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+
+        /** Syncs a side that has its server calendar to itself. */
+        fun upload(before: () -> Unit = {}): Uploaded {
+            val earlier = fake.uploadSizes.size
+            val state = sync(before)
+            val sent = fake.uploadSizes.drop(earlier)
+            val itemMgr = items(remote)
+            val stored = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }
+            if (state.outcome == SyncManager.ProviderOutcome.SUCCESS) {
+                assertEquals("$label caches the server's revisions", stored.associate { it.uid to it.etag }, state.cached)
+                assertEquals("$label stores the server's revisions", stored.filterNot { it.isDeleted }.associate { it.uid to it.etag },
+                    state.rows.filter { it.syncId != null }.associate { it.syncId to it.etag })
+            }
+            return Uploaded(state.outcome, state.rows.map { it.copy(syncId = null, etag = null) }.sortedBy { it.toString() },
+                stored.map(::comparable).sorted(), sent)
+        }
+
+        private fun uriOf(title: String): Uri = ContentUris.withAppendedId(Events.CONTENT_URI,
+            checkNotNull(context.contentResolver.query(Events.CONTENT_URI, arrayOf(Events._ID),
+                "${Events.CALENDAR_ID}=? AND ${Events.TITLE}=? AND ${Events.ORIGINAL_ID} IS NULL",
+                arrayOf(calendar.id.toString(), title), null)).use {
+                assertTrue("$label has the event $title", it.moveToFirst())
+                it.getLong(0)
+            })
+
+        // As a calendar app does it, so the provider marks the rows itself.
+        fun rename(title: String, to: String) = assertEquals(1, context.contentResolver.update(uriOf(title),
+            ContentValues().apply { put(Events.TITLE, to) }, null, null))
+
+        fun remove(title: String) = assertEquals(1, context.contentResolver.delete(uriOf(title), null, null))
+
+        fun insert(title: String) {
+            checkNotNull(context.contentResolver.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, calendar.id)
+                put(Events.TITLE, title)
+                put(Events.DTSTART, START)
+                put(Events.DTEND, START + 3_600_000)
+                put(Events.EVENT_TIMEZONE, "UTC")
+            }))
+        }
+
+        /** Changes the occurrence [weeks] after the first one of the series. */
+        fun changeOccurrence(title: String, weeks: Int, change: ContentValues.() -> Unit) {
+            val master = uriOf(title)
+            val first = checkNotNull(context.contentResolver.query(master, arrayOf(Events.DTSTART), null, null, null)).use {
+                assertTrue(it.moveToFirst())
+                it.getLong(0)
+            }
+            checkNotNull(context.contentResolver.insert(
+                ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, ContentUris.parseId(master)),
+                ContentValues().apply {
+                    put(Events.ORIGINAL_INSTANCE_TIME, first + weeks * 7 * 86_400_000L)
+                    change()
+                }))
+        }
+
         private fun refreshCollections() = HttpClient.Builder(context, settings).setForeground(false).build().use {
             CollectionListRefresh.run(context, account, settings, it.okHttpClient, forceRefresh = true, creationId = GENERATION)
         }
@@ -249,27 +433,44 @@ class RustListingRuntimeTest {
             // As a real sync does first, so the run knows the calendar's newest token.
             refreshCollections()
             before()
-            val finished = if (rust) RustListing.finished else 0
-            remoteListingOverride = if (rust) RustListing::run else null
+            val finished = if (rust) RustSync.finished else 0
+            remoteSyncOverride = if (rust) RustSync::run else null
             val started = SystemClock.elapsedRealtime()
             val outcome = try {
                 CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, SyncResult(),
                     calendar, fake.baseUrl.toHttpUrl()).use { it.performSync() }
             } finally {
-                remoteListingOverride = null
+                remoteSyncOverride = null
             }
             lastMs = SystemClock.elapsedRealtime() - started
             if (rust && outcome == SyncManager.ProviderOutcome.SUCCESS)
-                assertEquals("Rust ran the listing", finished + 1, RustListing.finished)
+                assertEquals("Rust ran the sync", finished + 1, RustSync.finished)
             return synchronized(cache) {
                 State(outcome, rows(calendar), cache.failedItems(remote.uid),
                     cache.itemList(items, remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
-                    cache.collectionLoadStoken(remote.uid))
+                    cache.collectionLoadStoken(remote.uid), calendar.timeZoneRereadDone())
             }
         }
     }
 
     private fun pair() = Side(false) to Side(true)
+
+    /** Both sides start with [contents], each on a server calendar of its own. */
+    private fun ownCalendars(vararg contents: String): Pair<Side, Side> {
+        fun side(rust: Boolean) = Side(rust, newCalendar().also { add(it, *contents) })
+        return side(false) to side(true)
+    }
+
+    private fun upload(kotlin: Side, rust: Side, before: (Side) -> Unit = {}): Uploaded {
+        val expected = kotlin.upload { before(kotlin) }
+        assertEquals(expected, rust.upload { before(rust) })
+        assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
+        return expected
+    }
+
+    /** The parts of an event the two sides must agree on. */
+    private fun comparable(item: Item): String = if (item.isDeleted) "deleted" else
+        String(item.content, Charsets.UTF_8).lines().filter { line -> COMPARED.any(line::startsWith) }.joinToString("\n")
 
     private fun both(kotlin: Side, rust: Side, before: () -> Unit = {}): State {
         val expected = kotlin.sync(before)
@@ -278,8 +479,10 @@ class RustListingRuntimeTest {
         return expected
     }
 
-    private fun add(vararg contents: String): List<Item> {
-        val itemMgr = items
+    private fun add(vararg contents: String): List<Item> = add(remote, *contents)
+
+    private fun add(calendar: Collection, vararg contents: String): List<Item> {
+        val itemMgr = items(calendar)
         val created = contents.map { content ->
             itemMgr.create(ItemMetadata().apply { name = "event"; mtime = START }, content)
         }
@@ -330,7 +533,7 @@ class RustListingRuntimeTest {
         }
 
     private fun newAccount(): Account {
-        val account = Account("rust-listing-${System.nanoTime()}@example.invalid", App.accountType)
+        val account = Account("rust-sync-${System.nanoTime()}@example.invalid", App.accountType)
         names += account.name
         check(manager.addAccountExplicitly(account, null, null))
         for (authority in TaskProvider.TASK_PROVIDERS.map { it.authority } + listOf(CalendarContract.AUTHORITY, App.addressBooksAuthority))
@@ -360,13 +563,15 @@ class RustListingRuntimeTest {
         .build()
 
     companion object {
-        private const val GENERATION = "rust-listing"
+        private val COMPARED = listOf("BEGIN:VEVENT", "SUMMARY", "DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RECURRENCE-ID",
+            "SEQUENCE", "STATUS")
+        private const val GENERATION = "rust-sync"
         private const val START = 1_900_000_000_000L
 
         private val session: String by lazy {
             val fake = FakeEtebaseServer()
             val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
-            com.etebase.client.Account.signup(client, User("rust-listing-${System.nanoTime()}", "rust-listing@example.invalid"),
+            com.etebase.client.Account.signup(client, User("rust-sync-${System.nanoTime()}", "rust-sync@example.invalid"),
                 "stand-in-server-only").save(null)
         }
     }

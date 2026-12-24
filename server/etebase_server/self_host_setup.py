@@ -32,8 +32,9 @@ REGISTRATION_SIGNING = "registration-signing"
 HEX_VALUE = re.compile(r"[0-9a-f]{64}\n?")
 MAX_READ = 200
 DEFAULT_WAIT_SECONDS = 300
-# Present once SilentSuite's migrations have run against this database.
-ACCOUNT_TABLE = "myauth_user"
+# Either one means migrations have started against this database. Django creates its own
+# table first, so an interrupted first migration can leave it without the account table.
+MIGRATED_TABLES = ("myauth_user", "django_migrations")
 
 
 class SetupError(Exception):
@@ -243,8 +244,11 @@ def wait_for_database(connect, timeout: float, describe: str, retry_on=(Exceptio
 
 def database_initialised(connection) -> bool:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (ACCOUNT_TABLE,))
-        return bool(cursor.fetchone()[0])
+        for table in MIGRATED_TABLES:
+            cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (table,))
+            if cursor.fetchone()[0]:
+                return True
+    return False
 
 
 def ensure_credentials(locations: dict, initialised: bool, log=print) -> None:

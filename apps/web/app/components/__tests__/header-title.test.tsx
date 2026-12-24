@@ -146,7 +146,17 @@ describe('Header route title', () => {
   })
 })
 
-describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => {
+/** A pointer click with the focus change a browser makes on mouse down, which jsdom leaves out. */
+function pointerClick(target: HTMLElement) {
+  if (fireEvent.mouseDown(target)) {
+    const focusable = target.closest<HTMLElement>('a[href], button, [tabindex]')
+    act(() => focusable ? focusable.focus() : (document.activeElement as HTMLElement).blur())
+  }
+  fireEvent.mouseUp(target)
+  fireEvent.click(target)
+}
+
+describe.each(['Toggle theme', 'User menu'])('%s dismissal', (name) => {
   async function openMenu() {
     nav.android = false
     renderHeader('en')
@@ -173,5 +183,12 @@ describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => 
     act(() => next.focus())
     expect(next).toHaveFocus()
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('closes and stays closed when its button is clicked again', async () => {
+    const { button } = await openMenu()
+    pointerClick(button)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveAttribute('aria-expanded', 'false')
   })
 })

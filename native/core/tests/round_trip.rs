@@ -45,7 +45,8 @@ fn event(title: &str, more: &str) -> String {
 }
 
 fn wait_until(what: &str, is_so: impl Fn() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    // Shorter than the pause between two syncs, so a sync that fails first is not passed over.
+    let end = Instant::now() + Duration::from_secs(20);
     while !is_so() {
         assert!(Instant::now() < end, "waited too long: {what}");
         thread::sleep(Duration::from_millis(50));

@@ -250,8 +250,8 @@ mod tests {
     /// here, so that a new one cannot be passed over.
     #[test]
     fn the_item_format_corpus_is_read_as_expected() {
-        let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../packages/core/fixtures/item-format");
+        let corpus =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/core/fixtures/item-format");
         let manifest = fs::read_to_string(corpus.join("manifest.json")).unwrap();
         let manifest: Value = serde_json::from_str(&manifest).unwrap();
         let mut read = 0;

@@ -5,7 +5,7 @@ on:
     paths:
       - native/core/**
       - desktop/test/fixtures/**
-      - desktop/test/platform/*-fixture-trust.*
+      - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/src/utils/recurrence.ts
@@ -19,7 +19,7 @@ on:
     paths:
       - native/core/**
       - desktop/test/fixtures/**
-      - desktop/test/platform/*-fixture-trust.*
+      - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/src/utils/recurrence.ts
@@ -77,8 +77,8 @@ jobs:
       - name: Lint
         if: runner.os == 'Linux' && !cancelled()
         run: |
-          cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+          cargo fmt --check
 
   round-trip:
     name: Round trip (${{ matrix.os }})
@@ -145,8 +145,10 @@ jobs:
         run: node native/core/tests/round-trip.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python"
       - name: Run on macOS
         if: runner.os == 'macOS'
-        run: >-
-          bash desktop/test/platform/macos-fixture-trust.sh "$RUNNER_TEMP/test-ca/ca.pem"
+        # The certificate stays trusted until GitHub discards this machine. Taking the trust back can
+        # hang, see macos-fixture-trust.sh.
+        run: |
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
           node native/core/tests/round-trip.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python"
       - name: Run on Windows
         if: runner.os == 'Windows'

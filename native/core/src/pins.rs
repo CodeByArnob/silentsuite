@@ -36,14 +36,23 @@ impl Pins {
         let server: String = server
             .as_str()
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' {
+                    c
+                } else {
+                    '-'
+                }
+            })
             .collect();
         let mut account = String::new();
         for byte in account_key {
             let _ = write!(account, "{byte:02x}");
         }
         Self {
-            file: data_folder.join("collection-keys").join(server).join(account),
+            file: data_folder
+                .join("collection-keys")
+                .join(server)
+                .join(account),
         }
     }
 
@@ -59,8 +68,12 @@ impl Pins {
             .map(|(uid, fingerprint)| (fingerprint.clone(), uid.clone()))
             .collect();
         for (uid, fingerprint) in batch {
-            let pinned = pins.entry(uid.clone()).or_insert_with(|| fingerprint.clone());
-            let owner = owners.entry(fingerprint.clone()).or_insert_with(|| uid.clone());
+            let pinned = pins
+                .entry(uid.clone())
+                .or_insert_with(|| fingerprint.clone());
+            let owner = owners
+                .entry(fingerprint.clone())
+                .or_insert_with(|| uid.clone());
             if pinned != fingerprint || owner != uid {
                 return Err(PinError::Mismatch);
             }
@@ -85,7 +98,11 @@ impl Pins {
         for line in text.lines() {
             let (uid, fingerprint) = line.split_once(' ').ok_or(PinError::Store)?;
             let complete = !uid.is_empty() && !fingerprint.is_empty();
-            if !complete || pins.insert(uid.to_owned(), fingerprint.to_owned()).is_some() {
+            if !complete
+                || pins
+                    .insert(uid.to_owned(), fingerprint.to_owned())
+                    .is_some()
+            {
                 return Err(PinError::Store);
             }
         }
@@ -140,7 +157,9 @@ mod tests {
     const SERVER: &str = "https://sync.example.com/";
 
     fn batch(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        let owned = pairs.iter().map(|(uid, key)| ((*uid).to_owned(), (*key).to_owned()));
+        let owned = pairs
+            .iter()
+            .map(|(uid, key)| ((*uid).to_owned(), (*key).to_owned()));
         owned.collect()
     }
 
@@ -148,7 +167,10 @@ mod tests {
     fn a_key_stays_with_its_collection() {
         let folder = Folder::new("stays");
         let pins = folder.pins(SERVER, 1);
-        assert_eq!(pins.admit(&batch(&[("a", "1"), ("b", "2"), ("a", "1")])), Ok(()));
+        assert_eq!(
+            pins.admit(&batch(&[("a", "1"), ("b", "2"), ("a", "1")])),
+            Ok(())
+        );
         // Read again from the disk, as after a restart.
         let pins = folder.pins(SERVER, 1);
         for refused in [
@@ -172,7 +194,10 @@ mod tests {
         assert_eq!(folder.pins(SERVER, 2).admit(&other), Ok(()));
         let server = folder.pins("https://sync.example.com:8443/", 1);
         assert_eq!(server.admit(&other), Ok(()));
-        assert_eq!(folder.pins(SERVER, 1).admit(&other), Err(PinError::Mismatch));
+        assert_eq!(
+            folder.pins(SERVER, 1).admit(&other),
+            Err(PinError::Mismatch)
+        );
     }
 
     #[test]

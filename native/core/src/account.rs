@@ -317,7 +317,10 @@ impl Open {
     /// is used before the key of every collection in it was checked. Says whether the calendars
     /// themselves changed.
     fn list_calendars(&mut self, view: &SharedView) -> Attempt<bool> {
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
         let complete = self.stoken.is_none();
         let mut stoken = self.stoken.clone();
         let mut seen: Vec<Collection> = Vec::new();
@@ -362,7 +365,9 @@ impl Open {
             // A server can list a collection without its type, which is then in the collection.
             let live = collection.filter(|collection| {
                 !collection.is_deleted()
-                    && collection.collection_type().is_ok_and(|kind| kind == CALENDAR)
+                    && collection
+                        .collection_type()
+                        .is_ok_and(|kind| kind == CALENDAR)
             });
             let Some(collection) = live else {
                 self.behind.remove(&uid);

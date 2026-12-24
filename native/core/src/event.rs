@@ -27,10 +27,14 @@ struct When {
 impl When {
     fn read(value: &str, property: &Property) -> Self {
         // Everything but digits and the two letters is left out, as the web app does.
-        let value = value.chars().filter(|c| c.is_ascii_digit() || "TZ".contains(*c));
+        let value = value
+            .chars()
+            .filter(|c| c.is_ascii_digit() || "TZ".contains(*c));
         Self {
             value: value.collect(),
-            zone: property.parameter("TZID").map(|zone| decode_time_zone(zone).to_owned()),
+            zone: property
+                .parameter("TZID")
+                .map(|zone| decode_time_zone(zone).to_owned()),
         }
     }
 
@@ -380,12 +384,17 @@ impl Shown<'_> {
     pub(crate) fn title(&self) -> &str {
         let title = self.event.title.as_deref().or(self.series.title.as_deref());
         // The web app's word for an event without a title.
-        title.filter(|title| !title.is_empty()).unwrap_or("Untitled")
+        title
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Untitled")
     }
 
     pub(crate) fn location(&self) -> &str {
         let location = &self.event.location;
-        location.as_deref().or(self.series.location.as_deref()).unwrap_or_default()
+        location
+            .as_deref()
+            .or(self.series.location.as_deref())
+            .unwrap_or_default()
     }
 
     /// Seen in `host`, which is called `name`.
@@ -424,7 +433,10 @@ impl Shown<'_> {
             Some(name.to_owned())
         });
         let text = |own: &Option<String>, series: &Option<String>| {
-            own.as_ref().or(series.as_ref()).cloned().unwrap_or_default()
+            own.as_ref()
+                .or(series.as_ref())
+                .cloned()
+                .unwrap_or_default()
         };
         let (event, series) = (self.event, self.series);
         EventDraft {
@@ -474,7 +486,10 @@ impl Duration {
             None => (text, None),
         };
         let days = units(days, &[('W', 7), ('D', 1)])?;
-        let seconds = units(time.unwrap_or_default(), &[('H', 3600), ('M', 60), ('S', 1)])?;
+        let seconds = units(
+            time.unwrap_or_default(),
+            &[('H', 3600), ('M', 60), ('S', 1)],
+        )?;
         let usable = days + seconds > 0 && !(all_day && seconds > 0);
         usable.then_some(Self {
             days,
@@ -502,7 +517,11 @@ fn units(mut text: &str, units: &[(char, i64)]) -> Option<i64> {
             if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
-            total += number.parse::<i64>().ok().filter(|number| *number <= MOST)? * size;
+            total += number
+                .parse::<i64>()
+                .ok()
+                .filter(|number| *number <= MOST)?
+                * size;
             text = rest;
         }
     }
@@ -595,7 +614,9 @@ mod tests {
 
     fn event(lines: &str) -> Event {
         let lines = lines.replace('\n', "\r\n");
-        let text = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR");
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR"
+        );
         Event::read(&text).unwrap()
     }
 
@@ -689,8 +710,14 @@ mod tests {
     fn an_occurrence_can_be_excluded_moved_or_cancelled() {
         let daily = "SUMMARY:Daily\nDTSTART;TZID=Europe/Berlin:20260101T090000\n\
                      DTEND;TZID=Europe/Berlin:20260101T100000\nRRULE:FREQ=DAILY";
-        let excluded = format!("{daily}\nEXDATE;TZID=Europe/Berlin:20260602T090000,20260603T090000");
-        let days = |event: &Event| week(event).iter().map(|(_, day, _)| *day).collect::<Vec<_>>();
+        let excluded =
+            format!("{daily}\nEXDATE;TZID=Europe/Berlin:20260602T090000,20260603T090000");
+        let days = |event: &Event| {
+            week(event)
+                .iter()
+                .map(|(_, day, _)| *day)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(days(&event(&excluded)), [1, 4, 5, 6, 7]);
 
         let moved = "RECURRENCE-ID;TZID=Europe/Berlin:20260603T090000\n\
@@ -708,7 +735,8 @@ mod tests {
         };
         assert_eq!(shown[0].span(&host, BERLIN), expected);
 
-        let cancelled = "RECURRENCE-ID:20260603T070000Z\nSTATUS:CANCELLED\nDTSTART:20260603T070000Z";
+        let cancelled =
+            "RECURRENCE-ID:20260603T070000Z\nSTATUS:CANCELLED\nDTSTART:20260603T070000Z";
         assert_eq!(days(&series(daily, cancelled)), [1, 2, 4, 5, 6, 7]);
         let alone = event(&format!("SUMMARY:Gone\n{cancelled}"));
         assert!(week(&alone).is_empty());

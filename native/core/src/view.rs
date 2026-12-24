@@ -295,7 +295,13 @@ mod tests {
         let details = view.event_details(&second.id, &TimeZone::UTC).unwrap();
         assert!(details.repeats && details.can_write);
         assert_eq!(details.draft.span, second.span);
-        for unknown in ["", "calendar0", "calendar0/item9", "calendar0/item2/7", "a/b/c/d"] {
+        for unknown in [
+            "",
+            "calendar0",
+            "calendar0/item9",
+            "calendar0/item2/7",
+            "a/b/c/d",
+        ] {
             let details = view.event_details(unknown, &TimeZone::UTC);
             assert_eq!(details, Err(CoreError::NotFound), "{unknown}");
         }

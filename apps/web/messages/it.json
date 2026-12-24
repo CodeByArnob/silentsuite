@@ -341,7 +341,7 @@
     "newerVersionUnreadable": "Non è stato possibile leggere la versione più recente in questo browser.",
     "newerVersionUnknown": "Non è stato possibile caricare la versione più recente dal server.",
     "copyFailedOffline": "Copia non creata: sei offline e per creare una copia serve una connessione.",
-    "copyFailedUnconfirmed": "Copia non creata: il server non ha confermato la copia. Se salvi di nuovo come copia, non ne verrà creata una seconda.",
+    "copyFailedUnconfirmed": "Copia non confermata. Se salvi di nuovo come copia, non ne verrà creata una seconda.",
     "copyFailedDeleted": "Copia non creata: la copia è stata eliminata altrove prima che questo browser potesse confermarla. Se salvi di nuovo come copia, ne verrà creata una nuova.",
     "copyFailedChanged": "Copia non creata: la copia è stata modificata altrove prima che questo browser potesse confermarla. Se salvi di nuovo come copia, ne verrà creata una nuova.",
     "noteLimitReached": "Limite di 10 note raggiunto",

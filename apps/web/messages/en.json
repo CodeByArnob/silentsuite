@@ -341,7 +341,7 @@
     "newerVersionUnreadable": "The newer version could not be read in this browser.",
     "newerVersionUnknown": "The newer version could not be loaded from the server.",
     "copyFailedOffline": "Not copied: you are offline, and a copy needs a connection.",
-    "copyFailedUnconfirmed": "Not copied: the server did not confirm the copy. Saving as a copy again will not make a second one.",
+    "copyFailedUnconfirmed": "Copy not confirmed. Saving as a copy again will not make a second one.",
     "copyFailedDeleted": "Not copied: the copy was deleted somewhere else before this browser could confirm it. Saving as a copy again makes a new one.",
     "copyFailedChanged": "Not copied: the copy was changed somewhere else before this browser could confirm it. Saving as a copy again makes a new one.",
     "noteLimitReached": "10-note limit reached",

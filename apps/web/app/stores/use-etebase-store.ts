@@ -4241,6 +4241,8 @@ interface EtebaseActions {
       admit?: () => boolean
       /** False when the delete may never be admitted offline (an obligated note). */
       offlineAllowed?: boolean
+      /** Why a conditional delete was refused: the item changed on the server, or offline storage, already reported, did not take it. */
+      onRefused?: (reason: 'changed' | 'storage') => void
     },
   ) => Promise<'remote' | 'queued' | false>
 
@@ -7340,6 +7342,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         } catch (queueErr) {
           if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return false
           console.error('[etebase-store] Failed to admit a conditional delete', getSafeErrorDetails(queueErr))
+          options.onRefused?.('storage')
           // The queue did not take the delete (a full disk): the item stays, and that is said.
           showErrorToast(`Failed to delete ${itemSaveNoun(type)} for offline sync. Please try again.`)
           return false
@@ -7356,7 +7359,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         })
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         // A conflict refuses: the server holds something this context never authorized deleting.
-        if (result.kind === 'conflict') return false
+        if (result.kind === 'conflict') {
+          options.onRefused?.('changed')
+          return false
+        }
         const newCache = new Map(get().itemCache)
         const newTypeMap = new Map(get().itemTypeMap)
         const newCollectionMap = new Map(get().itemCollectionMap)

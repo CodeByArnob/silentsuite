@@ -2364,11 +2364,14 @@ function typedSince(id: string, authorized: MountedNoteEditor | undefined, perio
 
 // Shown when a save failed for a reason the server or this browser reported, never for a refusal
 // or an offline save. The text stays in the editor, held as not saved.
-const NOTE_SAVE_FAILED_TOAST = 'Note not saved: the server did not confirm the change. Your text is still here.'
+const NOTE_SAVE_FAILED_TOAST = 'Note not saved. Your text is still here.'
 
 // Shown when a delete is refused because the note's latest text is not saved yet (see deleteNote).
 const NOTE_DELETE_TEXT_NOT_SAVED_TOAST =
   'Note not deleted: its latest text is not saved yet.'
+
+// Shown when a delete did not go through for any other reason; the cause may be local, so none is named.
+const NOTE_DELETE_FAILED_TOAST = 'Note not deleted. It is still in your list.'
 
 /** A move this store refused before anything was written; `toast` says why and that nothing moved. */
 class NoteMoveRefusedError extends Error {
@@ -2384,7 +2387,7 @@ class NoteMetaUnreadableError extends NoteMoveRefusedError {
     super(
       'NoteMetaUnreadableError',
       'Note metadata is unreadable',
-      'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.',
+      'Note not moved: some of its details could not be read.',
     )
   }
 }
@@ -2409,7 +2412,7 @@ class NoteMoveSourceChangedError extends NoteMoveRefusedError {
     super(
       'NoteMoveSourceChangedError',
       'Cached note is not at the revision being moved',
-      'Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.',
+      'Note not moved: it changed. Move it again after the next sync.',
     )
   }
 }
@@ -2420,7 +2423,7 @@ class NoteMoveNotANoteError extends NoteMoveRefusedError {
     super(
       'NoteMoveNotANoteError',
       'Note item has a non-note type',
-      'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.',
+      'Note not moved: another app changed it into an item that is not a note.',
     )
   }
 }
@@ -2820,7 +2823,11 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         if (obligated || !revision) {
           // An obligated note or an unknown revision is proved against a fresh live copy first.
           const proved = await proveNoteRevision(id, { title: shown.title, content: shown.content, revision: shown.revision })
-          if (!isCurrentAccountEpoch(accountEpoch) || !proved) return false
+          if (!isCurrentAccountEpoch(accountEpoch)) return false
+          if (!proved) {
+            showErrorToast(NOTE_DELETE_FAILED_TOAST)
+            return false
+          }
           revision = proved.revision
         }
         if (!notesAccess()) return false
@@ -2829,6 +2836,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         // editor still runs, or the text is held after a failed save. That save's record, or the
         // held text's, stays possible.
         let refusedUnsaved = false
+        let refused: 'changed' | 'storage' | undefined
         // Text held only after this point was held by a save that failed while the delete ran.
         const heldBefore = getHeldNoteDraft(id) !== undefined
         const outcome = await useEtebaseStore.getState().deleteItem('notes', id, {
@@ -2836,6 +2844,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           conditional: true,
           expectedRevision: revision,
           offlineAllowed: !obligated,
+          onRefused: (reason) => { refused = reason },
           // Repeated inside the offline admission transaction.
           admit: () => {
             if (isNoteSaveClosing(id) || getHeldNoteDraft(id) !== undefined) {
@@ -2851,6 +2860,9 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           // Held text has its record waiting in the queue, which refuses the delete's offline
           // admission before the check above runs.
           if (refusedUnsaved || getHeldNoteDraft(id) !== undefined) showErrorToast(NOTE_DELETE_TEXT_NOT_SAVED_TOAST)
+          else if (refused === 'changed') showErrorToast('Note not deleted: it changed somewhere else.')
+          // Storage that did not take the delete was already reported (deleteItem).
+          else if (refused !== 'storage') showErrorToast(NOTE_DELETE_FAILED_TOAST)
           return false
         }
         // Deleted on the server at that revision: a sync that read the note before stays without it.
@@ -2867,7 +2879,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
         console.error('[note-store] Failed to sync note deletion to Etebase', getSafeErrorDetails(err))
-        showErrorToast('Note not deleted: the delete could not be completed. The note is still in your list.')
+        showErrorToast(NOTE_DELETE_FAILED_TOAST)
         return false
       }
     },
@@ -2943,7 +2955,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
         console.error('[note-store] Failed to move note', getSafeErrorDetails(err))
-        showErrorToast(err instanceof NoteMoveRefusedError ? err.toast : 'Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.')
+        showErrorToast(err instanceof NoteMoveRefusedError ? err.toast : 'Note not moved. Move it again after the next sync.')
         return null
       }
     },

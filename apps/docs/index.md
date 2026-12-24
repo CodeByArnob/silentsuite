@@ -22,7 +22,7 @@ features:
     link: /user-guide/getting-started
   - icon: 🖥️
     title: Self-Hosting
-    details: Deploy SilentSuite on your own infrastructure. Full data sovereignty, all features unlocked, no subscription.
+    details: Deploy SilentSuite on your own infrastructure. Full data sovereignty, no subscription.
     link: /self-hosting/quick-start
   - icon: 🛠️
     title: Contributing

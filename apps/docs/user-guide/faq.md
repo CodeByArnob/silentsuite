@@ -10,7 +10,7 @@ SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryptio
 
 Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
 
-Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
+Self-hosting is free too. See [Self-Hosting](/self-hosting/) for details.
 
 ### What does Premium cost?
 
@@ -88,7 +88,7 @@ If you installed from Google Play, update through Google Play. GitHub Releases, 
 
 ### Can I run SilentSuite on my own server?
 
-Yes. See the [Self-Hosting guide](/self-hosting/) for instructions. Self-hosting gives you full data sovereignty and all features unlocked with no subscription.
+Yes. See the [Self-Hosting guide](/self-hosting/) for instructions. Self-hosting gives you full data sovereignty with no subscription.
 
 ### What do I need to self-host?
 

@@ -2116,7 +2116,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     const normalizedUrl = serverUrl.trim() ? withProtocol(serverUrl) : undefined
 
     const identifier = normalizeEmailForComparison(data.email || '')
-    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl)
+    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl && normalizeServerUrl(normalizedUrl))
 
     if (selfHosted) {
       // A fresh attempt supersedes any pending installation-owner request.

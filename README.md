@@ -37,7 +37,7 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 ## Get started
 
-[Create a free hosted account](https://app.silentsuite.io/signup), or [self-host](#self-host) for free with every feature unlocked. Both use the same open protocol.
+[Create a free hosted account](https://app.silentsuite.io/signup), or [self-host](#self-host) for free. Both use the same open protocol.
 
 | Hosted plan | Price | What you get |
 | --- | --- | --- |

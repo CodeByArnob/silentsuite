@@ -46,18 +46,6 @@ jobs:
         with:
           toolchain: '1.98.0'
           components: clippy, rustfmt
-      # BOOTSTRAP: removed once the lockfile is committed.
-      - name: Create the first lockfile and format
-        run: |
-          test -f Cargo.lock || cargo generate-lockfile
-          cargo fmt
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'Linux'
-        with:
-          name: bootstrap
-          path: |
-            native/core/Cargo.lock
-            native/core/src
       - name: Test
         run: cargo test --locked
       - name: Build and generate the Swift bindings
@@ -65,11 +53,10 @@ jobs:
         run: |
           cargo build --locked
           cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
-            target/debug/libsilentsuite_core.a "$RUNNER_TEMP/bindings" --swift-sources --headers --modulemap
+            target/debug/libsilentsuite_core.a "$RUNNER_TEMP/bindings" --swift-sources --headers \
+            --modulemap --module-name SilentSuiteCoreFFI --modulemap-filename module.modulemap
           cd "$RUNNER_TEMP/bindings"
-          ls -l
           # The generated code must compile, not only be written.
-          cp SilentSuiteCoreFFI.modulemap module.modulemap
           xcrun swiftc -typecheck -parse-as-library -I . SilentSuiteCore.swift
       - name: Lint
         if: runner.os == 'Linux'

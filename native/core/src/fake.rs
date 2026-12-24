@@ -370,10 +370,7 @@ impl FakeAccount {
         self.sync.last_synced = Some(SystemTime::now());
 
         let month = self.today.first_of_month();
-        let monday = add_days(
-            month,
-            -i64::from(month.weekday().to_monday_zero_offset()),
-        )?;
+        let monday = add_days(month, -i64::from(month.weekday().to_monday_zero_offset()))?;
         let every = |frequency, interval, weekdays: &[Weekday], ends| RepeatRule::Every {
             frequency,
             interval,

@@ -6,6 +6,7 @@
 mod fake;
 mod types;
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -29,7 +30,7 @@ const ACCOUNT_CHANGES: &[CoreChange] = &[
 ];
 const EVENT_CHANGES: &[CoreChange] = &[CoreChange::Events, CoreChange::Sync];
 
-/// Called on a thread of the core, never on the caller's. It may call the core. It must not throw.
+/// Called on a thread of the core, never on the caller's. It may call the core. What it throws is dropped.
 #[uniffi::export(rust, foreign)]
 pub trait ChangeListener: Send + Sync {
     fn changed(&self, change: CoreChange);
@@ -270,7 +271,9 @@ fn tell(listener: &Listener, changes: &Receiver<CoreChange>) {
         // The lock is not held during the call, so the listener can replace itself.
         let current = lock(listener).clone();
         if let Some(current) = current {
-            current.changed(change);
+            // UniFFI turns an exception in the app's listener into a panic here. It must not end
+            // the thread, or every later change would go unheard.
+            let _ = catch_unwind(AssertUnwindSafe(|| current.changed(change)));
         }
     }
 }

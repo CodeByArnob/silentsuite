@@ -198,10 +198,14 @@ pub enum SaveResult {
     /// The event changed since the editor read it. Nothing was saved.
     Conflict,
     /// The server answered no. Nothing was saved.
-    Refused { detail: String },
+    Refused {
+        detail: String,
+    },
     /// The change was sent and no answer came, so it may be saved. Do not save again: that could
     /// make a second event. Pass `save_id` to `retry_save`.
-    Unconfirmed { save_id: String },
+    Unconfirmed {
+        save_id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

@@ -25,10 +25,11 @@ Swift, in this folder:
 ```sh
 cargo build --locked
 cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
-  target/debug/libsilentsuite_core.a out --swift-sources --headers --modulemap
+  target/debug/libsilentsuite_core.a out --swift-sources --headers \
+  --modulemap --module-name SilentSuiteCoreFFI --modulemap-filename module.modulemap
 ```
 
-This writes `SilentSuiteCore.swift`, `SilentSuiteCoreFFI.h` and `SilentSuiteCoreFFI.modulemap`.
+This writes `SilentSuiteCore.swift`, `SilentSuiteCoreFFI.h` and `module.modulemap`.
 
 C#, with [uniffi-bindgen-cs](https://github.com/NordSecurity/uniffi-bindgen-cs) v0.12.1+v0.32.2:
 

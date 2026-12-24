@@ -88,7 +88,8 @@ fn a_month_has_every_day_with_its_events_in_order() {
 #[test]
 fn times_are_shown_in_the_display_zone() {
     let client = client();
-    let days = block_on(client.days(day(2026, 6, 1), MONTH, "America/New_York".to_owned())).unwrap();
+    let days =
+        block_on(client.days(day(2026, 6, 1), MONTH, "America/New_York".to_owned())).unwrap();
     let train = &days[18].occurrences.last().unwrap();
     assert_eq!(train.title, "Late train");
     assert_eq!(
@@ -148,16 +149,12 @@ fn one_occurrence_or_all_can_be_changed() {
     assert_eq!(days_of(&client, "Planning"), [(6, 10), (7, 8)]);
 
     let first = titled(&client, "Planning")[0].1.clone();
-    let deleted = block_on(client.delete_event(
-        first.id.clone(),
-        first.revision,
-        EditScope::ThisOccurrence,
-    ));
+    let deleted =
+        block_on(client.delete_event(first.id.clone(), first.revision, EditScope::ThisOccurrence));
     assert_eq!(deleted, Ok(SaveResult::Saved));
     assert_eq!(days_of(&client, "Planning"), [(7, 8)]);
     let last = titled(&client, "Planning")[0].1.clone();
-    let deleted =
-        block_on(client.delete_event(last.id, last.revision, EditScope::AllOccurrences));
+    let deleted = block_on(client.delete_event(last.id, last.revision, EditScope::AllOccurrences));
     assert_eq!(deleted, Ok(SaveResult::Saved));
     assert!(days_of(&client, "Planning").is_empty());
     assert_eq!(
@@ -317,6 +314,26 @@ fn a_listener_hears_a_sync_from_another_thread() {
     client.clear_listener();
     block_on(client.create_event(draft("Quiet", day(2026, 6, 2)))).unwrap();
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+struct Failing(mpsc::Sender<CoreChange>);
+
+impl ChangeListener for Failing {
+    fn changed(&self, change: CoreChange) {
+        let _ = self.0.send(change);
+        panic!("a listener failed on purpose");
+    }
+}
+
+#[test]
+fn a_failing_listener_still_hears_the_next_change() {
+    let client = client();
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Failing(sender)));
+    block_on(client.create_event(draft("New", day(2026, 6, 2)))).unwrap();
+    for change in [CoreChange::Events, CoreChange::Sync] {
+        assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(change));
+    }
 }
 
 #[test]

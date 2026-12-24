@@ -55,7 +55,7 @@ const REMOVE_PENDING: i64 = 27;
 const ACKNOWLEDGE: i64 = 28;
 const IS_PENDING: i64 = 29;
 const AFTER_UPLOAD: i64 = 30;
-// Read-only calendars.
+// Read-only collections.
 const HAS_UUID: i64 = 31;
 const RESET_DELETED: i64 = 32;
 const RESTORE: i64 = 33;

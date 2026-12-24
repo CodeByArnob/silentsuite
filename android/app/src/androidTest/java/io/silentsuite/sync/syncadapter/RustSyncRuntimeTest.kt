@@ -66,11 +66,14 @@ class RustSyncRuntimeTest {
     private fun newCalendar() = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
 
     @After fun tearDown() {
-        fixture.close { account ->
-            provider.delete(asSyncAdapter(Calendars.CONTENT_URI, account),
-                "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
+        try {
+            fixture.close { account ->
+                provider.delete(asSyncAdapter(Calendars.CONTENT_URI, account),
+                    "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
+            }
+        } finally {
+            provider.close()
         }
-        provider.close()
     }
 
     @Test fun pagesEditsAndDeletionsGiveTheSameCalendar() {

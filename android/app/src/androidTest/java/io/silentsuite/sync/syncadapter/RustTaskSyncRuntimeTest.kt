@@ -55,11 +55,14 @@ class RustTaskSyncRuntimeTest {
     }
 
     @After fun tearDown() {
-        fixture.close { account ->
-            provider.client.delete(TaskProvider.syncAdapterUri(provider.taskListsUri(), account),
-                "${TaskContract.ACCOUNT_NAME}=? AND ${TaskContract.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
+        try {
+            fixture.close { account ->
+                provider.client.delete(TaskProvider.syncAdapterUri(provider.taskListsUri(), account),
+                    "${TaskContract.ACCOUNT_NAME}=? AND ${TaskContract.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
+            }
+        } finally {
+            provider.close()
         }
-        provider.close()
     }
 
     @Test fun tasksTravelBothWaysTheSame() {
@@ -84,8 +87,8 @@ class RustTaskSyncRuntimeTest {
         assertEquals(listOf("Changed on the phone", "Detailed", "Done", "From another device", "New"), sent.titles)
         assertEquals(sent.titles, sent.rows.map { title(it.text) }.sorted())
         assertTrue("nothing is left to upload", sent.rows.none { it.pending })
-        assertTrue(sent.server.single { title(it) == "Done" }.contains("STATUS:COMPLETED"))
-        assertTrue(sent.server.single { title(it) == "Detailed" }.contains("CATEGORIES:Home"))
+        assertTrue(sent.server.single { "SUMMARY:Done" in it.lines() }.contains("STATUS:COMPLETED"))
+        assertTrue(sent.server.single { "SUMMARY:Detailed" in it.lines() }.contains("CATEGORIES:Home"))
         assertEquals("nothing is sent or applied again", sent.copy(sent = emptyList()), both(kotlin, rust))
     }
 

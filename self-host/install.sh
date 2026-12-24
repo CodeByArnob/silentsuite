@@ -80,6 +80,12 @@ Environment:
 EOF
 }
 
+# A host name only. A pasted URL or port would end up in the server's list of
+# allowed hosts, and it would then refuse every request.
+valid_domain() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
+}
+
 # Prints docker-compose.override.yml for a proxy network name (or "") and the web
 # app (yes or no). update.sh carries the same function and accepts only this text.
 generated_override() {
@@ -196,6 +202,11 @@ done
 
 if [ -n "$UPGRADE_PUBLISHER" ] && { [ "$STAGE_ONLY" -ne 1 ] || [ -z "$REQUESTED_VERSION" ]; }; then
   exit 2
+fi
+
+if [ -n "${SILENTSUITE_DOMAIN:-}" ] && ! valid_domain "$SILENTSUITE_DOMAIN"; then
+  echo "ERROR: SILENTSUITE_DOMAIN must be a host name such as sync.example.com, without https:// or a path." >&2
+  exit 1
 fi
 
 case "${SILENTSUITE_WEB_APP:-}" in
@@ -1003,11 +1014,10 @@ else
   echo "Examples: sync.example.com, silentsuite.example.com"
   echo ""
   read -rp "Domain: " DOMAIN </dev/tty
-fi
-
-if [ -z "$DOMAIN" ]; then
-  echo "ERROR: Domain cannot be empty." >&2
-  exit 1
+  while ! valid_domain "$DOMAIN"; do
+    echo "Enter only the host name, for example sync.example.com, without https:// or a path."
+    read -rp "Domain: " DOMAIN </dev/tty
+  done
 fi
 
 if [ -n "${SILENTSUITE_PROXY_NETWORK+set}" ]; then

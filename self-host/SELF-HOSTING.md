@@ -129,7 +129,7 @@ The installer will:
 Every check above runs before that `mkdir`. If any of them fails, the target is
 never created, nothing outside the installer's temporary workspace is written,
 and those temporary files are removed. If the directory has already been claimed
-and a later step fails — an empty domain answer, a container that will not start
+and a later step fails — for example, a container that will not start
 — the new directory is left in place with whatever it contains at that point;
 remove it yourself before retrying. It is always a directory the installer just
 created, never a pre-existing one.
@@ -650,7 +650,9 @@ done
 cmp -s "$SOURCE/server-image.json" "$BACKUP/server-image.json"
 cmp -s "$SOURCE/docker-compose.yml" "$BACKUP/docker-compose.yml"
 cp -p -- "$BACKUP/.env" "$BACKUP/etebase-server.ini" "$RECOVERY/"
-chmod 644 "$RECOVERY/etebase-server.ini"
+chmod 644 "$RECOVERY/etebase-server.ini" "$RECOVERY/success.html"
+# Keep this project name for backup.sh, update.sh and close-signups.sh.
+printf '\nCOMPOSE_PROJECT_NAME=%s\n' "$PROJECT" >> "$RECOVERY/.env"
 cd -- "$RECOVERY"
 compose=(docker compose --project-directory "$RECOVERY" --env-file "$RECOVERY/.env" -f "$RECOVERY/docker-compose.yml" -p "$PROJECT")
 services=(server)
@@ -697,6 +699,7 @@ the physical volume mounted at `/data` and `/var/lib/postgresql/data`.
 ### Back up
 
 ```bash
+install -d -m 700 ~/silentsuite-backups
 ./backup.sh backup ~/silentsuite-backups/$(date +%Y%m%d-%H%M%S)
 ```
 

@@ -39,6 +39,7 @@ image ID, and the physical volume mounted at `/data` and at
 ## Take a Verified Backup
 
 ```bash
+install -d -m 700 ~/silentsuite-backups
 ./backup.sh backup ~/silentsuite-backups/$(date +%Y%m%d-%H%M%S)
 ```
 

@@ -465,6 +465,9 @@ activate_target() {
   [ "$(key_digest "$TARGET_IMAGE_ID")" = "$SOURCE_KEY_DIGEST" ] || die "The server key changed on the target."
   docker stop "$candidate_id" >/dev/null
 
+  # The private umask staged this page as 0600, but the server container reads it
+  # under its own user through a bind mount.
+  chmod 644 "$RUN_DIR/target/success.html"
   for file in "${MANAGED_FILES[@]}"; do
     atomic_copy "$RUN_DIR/target/$file" "$INSTALL_DIR/$file"
   done
@@ -666,6 +669,9 @@ else
   echo "ERROR: 'docker compose' is not available."
   exit 1
 fi
+
+# Earlier updaters left the server's welcome page unreadable for its container.
+chmod a+r success.html 2>/dev/null || true
 
 echo "Pulling pinned images..."
 $COMPOSE pull

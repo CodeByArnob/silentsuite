@@ -65,6 +65,8 @@ migration_table() {
 }
 
 assert_original_bindings() {
+  # The server reads its welcome page through a bind mount, under its own user.
+  "$FIXTURE_REAL_DOCKER" exec silentsuite-server cat /app/etebase_server/templates/success.html >/dev/null
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{.Id}}' silentsuite-postgres)" = "$PG_ID" ]
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' silentsuite-server)" = "$SERVER_VOLUME" ]
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' silentsuite-postgres)" = "$PG_VOLUME" ]
@@ -287,6 +289,15 @@ probe read
 [ -z "$(migration_table)" ]
 [ "$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)" = "$ORIGINAL_KEY" ]
 "$FIXTURE_REAL_DOCKER" volume inspect "$SERVER_VOLUME" "$PG_VOLUME" >/dev/null
+
+# The helpers find the recovered stack from its own directory.
+(
+  unset COMPOSE_PROJECT_NAME
+  cd "$RECOVERED"
+  ./backup.sh inspect >/dev/null
+  ./close-signups.sh >/dev/null
+)
+"$FIXTURE_REAL_DOCKER" exec silentsuite-server cat /app/etebase_server/templates/success.html >/dev/null
 
 # An installation that hosts the web app, from the installer through an upgrade.
 "$FIXTURE_REAL_DOCKER" rm -f silentsuite-server silentsuite-postgres >/dev/null

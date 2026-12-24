@@ -1744,3 +1744,60 @@ def test_a_web_app_that_cannot_be_verified_stops_before_the_target_exists(worksp
     assert expected in result.stderr
     assert not install_dir(workspace).exists()
     assert leftover_temporaries(workspace) == []
+
+
+# ── Domain and signup helpers ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("domain", ["https://sync.example.test/", "sync.example.test:8443", "sync.example.test/path", "-x"])
+def test_a_domain_that_is_not_a_host_name_is_refused_before_any_download(workspace, domain):
+    workspace["release"].publish()
+
+    result = run_installer(workspace, env={"SILENTSUITE_DOMAIN": domain})
+
+    assert result.returncode != 0
+    assert "must be a host name" in result.stderr
+    assert not install_dir(workspace).exists()
+    assert not (workspace["fixtures"] / "requests.log").exists()
+
+
+def test_the_domain_prompt_repeats_until_it_gets_a_host_name(workspace):
+    workspace["release"].publish()
+
+    code, output = answer_prompts(workspace, "https://sync.example.test/\n\nsync.example.test\n\n")
+
+    assert code == 0, output
+    assert output.count("Enter only the host name") == 2
+    assert "allowed_host1 = sync.example.test\n" in (install_dir(workspace) / "etebase-server.ini").read_text()
+
+
+def test_close_signups_applies_the_setting_again_after_a_failed_run(workspace):
+    target = workspace["home"] / "installed"
+    target.mkdir()
+    (target / "close-signups.sh").write_bytes((ROOT / "self-host" / "close-signups.sh").read_bytes())
+    (target / ".env").write_text("ETEBASE_DISABLE_SIGNUP=false\n")
+    write_stub(
+        workspace["bin"],
+        "docker",
+        '#!/bin/bash\n[ "$2" = version ] && exit 0\necho "$*" >> "$SILENTSUITE_FIXTURES/docker.log"\nexit "${FAKE_UP:-0}"\n',
+    )
+    environment = {
+        **os.environ,
+        "PATH": f"{workspace['bin']}:{os.environ['PATH']}",
+        "SILENTSUITE_FIXTURES": str(workspace["fixtures"]),
+    }
+
+    def close(status):
+        return subprocess.run(
+            ["bash", str(target / "close-signups.sh")],
+            env={**environment, "FAKE_UP": status},
+            capture_output=True,
+            text=True,
+        )
+
+    assert close("1").returncode != 0
+    again = close("0")
+    assert again.returncode == 0, again.stderr
+    assert "now DISABLED" in again.stdout
+    assert (target / ".env").read_text() == "ETEBASE_DISABLE_SIGNUP=true\n"
+    assert (workspace["fixtures"] / "docker.log").read_text().count("up -d --force-recreate server") == 2

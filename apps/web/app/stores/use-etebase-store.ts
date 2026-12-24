@@ -1,6 +1,6 @@
 'use client'
 
-import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
+import { collectionPaused, currentUsage, FREE_NOTES, ownedCollections, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
@@ -4831,7 +4831,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const { account, collections: existing } = get()
     if (type !== 'preferences' && useAuthStore.getState().hostedPlan === 'free') {
       const usage = currentUsage()
-      const owned = existing[type].filter(c => usage?.ownedCollections.includes(c.uid) ?? c.accessLevel === 1)
+      const owned = ownedCollections(existing[type], usage)
       if (owned.length === 1 && type === 'calendar' && usage
         && isMarkedBirthdayCalendar(owned[0].uid, accountEpoch, get().accountFingerprint)) {
         // The server cannot recognise a generated calendar. Release its slot

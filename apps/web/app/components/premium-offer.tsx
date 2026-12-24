@@ -88,8 +88,18 @@ export function PremiumButton() {
     const outside = (event: MouseEvent) => {
       if (!areaRef.current?.contains(event.target as Node)) setOpen(false)
     }
+    // On the document: after a click on the pop-up's text, focus is no longer inside it.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      buttonRef.current?.focus()
+    }
     document.addEventListener('mousedown', outside)
-    return () => document.removeEventListener('mousedown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('keydown', escape)
+    }
   }, [open])
 
   // Store builds never link to web payment.
@@ -129,8 +139,7 @@ export function PremiumButton() {
         <div
           role="dialog"
           aria-label={t('title')}
-          onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}
-          className="absolute inset-x-2 top-full z-[100] mt-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-5 text-center shadow-lg [@container(min-width:38rem)]:left-auto [@container(min-width:38rem)]:right-0 [@container(min-width:38rem)]:w-80"
+          className="absolute inset-x-2 top-full z-[100] mt-1 max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-5 text-center shadow-lg [@container(min-width:38rem)]:left-auto [@container(min-width:38rem)]:right-0 [@container(min-width:38rem)]:w-80"
         >
           <button ref={closeRef} type="button" aria-label={t('close')} onClick={close} className={CLOSE}>
             <X className="h-5 w-5" aria-hidden="true" />

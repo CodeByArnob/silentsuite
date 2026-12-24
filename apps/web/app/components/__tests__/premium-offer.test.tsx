@@ -59,7 +59,7 @@ describe('Premium button', () => {
   it('closes on Escape and returns focus', () => {
     show(<PremiumButton />)
     fireEvent.click(opener())
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Close' }), { key: 'Escape' })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(opener()).toHaveFocus()
   })

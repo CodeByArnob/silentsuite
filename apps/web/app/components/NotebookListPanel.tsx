@@ -7,6 +7,7 @@ import { canWriteNotebook, useNotebookStore, type Notebook } from '@/app/stores/
 import { useNotebookNewNoteStore } from '@/app/stores/use-notebook-new-note-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useEtebaseStore, type CollectionDeleteRefusal } from '@/app/stores/use-etebase-store'
+import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -39,6 +40,7 @@ export function NotebookListPanel() {
   const notes = useNoteStore((s) => s.notes)
   const { createInNotebook, atLimitFor } = useNotebookNewNoteStore()
   const [isAdding, setIsAdding] = useState(false)
+  const offerPremiumIfFull = useNewCollectionOffer('notes')
   const [newName, setNewName] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Notebook | null>(null)
   const isCreatingRef = useRef(false)
@@ -146,7 +148,7 @@ export function NotebookListPanel() {
         </span>
         <button
           ref={addButtonRef}
-          onClick={() => setIsAdding(true)}
+          onClick={() => { if (!offerPremiumIfFull()) setIsAdding(true) }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >

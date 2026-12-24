@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import java.time.LocalDate
 import java.util.UUID
 
 /** Store only selections. A missing selected generation must never fall back to another account. */
@@ -46,6 +47,13 @@ internal data class WidgetOptions(
 
     fun account(context: Context): Account? = WidgetSettings.optedIn(context).singleOrNull {
         identity(context, it) == accountKey
+    }
+
+    /** The first day and number of days whose events a tapped row in this placement may open, or null. */
+    fun eventWindow(kind: WidgetKind?, selected: LocalDate?, today: LocalDate): Pair<LocalDate, Int>? = when (kind) {
+        WidgetKind.AGENDA -> today to days
+        WidgetKind.MONTH -> if (beneath && selected != null) selected to 1 else null
+        else -> null
     }
 
     fun save(context: Context, id: Int) {

@@ -8,7 +8,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -68,15 +67,8 @@ class AgendaWidgetProvider : AppWidgetProvider() {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                     data = Uri.parse("silentsuite-widget://agenda/$id/${options.token}")
                 })
-                val template = Intent(context, WidgetActionActivity::class.java).apply {
-                    action = WidgetActionActivity.EVENT
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    putExtra("token", options.token)
-                    data = Uri.parse("silentsuite-widget://agenda/$id/event/${options.token}")
-                }
-                val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-                views.setPendingIntentTemplate(R.id.widget_list, PendingIntent.getActivity(context, id, template,
-                    PendingIntent.FLAG_UPDATE_CURRENT or mutable))
+                views.setPendingIntentTemplate(R.id.widget_list,
+                    WidgetActionActivity.eventTemplate(context, id, options.token))
                 manager.updateAppWidget(id, views)
             }
             manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)

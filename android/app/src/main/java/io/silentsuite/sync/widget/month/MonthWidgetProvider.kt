@@ -182,6 +182,8 @@ class MonthWidgetProvider : AppWidgetProvider() {
                             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                             .putExtra(WidgetActionActivity.DATE, selected.toString())
                             .setData(Uri.parse("silentsuite-widget://month/$id/$selected/${config.token}")))
+                        views.setPendingIntentTemplate(R.id.widget_month_agenda,
+                            WidgetActionActivity.eventTemplate(context, id, config.token, selected))
                     }
                     val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)
                     val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 300)

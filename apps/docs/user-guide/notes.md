@@ -202,6 +202,7 @@ A second tab of the same account that is still signed in after another tab ended
 
 - If that end deleted the key the text is encrypted with, the second tab stores its own copy of that key again.
   - If you close the second tab before its own session ends, the sign-in page counts that text beside the kept changes, and says that it is encrypted with a key this browser keeps, not with your account's key. **Delete now** deletes it with them, as does another account opening in this browser, and it is deleted 30 days after it was first stored, as described below.
+  - If this site's data was cleared before the second tab stored that text, the sign-in page does not count it, and neither **Delete now** nor the 30 days delete it ([Encryption Explained](./encryption-explained.md) says what does). Close every SilentSuite tab before you clear the site's data.
   - Until then, anyone who can use this browser profile, or who has a copy of its files, can read that text.
   - The key, and the copy of the account's data the second tab stored with it, stay after that text is deleted, as for any tab signed in here: signing in again as the same account uses them, and another account's sign-in or **Log out** deletes them.
 - That end also recorded that the session ended, so this browser stores no other change for the account until you sign in again. That record stays while such text is left.

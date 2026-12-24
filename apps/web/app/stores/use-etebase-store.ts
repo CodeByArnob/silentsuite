@@ -54,6 +54,7 @@ import {
   type OfflineQueueAccountGuard,
   type QueueEntry,
   type ReplayCheckpoint,
+  OfflineQueueRefusedError,
   ReplayNotConfirmedError,
 } from '@/app/lib/offline-queue'
 import type { OfflineResume } from '@/app/lib/offline-resume'
@@ -3269,6 +3270,13 @@ async function queueOfflineUpdate(
     }
     if (options?.persistEncryptedOfflineContent) {
       await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
+      assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
+      // Another tab ended this account's session: the queue would refuse the edit, but only after its content
+      // and a key that opens it were stored, where no cleanup of an ended session looks. Asked after the
+      // account record above is written: an end from here on clears that record, and the writes below need it.
+      if (await hasSessionEnded(offlineQueueGuard.accountFingerprint)) {
+        throw new OfflineQueueRefusedError('The session of this account ended on this device: sign in again to save changes.')
+      }
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       // The encrypted envelope commit validates the account fingerprint
       // meta record. Seed that record first so a cold, flag-disabled

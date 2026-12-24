@@ -56,7 +56,6 @@ internal object RustSync {
         val claimed = ArrayList<UploadSnapshot>()
         val report = CalendarUploadReport<Pair<Item, UploadedChange>>(CollectionInfo.Type.CALENDAR)
 
-        val replaying = sync.rebuild || sync.failed.isNotEmpty()
         val handle = start(!sync.discardsChanges, number(sync.sharedToken), number(sync.remoteToken), sync.rebuild)
         check(handle != 0L)
         runs++
@@ -84,16 +83,15 @@ internal object RustSync {
                 fun item(slot: Long) = items[slot.toInt() - 1]
                 fun claim(slot: Long) = claimed[slot.toInt() - 1]
                 answer = 0
-                when ((command and 255).toInt()) {
-                    1 -> sync.checkRun()
+                if (command and 128 != 0L) sync.checkRun()
+                when ((command and 127).toInt()) {
                     2 -> {
                         val response = sync.fetch(optional(argument))
                         page = response.data
                         page.forEach(::describe)
                         answer = (number(response.stoken) shl 1) or (if (response.isDone) 1L else 0L)
                     }
-                    // Only a listing from the start asks about device edits; skip the lookup otherwise.
-                    3 -> if (replaying && sync.hasPendingChange(page[argument.toInt()])) answer = 1
+                    3 -> if (sync.hasPendingChange(page[argument.toInt()])) answer = 1
                     4 -> if (!sync.apply(page[argument.toInt()])) answer = 1
                     5 -> sync.keepLocalChange(page[argument.toInt()])
                     6 -> sync.markFailed(name(argument), true)

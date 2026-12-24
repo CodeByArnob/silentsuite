@@ -15,13 +15,15 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-// Commands are `argument << CODE_BITS | code`.
+// Commands are `argument << CODE_BITS | code`, plus CHECK_FIRST. Every command wakes the other
+// thread, which costs a phone about 2 ms, so the listing sends one command for most items.
 const CODE_BITS: u32 = 8;
-const CODE: i64 = (1 << CODE_BITS) - 1;
+const CODE: i64 = CHECK_FIRST - 1;
+/// The caller must check that its run may go on before it does the command.
+const CHECK_FIRST: i64 = 1 << 7;
 /// Two arguments travel as `first << PAIR_BITS | second`.
 const PAIR_BITS: u32 = 27;
 
-const CHECK: i64 = 1;
 const FETCH: i64 = 2;
 const LOCAL: i64 = 3;
 const APPLY: i64 = 4;
@@ -71,7 +73,6 @@ const UNRESOLVED: i64 = 3;
 const UNAVAILABLE: i64 = 4;
 
 // Replies. FETCH answers `cursor << 1 | done`, with cursor 0 for none.
-const LOCAL_PENDING: i64 = 1;
 const APPLY_INVALID: i64 = 1;
 const YES: i64 = 1;
 
@@ -164,13 +165,22 @@ struct Host {
     page: Option<Rc<Rows>>,
     /// What this run uploaded, for the listing after it.
     uploads: Option<upload::UploadRun<Host>>,
+    /// Only a listing from the start asks about local changes.
+    replaying: bool,
+    /// CHECK_FIRST for the next command, or 0.
+    check: i64,
 }
 
 impl Host {
-    fn ask(&mut self, code: i64, argument: i64) -> Result<Answer, Failure> {
+    fn send(&mut self, code: i64, argument: i64) -> Result<(), Failure> {
+        let check = std::mem::take(&mut self.check);
         self.commands
-            .send(argument << CODE_BITS | code)
-            .map_err(|_| Failure::Stopped)?;
+            .send(argument << CODE_BITS | check | code)
+            .map_err(|_| Failure::Stopped)
+    }
+
+    fn ask(&mut self, code: i64, argument: i64) -> Result<Answer, Failure> {
+        self.send(code, argument)?;
         self.answers.recv().map_err(|_| Failure::Stopped)
     }
 
@@ -214,7 +224,8 @@ impl Destination for Host {
     type Error = Failure;
 
     fn check_run(&mut self) -> Result<(), Failure> {
-        self.tell(CHECK, 0)
+        self.check = CHECK_FIRST;
+        Ok(())
     }
 
     fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Failure> {
@@ -228,7 +239,7 @@ impl Destination for Host {
         let row = self.row(item);
         Ok(Local {
             pending_upload_etag,
-            pending: self.ask(LOCAL, row)?.value & LOCAL_PENDING != 0,
+            pending: self.replaying && self.flag(LOCAL, row)?,
             contact_etag: None,
         })
     }
@@ -295,7 +306,8 @@ impl upload::Adapter for Host {
     type Snapshot = i64;
 
     fn check_run(&mut self) -> Result<(), Failure> {
-        self.tell(CHECK, 0)
+        self.check = CHECK_FIRST;
+        Ok(())
     }
 
     fn prepare_local(&mut self) -> Result<(), Failure> {
@@ -394,7 +406,8 @@ impl restore::Adapter for Host {
     type Content = i64;
 
     fn check_run(&mut self) -> Result<(), Failure> {
-        self.tell(CHECK, 0)
+        self.check = CHECK_FIRST;
+        Ok(())
     }
 
     fn prepare(&mut self) -> Result<(), Failure> {
@@ -480,6 +493,8 @@ fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
         answers,
         page: None,
         uploads: None,
+        replaying: plan.rebuild || !plan.blocked.is_empty(),
+        check: 0,
     };
     let (kind, count) = match runner::sync(plan, &mut host) {
         Ok(Report { outcome, discarded }) => {
@@ -496,9 +511,7 @@ fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
         Err(Failure::Unavailable) => (UNAVAILABLE, 0),
         Err(Failure::Stopped) => return,
     };
-    let _ = host
-        .commands
-        .send((count << KIND_BITS | kind) << CODE_BITS | DONE);
+    let _ = host.send(DONE, count << KIND_BITS | kind);
 }
 
 enum State {
@@ -610,12 +623,8 @@ pub fn close(handle: i64) {
 mod tests {
     use super::*;
 
-    /// Answers CHECK itself and returns the next command that does something.
     fn advance(handle: i64, answer: i64) -> (i64, i64) {
-        let mut command = next(handle, answer);
-        while command == CHECK {
-            command = next(handle, 0);
-        }
+        let command = next(handle, answer);
         (command & CODE, command >> CODE_BITS)
     }
 
@@ -634,9 +643,7 @@ mod tests {
         assert_eq!(listing(run), (FETCH, 7));
         row(run, 21, 31, false);
         row(run, 22, 32, true);
-        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
-        assert_eq!(advance(run, 0), (APPLY, 0));
-        assert_eq!(advance(run, 0), (LOCAL, 1));
+        assert_eq!(advance(run, 9 << 1 | 1), (APPLY, 0));
         assert_eq!(advance(run, 0), (APPLY, 1));
         assert_eq!(advance(run, 0), (SAVE_CURSOR, 9));
         assert_eq!(advance(run, 0), (POST_PROCESS, 0));
@@ -704,9 +711,7 @@ mod tests {
         row(run, 21, 43, false);
         assert_eq!(advance(run, 9 << 1 | 1), (IS_PENDING, 5));
         // The echo is skipped. A later revision from another device still applies.
-        assert_eq!(advance(run, YES), (LOCAL, 0));
-        assert_eq!(advance(run, LOCAL_PENDING), (LOCAL, 1));
-        assert_eq!(advance(run, LOCAL_PENDING), (APPLY, 1));
+        assert_eq!(advance(run, YES), (APPLY, 1));
         close(run);
     }
 
@@ -783,9 +788,7 @@ mod tests {
         assert_eq!(listing(run), (FETCH, 0));
         row(run, 21, 31, false);
         row(run, 21, 33, false);
-        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
-        assert_eq!(advance(run, 0), (APPLY, 0));
-        assert_eq!(advance(run, 0), (LOCAL, 1));
+        assert_eq!(advance(run, 9 << 1 | 1), (APPLY, 0));
         assert_eq!(advance(run, 0), (APPLY, 1));
         close(run);
     }
@@ -795,8 +798,7 @@ mod tests {
         let run = start(true, 7, 9, false);
         assert_eq!(listing(run), (FETCH, 7));
         row(run, 21, 31, false);
-        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
-        assert_eq!(advance(run, 0), (APPLY, 0));
+        assert_eq!(advance(run, 9 << 1 | 1), (APPLY, 0));
         assert_eq!(advance(run, APPLY_INVALID), (MARK_FAILED, 21));
         assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
         close(run);
@@ -810,8 +812,8 @@ mod tests {
         row(run, 21, 31, false);
         row(run, 22, 32, false);
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
-        assert_eq!(advance(run, LOCAL_PENDING), (LOCAL, 1));
-        assert_eq!(advance(run, LOCAL_PENDING), (KEEP_EDIT, 1));
+        assert_eq!(advance(run, YES), (LOCAL, 1));
+        assert_eq!(advance(run, YES), (KEEP_EDIT, 1));
         assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
         close(run);
     }
@@ -821,6 +823,18 @@ mod tests {
         let run = start(true, 9, 9, false);
         assert_eq!(listing(run), (POST_PROCESS, 0));
         assert_eq!(advance(run, 0), (DONE, SKIPPED));
+        close(run);
+    }
+
+    #[test]
+    fn the_run_check_travels_with_the_command_it_guards() {
+        let run = start(true, 7, 9, false);
+        assert_eq!(listing(run), (FETCH, 7));
+        row(run, 21, 31, false);
+        assert_eq!(next(run, 9 << 1 | 1), CHECK_FIRST | APPLY);
+        // Marking the item as failed needs a check of its own.
+        assert_eq!(next(run, APPLY_INVALID), 21 << CODE_BITS | CHECK_FIRST | MARK_FAILED);
+        assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
         close(run);
     }
 

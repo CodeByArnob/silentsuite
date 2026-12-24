@@ -1542,7 +1542,7 @@ export default function NotesPage() {
   if (!enabled && isAndroidBundle) {
     return (
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('disabledTitle')}</h2>
+        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">{androidNotes('nativeOwns')}</p>
         <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openExperimentalSettings')}</Link>
       </section>
@@ -2178,22 +2178,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           leaves no room. Spacing is tighter on phones, where Back and both parts share the row. */}
       <div ref={headingRowRef} className={`flex flex-wrap items-center justify-between gap-x-1 gap-y-2 md:gap-x-3 ${noteReplacesHeading ? layout.headingRowOpen : ''}`}>
         <div className="flex flex-1 items-center gap-1 md:gap-3">
-          {/* Notes is experimental only in the Android app. There the title is for screen readers only,
-              and the explicit space keeps the accessible name "Notes Experimental". The heading takes
-              focus only from code, as the last place left when a row or button is gone. */}
+          {/* In the Android app the title is for screen readers only. The heading takes focus only
+              from code, as the last place left when a row or button is gone. */}
           <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[rgb(var(--foreground))]">
             <span className={isAndroidBundle ? 'sr-only' : undefined}>{t('title')}</span>
-            {isAndroidBundle && (
-              <>
-                {' '}
-                <span
-                  data-testid="notes-experimental-label"
-                  className="text-xs font-medium text-[rgb(var(--muted))]"
-                >
-                  {t('experimentalWebOnly')}
-                </span>
-              </>
-            )}
           </h2>
         </div>
         <div className={`ml-auto flex max-w-full items-center gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>

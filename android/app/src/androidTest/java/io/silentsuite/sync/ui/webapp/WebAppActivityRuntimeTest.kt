@@ -1928,6 +1928,48 @@ class WebAppActivityRuntimeTest {
         }
     }
 
+    @Test
+    fun webHomeShowsWebNotesUnlessNativeNotesAreOnOrUnsynced() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        fun homeNotesOwner(account: Account): String = launchWebHome(account).use { scenario ->
+            awaitPage(scenario, START_TITLE)
+            loadSettings(scenario)
+            settingsCommand(scenario, "readPresentation").getJSONObject("result").getString("notesEditor")
+        }
+        fun homeAccount(prefix: String) = addHostedAccount(prefix).also { account ->
+            assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+        }
+        withHomeFixture {
+            val unused = homeAccount("home-notes-unused")
+            val row = identity(unused)
+            assertEquals("web", homeNotesOwner(unused))
+            assertFalse(AccountSettings.notesEnabled(manager, unused))
+            // The same write as confirming the Android editor in Settings: it stays chosen.
+            assertTrue(AccountSettings.writeNotesEditor(manager, unused, row.creationId,
+                checkNotNull(WebCalendar.get().ownProfile(row)).name, AccountSettings.Companion.NotesEditor.NATIVE,
+                enableNative = true))
+            assertEquals("native", homeNotesOwner(unused))
+
+            val native = homeAccount("home-notes-native")
+            assertTrue(AccountSettings.writeNotesEnabled(manager, native, true))
+            assertEquals("native", homeNotesOwner(native))
+
+            val pending = homeAccount("home-notes-pending")
+            val pendingRow = identity(pending)
+            val store = PendingNotesStore.forIdentity(context, pendingRow.type, pendingRow.name, pendingRow.creationId)
+            val note = "fixture-home-pending"
+            try {
+                assertTrue(store.saveLocal(note, "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
+                    is PendingNotesStore.SaveOutcome.Saved)
+                assertEquals("native", homeNotesOwner(pending))
+                assertEquals(1, store.unsynced().count)
+            } finally {
+                store.discard(note)
+            }
+            assertEquals("web", homeNotesOwner(pending))
+        }
+    }
+
     internal fun newReminderOwner(): ReminderDelivery.Owner? {
         if (refusedByAWebViewWithoutSettingsChannel()) return null
         val account = addHostedAccount("reminder")

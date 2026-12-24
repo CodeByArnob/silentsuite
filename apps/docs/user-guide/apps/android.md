@@ -1,6 +1,6 @@
 # SilentSuite for Android
 
-SilentSuite has its own Android app for end-to-end encrypted sync of your calendar, contacts, and tasks, plus an experimental notes editor. It's a maintained fork of the EteSync Android app, pre-configured to work with SilentSuite.
+SilentSuite has its own Android app for end-to-end encrypted sync of your calendar, contacts, tasks and notes. It's a maintained fork of the EteSync Android app, pre-configured to work with SilentSuite.
 
 ## What You Get
 
@@ -216,9 +216,15 @@ For tasks, use:
 - [Tasks.org](./tasks-org.md) (15.14 or later) can use this SilentSuite app for sync. Choose **Continue without sync** when you first open Tasks.org, then follow the permission and sync steps in the Tasks.org guide. The guide also covers direct EteSync setup.
 - **OpenTasks** -- reads tasks from the Android task provider populated by SilentSuite.
 
-## Notes (experimental)
+## Notes
 
-The app can show and edit your encrypted [notes](../notes.md). Notes is off by default and is turned on per account:
+In the new overview, open **Notes** from the menu to read and write your encrypted [notes](../notes.md). There is nothing to turn on, and it works like Notes in the [web app](../notes.md). Opening Notes for the first time creates a notebook if you have none.
+
+If you already use the Android editor below, the app keeps it. To change editors, open **Settings → Experimental** and tap **Use web Notes editor** or **Use Android Notes editor**. Sync pending changes first.
+
+## Android Notes editor (experimental)
+
+The classic overview has its own Notes editor. It is off by default and is turned on per account:
 
 1. Open **Settings → Experimental** for the account.
 2. Turn on **Notes**. The app tries to sync your notebooks right away.

@@ -2,7 +2,7 @@
 
 Your notes are end-to-end encrypted by default. People you share a notebook with in SilentSuite can read its notes. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that notebook.
 
-You can use Notes in the web app, including in a phone's browser, and in the Android app, where it is still experimental and off by default. Most of this page describes the web app; [Notes on Android](./apps/android.md#notes-experimental) covers the Android app.
+You can use Notes in the web app, including in a phone's browser, and in the Android app. The Android app's new overview has the same Notes as the web app. Its classic overview has a separate editor that is experimental and off by default. Where this page says something is different in the Android app, it means that [Android editor](./apps/android.md#android-notes-editor-experimental).
 
 Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes) collection type (`etebase.md.note`), so existing EteSync Notes notebooks on the same account appear in SilentSuite without conversion.
 
@@ -12,7 +12,7 @@ Open **Notes** from the navigation. In the web app, Notes is there for every acc
 
 If your account has no notebooks yet, opening Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in, or while your account is read-only.
 
-In the Android app, Notes is still experimental and is turned on per account; see [Notes on Android](./apps/android.md#notes-experimental).
+In the Android app's new overview, **Notes** is in the menu too; see [Notes on Android](./apps/android.md#notes).
 
 ## Notebooks
 

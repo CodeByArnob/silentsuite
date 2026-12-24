@@ -180,16 +180,11 @@ describe('Notes in the Android bundle', () => {
     expect(androidDomainCanWrite('notes')).toBe(false)
   })
 
-  it('keeps the compact Experimental label inside the Notes heading in the Android app', async () => {
+  it('shows no Experimental label in the Android app', async () => {
     bundle()
     await screen.findByRole('button', { name: 'New note' })
-    // One label, attached to the heading so screen readers announce it as part of the name, with no
-    // responsive hiding: the same DOM serves every layout. Browsers show no label (page.test.tsx).
-    const label = screen.getByTestId('notes-experimental-label')
-    expect(screen.getAllByTestId('notes-experimental-label')).toHaveLength(1)
-    expect(label).toHaveTextContent(/^Experimental$/)
-    expect(label.className).not.toMatch(/(^|\s)(hidden|md:hidden|lg:hidden|max-md:hidden)(\s|$)/)
-    expect(label.parentElement).toBe(screen.getByRole('heading', { level: 2, name: 'Notes Experimental' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
   })
 
   it('requires the authenticated bound profile and its exact fingerprint', async () => {

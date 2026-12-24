@@ -397,8 +397,6 @@
     "deleteNotebookUnsaved": "Blocco appunti non eliminato: una nota al suo interno ha modifiche non ancora presenti sul server, ad esempio una nota segnata come Non salvata. Non è stato eliminato nulla.",
     "deleteNotebookChanged": "Blocco appunti non eliminato: questo browser non ha potuto confermare di mostrarne tutto il contenuto. Non è stato eliminato nulla.",
     "deleteNotebookUnreadable": "Blocco appunti non eliminato: contiene una nota che questo browser non riesce a leggere. L'eliminazione non può essere annullata, quindi l'app web non elimina una nota che non può mostrarti. Non è stato eliminato nulla.",
-    "experimentalWebOnly": "Sperimentale",
-    "disabledTitle": "Le note sono una funzione sperimentale",
     "openExperimentalSettings": "Apri le impostazioni sperimentali",
     "cancel": "Annulla"
   },
@@ -1603,7 +1601,7 @@
       },
       "notes": {
         "lead": "Restano in SilentSuite",
-        "detail": "Leggi e scrivi le note qui in questa app. Le note sono sperimentali: attivale nelle Impostazioni."
+        "detail": "Leggi e scrivi le note qui in questa app."
       }
     },
     "infoSync": "Ogni modifica si sincronizza tramite SilentSuite con crittografia end-to-end.",

@@ -316,6 +316,13 @@ def run(environ=os.environ, connect=None, retry_on=(Exception,), log=print) -> N
         initialised = database_initialised(connection)
     finally:
         connection.close()
+    # prepare_folder misses a link written with a trailing slash, because lstat follows it.
+    # v0.5.27-beta accepted that, so only a new database is refused; an existing one keeps starting.
+    credentials = locations["credentials_dir"]
+    if os.path.islink(credentials.rstrip("/")):
+        if not initialised:
+            raise SetupError(f"{credentials} is not a plain folder (links are refused). Use the folder it points to.")
+        log(f"[setup] warning: {credentials} is a link; set ETEBASE_CREDENTIALS_DIR to the folder it points to.")
     ensure_credentials(locations, initialised, log=log)
     log(
         "[setup] ready. The installation password is in "

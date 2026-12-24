@@ -214,6 +214,36 @@ def test_refuses_a_symbolic_link_instead_of_a_folder(data, tmp_path, folder):
     assert list(target.iterdir()) == []
 
 
+def test_refuses_a_linked_credentials_folder_with_a_trailing_slash_on_a_new_database(data, tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (data / "credentials").symlink_to(target)
+
+    with pytest.raises(SetupError, match="links are refused"):
+        _run(data, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert list(target.iterdir()) == []
+    assert not (data / "secret.txt").exists()
+
+
+def test_an_existing_install_with_a_linked_credentials_folder_still_starts(data, tmp_path):
+    _run(data)
+    target = tmp_path / "elsewhere"
+    (data / "credentials").rename(target)
+    (data / "credentials").symlink_to(target)
+
+    lines = _run(data, initialised=True, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert any("warning" in line and "is a link" in line for line in lines)
+
+
+def test_a_trailing_slash_on_a_plain_credentials_folder_is_accepted(data):
+    lines = _run(data, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert _files(data)["owner"].exists()
+    assert not any("warning" in line for line in lines)
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 def test_explains_a_folder_this_user_cannot_write(data):
     (data / "credentials").mkdir(mode=0o500)

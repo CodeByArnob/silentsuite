@@ -265,6 +265,19 @@ describe('an offline save after another account signed in in another tab', () =>
   })
 })
 
+it('a new calendar event is refused with a message, not queued under the other key, when another tab signs in to another account before it is encrypted', async () => {
+  const calendar = await openEvent()
+  // The databases stay open, so the save's only read of the stored key is the one it encrypts with.
+  const expectSignedIn = await anotherTabSignsIn('another account', 'before the key is read')
+
+  expect(await calendar.create('Of this account')).toBeNull()
+
+  expectSignedIn()
+  expect(await getAll()).toEqual([])
+  expect(await storedCacheItems()).toEqual([])
+  expect(vi.mocked(showErrorToast).mock.calls).toEqual([['Failed to save event for offline sync. Please try again.']])
+})
+
 describe('an offline edit after another tab ended the session of this account', () => {
   let uninstallLocks: () => void
   beforeEach(() => { uninstallLocks = installLocks() })

@@ -1471,6 +1471,18 @@ async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
 }
 
 /**
+ * Text let go of while a Discard of its record runs here: whether the record still holds it once that Discard
+ * has ended, as when it did not go through. Without such a Discard nothing is read.
+ */
+async function heldAfterDiscard(id: string, text: NoteText): Promise<boolean> {
+  const record = letGoText(id, text)?.record
+  const discard = record && heldRecordDiscards.get(record)
+  if (!discard) return false
+  await discard.catch(() => false)
+  return stillHeldInRecord(id, text)
+}
+
+/**
  * After a save stopped because its held text was discarded or replaced while it ran: whether that text is to
  * be sent after all, as a Discard that was still running did not go through, or another tab only stored this
  * same text in the record again. A save the page dropped (`run`) stays dropped, also once the note's let-go is
@@ -1479,8 +1491,7 @@ async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
  */
 async function heldTextWantedAfterAll(id: string, text: NoteText, run: HeldTextRun): Promise<boolean> {
   await heldTextDiscardRunning(id, text)?.catch(() => false)
-  const letGoRecord = letGoText(id, text)?.record
-  if (letGoRecord) await heldRecordDiscards.get(letGoRecord)?.catch(() => false)
+  if (await heldAfterDiscard(id, text)) return true
   return letGoText(id, text) ? stillHeldInRecord(id, text) : !run.dropped
 }
 
@@ -2616,7 +2627,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const heldAtStart = text !== undefined && (capture?.heldWhenCaptured === true || heldDraftIs(id, text))
       if (capture && text && mayHaveLetGo(id, text)) {
         const accountEpoch = getAccountEpoch()
-        if ((letGoText(id, text) || await recordNoLongerHolds(id, text)) && !await stillHeldInRecord(id, text)) {
+        if ((letGoText(id, text) || await recordNoLongerHolds(id, text)) && !await stillHeldInRecord(id, text) && !await heldAfterDiscard(id, text)) {
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           return savedElsewhereOnly(id, text, capture, accountEpoch)
         }

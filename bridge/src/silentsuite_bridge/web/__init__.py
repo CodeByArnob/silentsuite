@@ -14,6 +14,7 @@ import hmac
 import html
 import json
 import logging
+import os
 import secrets
 import threading
 import time
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 
 from radicale.web import BaseWeb
 
-from .. import activity, config, etebase_transport, sync_reports
+from .. import activity, config, etebase_transport, session_key, sync_reports
 from ..local_cache import CacheServerIdentityError
 from ..privacy_logging import bounded_exception_class
 from ..radicale.creds import CREDENTIALS_LOCK, Credentials
@@ -1301,6 +1302,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
             <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
             <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
+            <h4 style="font-size:13px;color:#ccc;margin:16px 0 8px;">Sign-in key</h4>
+            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="sessionKeyProtection" onchange="updateSessionKeyProtection(this)"{{SESSION_KEY_CHECKED}}> Keep the sign-in key in this computer's credential store</label>
+            <span id="sessionKeySaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="fingerprint-help">A copy of the Bridge folder then can't open your account. Applies at the next start.</div>{{SESSION_KEY_STATUS}}
         </div>
 
         {{BIRTHDAYS_SETTINGS}}
@@ -1803,6 +1808,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .catch(function() { return null; });
             }
+            function updateSessionKeyProtection(box) {
+                var st = document.getElementById('sessionKeySaveStatus');
+                var wanted = box.checked;
+                box.disabled = true;
+                st.textContent = 'Saving...';
+                st.style.color = '#888';
+                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({sessionKeyProtection: wanted})})
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        box.checked = data.sessionKeyProtection === true;
+                        st.textContent = 'Saved';
+                    })
+                    .catch(function(error) {
+                        box.checked = !wanted;
+                        st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
+                        st.style.color = '#ff8a8a';
+                    })
+                    .then(function() { box.disabled = false; });
+            }
             function updateOutboundSharing(box) {
                 var st = document.getElementById('outboundSharingSaveStatus');
                 var wanted = box.checked;
@@ -2268,6 +2292,10 @@ def _render_dashboard():
                 error = account_errors[user]
                 error_text = {
                     REAUTH_REQUIRED: REAUTH_REQUIRED_TEXT,
+                    "SessionKeyLocked": (
+                        "The sign-in key can't be read. Unlock the credential store or check the key file."
+                    ),
+                    "SessionKeyMissing": "The sign-in key is missing. Sign in again.",
                     "SyncTimeout": "The sync request timed out.",
                     "DavUnresolvedItemsError": "Some items could not be reconciled with DAV clients.",
                 }.get(error, "This account failed to sync.")
@@ -2379,6 +2407,18 @@ def _render_dashboard():
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
     page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
+    # A key file turns the feature on by itself, so the box cannot turn it off.
+    key_file = bool(os.environ.get(session_key.KEY_FILE_ENV))
+    page = page.replace(
+        "{{SESSION_KEY_CHECKED}}", (" checked" if session_key.enabled() else "") + (" disabled" if key_file else ""),
+    )
+    page = page.replace(
+        "{{SESSION_KEY_STATUS}}",
+        '<div id="sessionKeyStatus" role="status" style="font-size:12px;color:#ff8a8a;margin-top:6px;">'
+        "The sign-in key can't be used. Unlock the credential store or check the key file, "
+        "then restart the Bridge.</div>"
+        if session_key.status() == "unavailable" else "",
+    )
     # Last, so nothing in it (account names) is taken for another placeholder.
     page = page.replace("{{BIRTHDAYS_SETTINGS}}", _render_birthdays_settings(users, esc))
 
@@ -3293,6 +3333,8 @@ class Web(BaseWeb):
                 "e2eeLockPrefix": config.E2EE_LOCK_PREFIX,
                 config.OUTBOUND_SHARING_SETTING: sharing_enabled,
                 "outboundSharingStatus": sharing_status(sharing_enabled),
+                session_key.SETTING: session_key.enabled(),
+                "sessionKeyStatus": session_key.status(),
             }
             return _json_response(200, data)
 
@@ -3391,7 +3433,7 @@ class Web(BaseWeb):
                 return _json_response(400, {"error": "Settings must be a JSON object"})
             # Checked before any write so a bad value never leaves a half-applied update.
             sharing = config.OUTBOUND_SHARING_SETTING
-            for key in ("e2eeLockPrefix", sharing):
+            for key in ("e2eeLockPrefix", sharing, session_key.SETTING):
                 if key in data and not isinstance(data[key], bool):
                     return _json_response(400, {"error": f"{key} must be true or false"})
 
@@ -3470,6 +3512,17 @@ class Web(BaseWeb):
                 except (config.SettingsFileError, OSError):
                     return _json_response(500, {"error": "Could not save the external sharing setting"})
                 saved[sharing] = config.outbound_sharing_enabled()
+            if session_key.SETTING in data:
+                # Existing sessions move at the next start, before any account is restored.
+                try:
+                    config.save_settings({session_key.SETTING: data[session_key.SETTING]})
+                except config.SettingsDurabilityError:
+                    return _json_response(500, {"error": "Sign-in key setting was not confirmed durable"})
+                except config.SettingsLockError:
+                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
+                except (config.SettingsFileError, OSError):
+                    return _json_response(500, {"error": "Could not save the sign-in key setting"})
+                saved[session_key.SETTING] = session_key.enabled()
             return _json_response(200, saved)
 
         return (404, {}, b"Not found")

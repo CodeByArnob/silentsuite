@@ -5,7 +5,9 @@ on:
     paths:
       - native/core/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
+      - packages/core/src/utils/zoned-time.ts
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
@@ -14,7 +16,9 @@ on:
     paths:
       - native/core/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
+      - packages/core/src/utils/zoned-time.ts
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
@@ -52,26 +56,6 @@ jobs:
           components: clippy, rustfmt
       - name: Check out and patch etebase-rs
         run: scripts/prepare-etebase.sh
-      # BOOTSTRAP: removed once the lockfiles are committed.
-      - name: Update the lockfiles and format
-        run: |
-          for dir in . ../linux; do
-            (cd $dir && cargo metadata --format-version 1 > /dev/null
-              cargo update -p sodiumoxide --precise 0.2.6
-              cargo update -p libsodium-sys --precise 0.2.6)
-          done
-          cargo fmt
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'Linux'
-        with:
-          name: bootstrap
-          path: |
-            native/core/Cargo.lock
-            native/core/src
-            native/linux/Cargo.lock
-      - name: Compile everything
-        if: runner.os == 'Linux'
-        run: cargo clippy --all-targets
       - name: Test
         run: cargo test --locked
       - name: Build and generate the Swift bindings

@@ -349,7 +349,7 @@ printf 'Installed and upgraded an installation that hosts the web app.\n'
 # can still be upgraded.
 "$FIXTURE_REAL_DOCKER" rm -f silentsuite-server silentsuite-postgres silentsuite-web >/dev/null
 export COMPOSE_PROJECT_NAME="$ADDED_PROJECT"
-SILENTSUITE_DIR="$FIXTURE_WORK/added-install" SILENTSUITE_DOMAIN=localhost SILENTSUITE_WEB_APP=no \
+SILENTSUITE_DIR="$FIXTURE_WORK/added-install" SILENTSUITE_DOMAIN=localhost SILENTSUITE_PROXY_NETWORK= SILENTSUITE_WEB_APP=no \
   bash "$ROOT/self-host/install.sh" --version "$FIXTURE_TRANSFERRED" > "$FIXTURE_WORK/added-install-log"
 cd "$FIXTURE_WORK/added-install"
 [ ! -e docker-compose.override.yml ]

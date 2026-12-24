@@ -135,7 +135,7 @@ In the Android app, open the note, open the menu in the top bar, and choose **Mo
 
 A note cannot change notebooks on the server, so a move creates the note again in the other notebook and then deletes the original. Other devices see the note appear in the new notebook and leave the old one, and its revision history starts over.
 
-In the web app, if the server cannot confirm the original's delete, for example because it answered with a server error, the original may already be gone. The web app keeps the new note and sends the original's delete again, which deletes the original only if it has not changed since you moved it and the new note is still there. If you delete the new note before that, or another device deletes it or its notebook, the original stays in its old notebook. If it cannot queue that delete in this browser, after a server error or a dropped connection, a message says the move was not confirmed and the note may be in both notebooks. The message stays until you close it. Check after the next sync before you move it again.
+In the web app, if the server cannot confirm the original's delete, for example because it answered with a server error, the original may already be gone. The web app keeps the new note and sends the original's delete again, which deletes the original only if it has not changed since you moved it and the new note is still there. If you delete the new note before that, or another device deletes it or its notebook, the original stays in its old notebook. If it cannot queue that delete in this browser, after a server error or a dropped connection, a message says the move was not confirmed and the note may be in both notebooks. The message doesn't time out. Check after the next sync before you move it again.
 
 ## Saving
 
@@ -428,7 +428,7 @@ Each file starts with a YAML header (frontmatter) holding the note's `title` and
 - Names longer than 60 bytes (60 unaccented letters, or 20 Chinese or Japanese characters) are cut.
 - Names that would be the same get a number, such as `Ideas (2).md`.
 
-The export lists your notebooks and notes from the server again, so it needs a connection, and decrypts every note in your browser: no note title, text, or notebook name is sent anywhere. A note that cannot be decrypted is left out, and a message says how many were left out. The message stays until you close it. Changes to notes that are still waiting to sync on that device are not included until they sync. The `.zip` itself is not encrypted, so anyone who gets the file can read your notes. Links to contacts are not exported (see [Linked Contacts](#linked-contacts)).
+The export lists your notebooks and notes from the server again, so it needs a connection, and decrypts every note in your browser: no note title, text, or notebook name is sent anywhere. A note that cannot be decrypted is left out, and a message says how many were left out. The message doesn't time out. Changes to notes that are still waiting to sync on that device are not included until they sync. The `.zip` itself is not encrypted, so anyone who gets the file can read your notes. Links to contacts are not exported (see [Linked Contacts](#linked-contacts)).
 
 ## Keyboard and Screen Readers
 

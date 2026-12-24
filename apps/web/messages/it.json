@@ -119,7 +119,7 @@
     "checkAgain": "Controlla di nuovo",
     "finishInBrowser": "Completa nel browser",
     "logOut": "Esci",
-    "offline": "Sei ancora connesso. SilentSuite si apre quando torna la connessione.",
+    "offline": "L'accesso è ancora attivo. SilentSuite si apre quando torna la connessione.",
     "logOutOffline": "Uscire? Le modifiche non sincronizzate verranno eliminate."
   },
   "KeptChanges": {

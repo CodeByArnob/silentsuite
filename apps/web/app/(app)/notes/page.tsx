@@ -2072,6 +2072,20 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
   const focusBack = useCallback(() => backRef.current?.focus(), [])
+  // Back hides when the screen widens and the list comes back beside the note, so the open note's row takes its
+  // focus. Chromium can take the focus away before this effect runs; the blur then finds Back already hidden.
+  const backHidWithFocus = useRef(false)
+  useLayoutEffect(() => {
+    const hid = backHidWithFocus.current
+    backHidWithFocus.current = false
+    if (isOnePane || !selectedNote) return
+    const active = document.activeElement
+    if (active === backRef.current || (hid && (active === null || active === document.body))) {
+      setFocusRequest({ kind: 'row', id: selectedNote.id })
+    }
+    // Only when the layout changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnePane])
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
@@ -2136,6 +2150,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       <button
         ref={backRef}
         type="button"
+        onBlur={(event) => { backHidWithFocus.current = event.currentTarget.getClientRects().length === 0 }}
         onClick={() => {
           // Back returns focus to the note's row, which this hides on a narrow layout.
           setFocusRequest({ kind: 'row', id: selectedNote.id })

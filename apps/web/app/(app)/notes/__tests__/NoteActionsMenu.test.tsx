@@ -42,6 +42,14 @@ describe('NoteActionsMenu', () => {
     expect(within(menu).getAllByRole('separator')).toHaveLength(1)
   })
 
+  it('gives its items a 44px target on touch screens at every width, as the button has', () => {
+    const { button } = setup([link(), del()])
+    fireEvent.click(button)
+    for (const item of screen.getAllByRole('menuitem')) {
+      expect(item).toHaveClass('max-md:min-h-[44px]', '[@media(pointer:coarse)]:min-h-[44px]')
+    }
+  })
+
   it('opens on the first item with Enter, Space or ArrowDown, and on the last with ArrowUp', () => {
     const { button } = setup([link(), del()])
     fireEvent.click(button) // what Enter and Space do on a button

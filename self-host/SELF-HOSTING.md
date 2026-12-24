@@ -6,6 +6,8 @@ Run your own SilentSuite sync server. Your data stays on your hardware, fully en
 
 You run the SilentSuite sync server and a PostgreSQL database (2 containers). Your users connect via [app.silentsuite.io](https://app.silentsuite.io) or the SilentSuite mobile apps, pointing at your server URL in Advanced Settings.
 
+You can also host the web app yourself, as a third container. The installer asks. See [Hosting the web app](#hosting-the-web-app).
+
 You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to handle TLS and forward traffic to the SilentSuite server on port 3735.
 
 ```
@@ -120,7 +122,7 @@ The installer will:
 8. Confirm with GitHub that the release tag really points at the commit the manifest names
 9. Reject the archive unless every entry is a regular file or directory inside the bundle root and the file set is exactly the published inventory — nothing missing, nothing extra — then extract to a temporary staging directory
 10. Confirm the manifest inside the bundle is byte-identical to the separately published one
-11. Pull the image by digest and confirm the pulled image's repo digest, build revision, and architecture are the ones the manifest names — then do the same for the pinned PostgreSQL digest and platform
+11. Ask whether to host the web app too, then pull the image by digest and confirm the pulled image's repo digest, build revision, and architecture are the ones the manifest names — then do the same for the web app image if you chose it, and for the pinned PostgreSQL digest and platform
 12. Create `silentsuite-server/` with a single atomic `mkdir` — the first write outside its temporary workspace — then install the verified files, ask for your domain, generate secure random passwords, and write `.env` including the verified image digest
 13. Start the containers and wait for health checks to pass
 
@@ -139,6 +141,77 @@ re-pointing that symlink later cannot redirect the install.
 The first account to sign up in the SilentSuite app is an ordinary app account; it does not become a server administrator. The server administrator is the separate Django admin login created from `SUPER_USER` and `SUPER_PASS` (see [Admin Panel](#admin-panel)).
 
 Then set up your reverse proxy to forward HTTPS traffic to `localhost:3735`.
+
+### Hosting the web app
+
+The installer asks whether to host the web app on this server too.
+
+- **No** (default): use [app.silentsuite.io](https://app.silentsuite.io) and enter
+  your server address there. Your server needs fewer resources.
+- **Yes**: open SilentSuite at your own domain. This adds one container,
+  `silentsuite-web`, on `127.0.0.1:3736`.
+
+To answer without a prompt, set `SILENTSUITE_WEB_APP=yes` or `no`. When
+`SILENTSUITE_DOMAIN` is set and this is not, the installer uses `no`. The option
+needs a release that includes it; older releases install without the question.
+An existing installation cannot switch it on yet.
+
+Your reverse proxy needs two routes on the same domain: `/api/` to the server and
+everything else to the web app.
+
+Caddy:
+
+```
+sync.example.com {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+    handle /api/* {
+        reverse_proxy localhost:3735
+    }
+    handle {
+        reverse_proxy localhost:3736
+    }
+}
+```
+
+nginx, in place of the single `location /` block in the example below:
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:3735;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 1h;
+    client_max_body_size 50m;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:3736;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+If your proxy runs in Docker, use `silentsuite-server:3735` and
+`silentsuite-web:3000` instead.
+
+Then open `https://sync.example.com/signup`. Every sign-up asks for the
+installation password the installer printed. It is saved as
+`ETEBASE_OWNER_PASSWORD` in `.env`. Accounts are created in your own web app;
+the mobile apps and app.silentsuite.io can then sign in to them. Keep
+`docker-compose.override.yml`: without it, sign-up no longer asks for the password.
+
+`./verify.sh` checks the web app too, and `./update.sh` updates it with the server.
 
 ### Installing a specific version
 
@@ -468,7 +541,7 @@ SilentSuite versions — the digest in `.env` is immutable by design.
 The updater supports standard Compose installations from `v0.5.21-beta.2`,
 `v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
-optional proxy override are supported. A custom Compose file, a changed
+generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
 
@@ -563,7 +636,7 @@ for volume in "${PROJECT}_pgdata" "${PROJECT}_server_data"; do
     exit 1
   fi
 done
-for container in silentsuite-postgres silentsuite-server; do
+for container in silentsuite-postgres silentsuite-server silentsuite-web; do
   if docker container inspect "$container" >/dev/null 2>&1; then
     echo "Recovery requires a clean Docker host." >&2
     exit 1
@@ -580,11 +653,19 @@ cp -p -- "$BACKUP/.env" "$BACKUP/etebase-server.ini" "$RECOVERY/"
 chmod 644 "$RECOVERY/etebase-server.ini"
 cd -- "$RECOVERY"
 compose=(docker compose --project-directory "$RECOVERY" --env-file "$RECOVERY/.env" -f "$RECOVERY/docker-compose.yml" -p "$PROJECT")
+services=(server)
+if grep -qs '^  web:$' "$BACKUP/docker-compose.override.yml"; then
+  # This installation hosts the web app. If it also used a proxy network, create
+  # a Docker network with the same name on this host first.
+  cp -p -- "$BACKUP/docker-compose.override.yml" "$RECOVERY/"
+  compose+=(-f "$RECOVERY/docker-compose.override.yml")
+  services+=(web)
+fi
 "${compose[@]}" pull
 "${compose[@]}" up --wait postgres
 "${compose[@]}" exec -T postgres sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --single-transaction' < "$BACKUP/database.sql"
 "${compose[@]}" run --rm --no-deps -T --user 0:0 --entrypoint tar server -xzpf - -C /data < "$BACKUP/server-data.tar.gz"
-"${compose[@]}" up --wait --no-deps server
+"${compose[@]}" up --wait --no-deps "${services[@]}"
 ```
 
 Check that an existing account can sign in and read its synced data. If you use

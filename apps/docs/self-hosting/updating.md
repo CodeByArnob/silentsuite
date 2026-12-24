@@ -25,7 +25,7 @@ This re-pulls the image already pinned in `.env`, recreates the containers, and 
 The updater supports standard Compose installations from `v0.5.21-beta.2`,
 `v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
-optional proxy override are supported. A custom Compose file, a changed
+generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
 

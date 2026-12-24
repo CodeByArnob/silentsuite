@@ -1,6 +1,6 @@
 'use client'
 
-import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
+import { collectionPaused, currentUsage, FREE_NOTES, ownedCollections, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
 import { unnamedNotebookName } from '@/app/lib/unnamed-notebook'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
@@ -64,6 +64,7 @@ import { offlineGeneration } from '@/app/lib/offline-generation'
 import { quietOfflineToastForDelete } from '@/app/lib/offline-save-notice'
 import { secureGet } from '@/app/lib/secure-storage'
 import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-renewal'
+import { offerPremium, type PremiumFeature } from '@/app/stores/use-premium-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
@@ -3756,7 +3757,8 @@ async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAc
   return ids.size + count <= FREE_NOTES
 }
 
-function freeLimit(message: string) {
+function freeLimit(message: string, feature?: PremiumFeature) {
+  if (feature && offerPremium(feature)) return
   showErrorToast(message + ' See your plan in Settings.')
 }
 
@@ -4889,7 +4891,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const { account, collections: existing } = get()
     if (type !== 'preferences' && useAuthStore.getState().hostedPlan === 'free') {
       const usage = currentUsage()
-      const owned = existing[type].filter(c => usage?.ownedCollections.includes(c.uid) ?? c.accessLevel === 1)
+      const owned = ownedCollections(existing[type], usage)
       if (owned.length === 1 && type === 'calendar' && usage
         && isMarkedBirthdayCalendar(owned[0].uid, accountEpoch, get().accountFingerprint)) {
         // The server cannot recognise a generated calendar. Release its slot
@@ -4899,7 +4901,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!isCurrentAccountEpoch(accountEpoch) || !await loadUsage(owned[0].uid, true)) return null
         }
       } else if (owned.length) {
-        freeLimit('Free includes one ' + collectionDisplayName(type) + '. Upgrade to Premium to add another.')
+        freeLimit('Free includes one ' + collectionDisplayName(type) + '. Upgrade to Premium to add another.', type)
         return null
       }
     }
@@ -5371,7 +5373,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
   acceptInvitation: async (view: IncomingInvitationView, displayedFingerprint: string) => {
     if (useAuthStore.getState().hostedPlan === 'free' && currentUsage()?.incomingCollections.length) {
-      freeLimit('Free includes one incoming share. Upgrade to Premium to accept more.')
+      freeLimit('Free includes one incoming share. Upgrade to Premium to accept more.', 'share')
       return false
     }
     const binding = incomingInvitationBindings.get(view)

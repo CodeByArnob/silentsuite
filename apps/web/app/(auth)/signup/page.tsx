@@ -63,6 +63,7 @@ import {
   referralBenefitCopy,
   formatAnnualOfferAmount,
   isAnnualOfferProviderAvailable,
+  wholeEuros,
 } from '@/app/lib/annual-offer-presentation'
 
 const CRYPTO_CHECKOUT_ENABLED = process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED === 'true'
@@ -76,11 +77,6 @@ const EMAIL_LINK_LIFETIME_MINUTES = 15
  * address. One send every 3 minutes stays inside that budget.
  */
 const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
-
-/** Whole-euro amounts drop the ".00" on the plan screen; cents still show when present. */
-function wholeEuros(amountMinor: number, currency: string) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
-}
 
 const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'XMR-CHAIN': 2 }) as Record<string, number>)[id] ?? 3)
 

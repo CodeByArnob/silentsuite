@@ -1221,7 +1221,7 @@ function heldRecordWrittenSince(id: string, ref: HeldNoteRecordRef): boolean {
 }
 
 let listeningForReturn = false
-let returnCheck: Promise<unknown> | null = null
+let returnCheck: { signsOver: boolean; again: boolean } | null = null
 // The signs of one return (the tab is visible, its window has the focus) come together: one check for them.
 const RETURN_SIGNS_MS = 250
 
@@ -1251,11 +1251,25 @@ function listenForChangesInOtherTabs(): void {
   })
 }
 
-/** The user is back in this tab: one check, and none while no record is counted as holding this page's text. */
+/**
+ * The user is back in this tab: one check, and none while no record is counted as holding this page's text.
+ * A record write or reopen that still runs may have read its record before a change this page was not told of,
+ * so it is checked too, once it ends. Coming back again while a check runs starts one more after it.
+ */
 function recheckOnReturn(): void {
-  if (returnCheck || ![...heldNoteRecords.values()].some((record) => record.stored !== null)) return
-  const signs = new Promise((resolve) => setTimeout(resolve, RETURN_SIGNS_MS))
-  returnCheck = Promise.all([recheckHeldRecords(), signs]).finally(() => { returnCheck = null })
+  if (returnCheck) {
+    if (returnCheck.signsOver) returnCheck.again = true
+    return
+  }
+  const running = heldRecordWrites.size > 0 || readOnlyTakeIns.size > 0 || Boolean(heldTextReopen?.running)
+  if (!running && ![...heldNoteRecords.values()].some((record) => record.stored !== null)) return
+  const check = { signsOver: false, again: false }
+  returnCheck = check
+  const signs = new Promise<void>((resolve) => setTimeout(resolve, RETURN_SIGNS_MS)).then(() => { check.signsOver = true })
+  void Promise.all([recheckHeldRecords(), signs]).finally(() => {
+    returnCheck = null
+    if (check.again) recheckOnReturn()
+  })
 }
 
 type HeldRecordBelief = NonNullable<ReturnType<typeof heldNoteRecords.get>>

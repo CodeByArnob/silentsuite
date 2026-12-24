@@ -500,14 +500,13 @@ bash ./install.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 bash ../silentsuite-vX.Y.Z/update.sh upgrade --install-dir "$PWD"
 ```
 
-Installers up to `v0.5.24-beta` refuse later releases, with “is not a valid
-SilentSuite release manifest (image repository).” From those versions, download
-the installer of the release you are moving to and stage with that instead. Then
-run the same `update.sh` command as above.
+Installers up to `v0.5.24-beta` refuse releases after `v0.5.24-beta`, with “is
+not a valid SilentSuite release manifest (image repository).” From those versions,
+stage with the installer of the release you are moving to instead. Then run the
+same `update.sh` command as above.
 
 ```bash
-curl -fsSL -o ../install-vX.Y.Z.sh https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh
-bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh | bash -s -- --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 ```
 
 If staging stops with a message that the release is a draft or is missing files,

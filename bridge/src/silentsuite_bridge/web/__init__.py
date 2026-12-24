@@ -687,6 +687,42 @@ def _handle_birthdays_request(environ):
     return _json_response(200, {"ok": status == "done", "status": status})
 
 
+def _handle_refused_changes_request(environ):
+    """Download or discard the refused changes of one collection, exactly as they were shown."""
+    data, error_response = _read_json_body(environ)
+    if error_response:
+        return error_response
+    if not isinstance(data, dict):
+        return _json_response(400, {"error": "A JSON object is required"})
+    action = data.get("action")
+    shown = [data.get(key) for key in ("username", "collection", "state")]
+    if action not in ("download", "discard") or not all(isinstance(value, str) and value for value in shown):
+        return _json_response(400, {"error": "Invalid request"})
+
+    try:
+        from .. import refused_changes
+
+        result = (refused_changes.download if action == "download" else refused_changes.discard)(*shown)
+    except Exception as exc:  # noqa: BLE001 - never reveal account or request details
+        logger.warning("Refused changes %s failed (%s)", action, bounded_exception_class(exc))
+        return _json_response(500, {"error": f"Could not {action} the changes. Nothing was discarded."})
+    if not result:
+        return _json_response(409, {"error": "The changes or your access are different now. Nothing was discarded."})
+    if action == "discard":
+        log_sync_event("info", "Discarded refused changes")
+        return _json_response(200, {"ok": True})
+    suffix, body = result
+    return (
+        200,
+        {
+            "Content-Type": "text/vcard; charset=utf-8" if suffix == ".vcf" else "text/calendar; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="refused-changes{suffix}"',
+            "Cache-Control": "no-store",
+        },
+        body,
+    )
+
+
 def _handle_account_mutation(environ, action):
     data, error_response = _read_json_body(environ)
     if error_response:
@@ -1537,6 +1573,57 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     'Remove {account}? This deletes that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
                 );
             }
+            // Both requests carry the fingerprint of the changes shown in this row, so a
+            // change made since the page was loaded is never discarded unseen.
+            function refusedChanges(button, action) {
+                var row = button.parentNode;
+                if (action === 'discard' && !confirm(row.getAttribute('data-confirm'))) return;
+                var buttons = row.querySelectorAll('button');
+                function setBusy(busy) {
+                    Array.prototype.forEach.call(buttons, function(item) { item.disabled = busy; });
+                }
+                setBusy(true);
+                setAccountStatus('', false);
+                return fetch('/.web/api/accounts/refused-changes', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({
+                        action: action,
+                        username: row.getAttribute('data-refused-account'),
+                        collection: row.getAttribute('data-collection'),
+                        state: row.getAttribute('data-state')
+                    })
+                })
+                    .then(function(response) {
+                        if (response.status === 409) {
+                            return response.json().then(function(data) {
+                                try { sessionStorage.setItem('silentsuiteAccountNotice', data.error); } catch (e) {}
+                                location.reload();
+                            });
+                        }
+                        if (action === 'discard' || !response.ok) {
+                            return handleJsonResponse(response).then(function() {
+                                row.remove();
+                                triggerSync();
+                            });
+                        }
+                        var name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition'))[1];
+                        return response.blob().then(function(blob) {
+                            var link = document.createElement('a');
+                            link.href = URL.createObjectURL(blob);
+                            link.download = name;
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            setTimeout(function() { URL.revokeObjectURL(link.href); }, 60000);
+                            setBusy(false);
+                        });
+                    })
+                    .catch(function(error) {
+                        setAccountStatus(error.message || 'Request failed', true);
+                        setBusy(false);
+                    });
+            }
             // Birthdays calendar (Settings): each box shows what the server says. The state is
             // read fresh (on / off / unknown); unknown leaves the box disabled and keeps its last
             // known tick, so a failed read never looks like "off".
@@ -2092,6 +2179,36 @@ def _recent_failure_link(user, recovery):
     )
 
 
+def _render_refused_changes(user, esc):
+    """One row per collection whose waiting changes the server refuses for this member."""
+    try:
+        from .. import refused_changes
+
+        found = refused_changes.pending(user)
+    except Exception as exc:  # noqa: BLE001 - the dashboard must still render
+        logger.warning("Could not check for refused changes (%s)", bounded_exception_class(exc))
+        return ""
+    rows = ""
+    for entry in found:
+        count, deleted = entry["count"], entry["deleted"]
+        changes = f"{count} change{'' if count == 1 else 's'}"
+        deletions = f" ({deleted} deletion{'' if deleted == 1 else 's'})" if deleted else ""
+        confirm = f'Discard {changes} in "{entry["name"]}"? Download them first to keep a copy.'
+        rows += (
+            f'<div class="account-meta" data-refused-account="{esc(user)}" data-collection="{esc(entry["collection"])}" '
+            f'data-state="{entry["state"]}" data-confirm="{esc(confirm)}">'
+            f'{esc(entry["name"])} is read-only. {changes} refused{deletions}. '
+            '<button type="button" class="account-action-btn" '
+            'onclick="refusedChanges(this, \'download\')">Download</button> '
+            '<button type="button" class="account-action-btn danger" '
+            'onclick="refusedChanges(this, \'discard\')">Discard refused changes</button>'
+            '</div>'
+        )
+    # Another member can choose the collection name. Without a literal brace it can
+    # never be taken for a page placeholder that is filled in later.
+    return rows.replace("{", "&#123;")
+
+
 def _render_dashboard():
     """Render the dashboard HTML with current status."""
     from .. import __version__
@@ -2300,6 +2417,7 @@ def _render_dashboard():
                 '<div class="account-card">'
                 f'<h4>{esc(user)}</h4>'
                 f'{error_html}'
+                f'{_render_refused_changes(user, esc)}'
                 f'<div class="account-meta">Server: <code>{esc(server_url)}</code></div>'
                 f'{fingerprint_html}'
                 f'{dav_url_html}'
@@ -3368,6 +3486,12 @@ class Web(BaseWeb):
             if not _has_valid_csrf(environ):
                 return _csrf_error()
             return _handle_birthdays_request(environ)
+
+        # Download or discard changes a read-only collection refuses
+        if path == "/.web/api/accounts/refused-changes":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_refused_changes_request(environ)
 
         if path in ("/.web/api/report/context", "/.web/api/report/clear"):
             if not _has_valid_csrf(environ):

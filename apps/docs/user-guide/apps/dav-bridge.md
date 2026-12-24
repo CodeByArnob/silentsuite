@@ -339,6 +339,8 @@ The dashboard shows:
 - Add / Re-authenticate, Log out, and Remove account actions
 - Recent sync log
 
+If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version.
+
 Use **Log out** to remove local bridge credentials while keeping that account's local cache for re-login. Use **Remove account** to delete local bridge credentials and that account's decrypted local bridge cache on this computer. Other configured accounts are not affected.
 
 ## External Sharing

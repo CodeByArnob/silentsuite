@@ -93,20 +93,7 @@
     "referralsTitle": "Freunde einladen",
     "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
     "eventInvitationsTitle": "Termineinladungen",
-    "eventInvitations": "Lade Personen per E-Mail zu einem Termin ein. Gilt für diesen Browser.",
-    "enableNotes": "Notizen aktivieren",
-    "notesDescription": "Ende-zu-Ende-verschlüsselte Markdown-Notizen. Experimentell.",
-    "notesChoiceIos": "Diese Auswahl wird für dieses Konto auf diesem iPhone gespeichert.",
-    "notesChoiceBrowser": "Die Android-App hat einen eigenen Schalter für Notizen. Diese Auswahl wird für dieses Konto in diesem Browser gespeichert und nicht mit anderen Geräten synchronisiert.",
-    "notesOffEffect": "Wenn du Notizen ausschaltest, wird die Funktion ausgeblendet. Deine Notizen werden nicht gelöscht und die Synchronisierung läuft weiter.",
-    "notesFinishSyncing": "Schließe die Synchronisierung deines Kontos ab, bevor du Notizen aktivierst.",
-    "notesUpdating": "Notizen werden aktualisiert…",
-    "openNotes": "Notizen öffnen",
-    "notesReadOnly": "Dein Konto ist derzeit schreibgeschützt. Du kannst Notizen aktivieren, sobald der Schreibzugriff wiederhergestellt ist.",
-    "notesOffline": "Die Notizen-Funktion bleibt ausgeschaltet: Sie braucht ein erstes Notizbuch, und zum Anlegen ist eine Verbindung nötig. Stelle eine Verbindung her und schalte Notizen dann erneut ein.",
-    "notesNotLoaded": "Die Notizen-Funktion bleibt ausgeschaltet: Dein Konto ist auf dieser Seite noch nicht fertig geladen. Warte, bis die Synchronisierung abgeschlossen ist, und schalte Notizen dann erneut ein.",
-    "notesFirstNotebookFailed": "Die Notizen-Funktion bleibt ausgeschaltet: Der Server hat das erste Notizbuch, das sie braucht, nicht bestätigt.",
-    "notesSaveFailed": "Die Notizen-Funktion bleibt unverändert: Dieser Browser konnte die Einstellung nicht speichern. Prüfe, ob der Browser-Speicher verfügbar ist."
+    "eventInvitations": "Lade Personen per E-Mail zu einem Termin ein. Gilt für diesen Browser."
   },
   "DesktopLogin": {
     "unfinished": "Dein Konto ist noch nicht fertig eingerichtet",
@@ -264,6 +251,9 @@
     "nativeRefusal": "Notizen verwenden auf diesem Gerät den Web-Editor.",
     "setupOffline": "Stelle eine Verbindung her, um dein erstes Notizbuch zu erstellen.",
     "setupFailed": "Dein erstes Notizbuch konnte nicht erstellt werden. Versuche es erneut.",
+    "setupReadOnly": "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist.",
+    "setupListFailed": "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast.",
+    "setupNotConfirmed": "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert.",
     "retry": "Erneut versuchen"
   },
   "Notes": {
@@ -409,7 +399,6 @@
     "deleteNotebookUnreadable": "Notizbuch nicht gelöscht: Es enthält eine Notiz, die dieser Browser nicht lesen kann. Löschen lässt sich nicht rückgängig machen, daher löscht die Web-App keine Notiz, die sie dir nicht zeigen kann. Es wurde nichts gelöscht.",
     "experimentalWebOnly": "Experimentell",
     "disabledTitle": "Die Notizfunktion ist experimentell",
-    "disabledDescription": "Aktiviere Notizen in den Einstellungen, um verschlüsselte Markdown-Notizen zu nutzen. Bestehende Notizen bleiben erhalten, solange diese Funktion ausgeschaltet ist.",
     "openExperimentalSettings": "Experimentelle Einstellungen öffnen",
     "cancel": "Abbrechen"
   },

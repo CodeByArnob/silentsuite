@@ -1162,8 +1162,7 @@ mod tests {
         let folder = std::env::temp_dir().join("silentsuite-core-account");
         let (changes, _) = mpsc::channel();
         let view = SharedView::default();
-        let mut account =
-            RealAccount::new(http, folder, Arc::new(NoStore), view, changes).unwrap();
+        let mut account = RealAccount::new(http, folder, Arc::new(NoStore), view, changes).unwrap();
         let server = ServerChoice::SelfHosted {
             url: "https://sync.example.com".to_owned(),
         };

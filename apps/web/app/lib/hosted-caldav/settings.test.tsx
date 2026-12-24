@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { ConnectedCalendarsSetting } from './settings'
 
@@ -184,4 +185,20 @@ it('never offers credential entry over an insecure transport', () => {
   render(<ConnectedCalendarsSetting />)
   expect(screen.queryByRole('switch')).toBeNull()
   expect(send).not.toHaveBeenCalled()
+})
+
+it.each([
+  [404, false, false], [404, true, true], [200, false, true], [500, false, true],
+])('on the user\u2019s own server answering %s with the switch on = %s, shows it: %s', async (status, on, shown) => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  if (on) localStorage.setItem('silentsuite-connected-caldav-v1:owner', 'on')
+  send.mockResolvedValue(status === 200 ? Response.json({ enabled: true, sources: [] }) : new Response(null, { status }))
+  try {
+    render(<ConnectedCalendarsSetting />)
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve)) })
+    expect(!!screen.queryByRole('switch')).toBe(shown)
+  } finally {
+    useAuthStore.setState({ user: { id: 'user' } } as never)
+  }
 })

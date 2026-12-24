@@ -31,7 +31,7 @@ describe('sign-up mobile step label (SIGNUP-18)', () => {
     render(<SignupPage />)
 
     const line = await screen.findByTestId('signup-mobile-step-label')
-    expect(line.textContent).toBe('Step 1 of 3: Email')
+    expect(line.textContent).toBe('Step 1 of 3: Account')
     expect(line.className.split(' ')).toContain('sm:hidden')
   })
 })

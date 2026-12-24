@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore, watchSignedOutElsewhere } from '@/app/stores/use-auth-store'
 
 const DEGRADED_RETRY_INTERVAL_MS = 60_000 // retry billing every 60s in degraded mode
@@ -15,7 +16,7 @@ function LoadingSpinner() {
       </div>
       <div className="flex flex-col items-center gap-2">
         <span className="text-sm font-semibold tracking-[-0.04em]">
-          <span className="text-[rgb(var(--primary))]">app.</span><span className="text-[rgb(var(--foreground))]">silentsuite</span><span className="text-[rgb(var(--primary))]">.io</span>
+          {isSelfHosted ? 'SilentSuite' : <><span className="text-[rgb(var(--primary))]">app.</span><span className="text-[rgb(var(--foreground))]">silentsuite</span><span className="text-[rgb(var(--primary))]">.io</span></>}
         </span>
         <div className="flex items-center gap-2">
           <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-[rgb(var(--primary))]" />

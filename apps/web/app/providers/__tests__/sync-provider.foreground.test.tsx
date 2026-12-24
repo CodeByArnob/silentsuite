@@ -220,6 +220,27 @@ describe('foreground calendar sync', () => {
     expect(connected).toHaveBeenCalledOnce()
   })
 
+  it('publishes a read that ends while foreground discovery has paused polling', async () => {
+    const previous = useSyncStore.getState().lastSyncedAt!
+    vi.setSystemTime(Date.now() + 31_000)
+    let finish!: () => void
+    list.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(page) }))
+    reconcile.mockImplementationOnce(async () => {
+      const read = engine.syncOnReturn()
+      await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+      engine.pause()
+      finish()
+      await read
+      engine.resume()
+    })
+    foreground()
+    await waitFor(() => expect(reconcile).toHaveBeenCalledOnce())
+    await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('synced'))
+    await vi.dynamicImportSettled()
+    expect(useSyncStore.getState().lastSyncedAt!.getTime()).toBeGreaterThan(previous.getTime())
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   describe('live calendar updates', () => {
     const protocol = 'silentsuite.hints.v1'
     const ticket = 'x'.repeat(43)

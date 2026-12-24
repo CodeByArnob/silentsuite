@@ -94,6 +94,10 @@ Yes. See the [Self-Hosting guide](/self-hosting/) for instructions. Self-hosting
 
 A Linux server with Docker, 1 GB RAM minimum, a domain name, and a reverse proxy you control (Caddy, nginx, Traefik or Cloudflare Tunnel) for TLS. See [Requirements](/self-hosting/requirements) for full details.
 
+### How can I support SilentSuite if I self-host?
+
+The simplest way is to subscribe to yearly hosted Premium. You can keep using your own server. You can also make a one-time donation in Bitcoin, Lightning or Monero. Both are optional and don't change what your server can do. See [Support the project](https://silentsuite.io/support).
+
 ### Can one account use both a self-hosted server and the hosted service?
 
 No. An account belongs to a single server, which you pick when you sign up. To move later, use the web app: on the old server, export each calendar, task list, and address book under **Settings → Export**, then import each file under **Settings → Import** on the new one.

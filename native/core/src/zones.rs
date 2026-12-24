@@ -62,7 +62,7 @@ pub(crate) fn resolve_time_zone(value: &str) -> Option<TimeZone> {
 
 /// `+hh`, `+hhmm` or `+hh:mm`.
 fn fixed_offset(name: &str) -> Option<TimeZone> {
-    let digits = name[1..].as_bytes();
+    let digits = &name.as_bytes()[1..];
     let digits: Vec<i32> = match digits {
         [_, _] | [_, _, _, _] => digits.to_vec(),
         [a, b, b':', c, d] => vec![*a, *b, *c, *d],

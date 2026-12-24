@@ -65,8 +65,6 @@ pub(crate) struct HttpClient(reqwest::blocking::Client);
 impl HttpClient {
     /// `loopback_http` is for tests against a server on this machine.
     pub(crate) fn new(loopback_http: bool) -> Result<Self, String> {
-        // It fails when another client in this process has set it, which is just as good.
-        let _ = rustls::crypto::ring::default_provider().install_default();
         reqwest::blocking::Client::builder()
             .user_agent(concat!("SilentSuite-Desktop/", env!("CARGO_PKG_VERSION")))
             // A redirect could send the session to another server.

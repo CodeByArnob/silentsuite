@@ -1341,9 +1341,6 @@ describe('TasksPage tasks in a list shared read-only', () => {
   })
 })
 
-// Open tasks sit under Overdue, Today, Next 7 days (today plus the next six local dates),
-// Later and No date, by the browser's local day; completed and cancelled tasks sit under their
-// own collapsible headings at the end. The fake clock pins "today" to Sat 5 Dec 2026, 10:00 local time.
 describe('TasksPage inline text after a refused save', () => {
   beforeEach(() => {
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
@@ -1425,6 +1422,69 @@ describe('TasksPage inline text after a refused save', () => {
     expect(screen.queryByDisplayValue('Buy oat milk')).toBeNull()
   })
 
+  it('forgets a refused title once it is dropped with Escape', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    await settle(false)
+    const input = screen.getByDisplayValue('Buy oat milk')
+    act(() => input.focus())
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByText('Buy milk')).toBeInTheDocument()
+
+    // The same title is then saved in the full editor.
+    show({ title: 'Buy oat milk' })
+    expect(screen.getByText('Buy oat milk')).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
+  })
+
+  it('forgets a refused description once the original text is put back', async () => {
+    const { show, settle } = openRow()
+    fireEvent.click(screen.getByText(original.title))
+    const field = screen.getByPlaceholderText('Add a description...')
+    fireEvent.change(field, { target: { value: 'Two litres' } })
+    fireEvent.blur(field)
+    show({})
+    await settle(false)
+    fireEvent.change(field, { target: { value: original.description } })
+    fireEvent.blur(field)
+    show({ description: 'Two litres' })
+    expect(field).toHaveValue('Two litres')
+    expect(field).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('follows the task again once the refused text was saved after all', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    await settle(false)
+    show({ title: 'Buy oat milk' })
+    show({ title: original.title })
+    expect(screen.getByText(original.title)).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
+  })
+
+  it('keeps a refused second edit when the first one was saved meanwhile', async () => {
+    const { show } = openRow()
+    const ends: Array<(saved: boolean) => void> = []
+    storeMock.taskState.updateTask.mockImplementation((_id: string, patch: Partial<Task>) => {
+      storeMock.taskState.tasks = [{ ...storeMock.taskState.tasks[0]!, ...patch }]
+      return new Promise<boolean>((done) => { ends.push(done) })
+    })
+    fireEvent.click(screen.getByText(original.title))
+    const field = screen.getByPlaceholderText('Add a description...')
+    for (const value of ['Two litres', 'Three litres']) {
+      fireEvent.change(field, { target: { value } })
+      fireEvent.blur(field)
+      show({})
+    }
+    await act(async () => { ends[0]!(true) })
+    show({ description: 'Two litres' })
+    await act(async () => { ends[1]!(false) })
+    expect(field).toHaveValue('Three litres')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('leaves the row as it is when the save fails but the task keeps the new text', async () => {
     const { show } = openRow()
     storeMock.taskState.updateTask.mockImplementation(async (_id: string, patch: Partial<Task>) => {
@@ -1439,6 +1499,9 @@ describe('TasksPage inline text after a refused save', () => {
   })
 })
 
+// Open tasks sit under Overdue, Today, Next 7 days (today plus the next six local dates),
+// Later and No date, by the browser's local day; completed and cancelled tasks sit under their
+// own collapsible headings at the end. The fake clock pins "today" to Sat 5 Dec 2026, 10:00 local time.
 describe('TasksPage due-date headings', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })

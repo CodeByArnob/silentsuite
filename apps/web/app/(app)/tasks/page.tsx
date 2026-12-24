@@ -1054,7 +1054,7 @@ function DateInput({
 
 // ── TaskItem ──
 
-type UnsavedText = { sent: string; replaced: string }
+type UnsavedText = { sent: string; replaced: string; refused?: boolean }
 
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
@@ -1084,12 +1084,18 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
   const titleRefused = refused.title && titleValue !== task.title
   const descRefused = refused.description && descValue !== task.description
 
+  const forgetText = useCallback((field: 'title' | 'description') => {
+    delete unsaved.current[field]
+    setRefused((current) => (current[field] ? { ...current, [field]: false } : current))
+  }, [])
+
   useEffect(() => {
     const keep = (field: 'title' | 'description') => {
       const text = unsaved.current[field]
-      if (text && (task[field] === text.sent || task[field] === text.replaced)) return true
-      // Something newer replaced both, such as an edit from another device.
-      delete unsaved.current[field]
+      if (text && (task[field] === text.replaced || (task[field] === text.sent && !text.refused))) return true
+      // The refused text was saved after all, or something newer replaced it, such as an edit
+      // from another device.
+      forgetText(field)
       return false
     }
     if (!keep('title')) setTitleValue(task.title)
@@ -1106,17 +1112,24 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
   }, [editingTitle, refused.title])
 
   const saveText = useCallback(async (field: 'title' | 'description', sent: string) => {
-    const text = { sent, replaced: unsaved.current[field]?.replaced ?? task[field] }
+    const text: UnsavedText = { sent, replaced: unsaved.current[field]?.replaced ?? task[field] }
     unsaved.current[field] = text
     setRefused((current) => ({ ...current, [field]: false }))
     let saved = false
     try {
       saved = Boolean(await updateTask(task.id, { [field]: sent }))
     } finally {
-      // A newer edit of the same field reports its own outcome.
-      if (unsaved.current[field] === text) {
-        if (saved) delete unsaved.current[field]
-        else setRefused((current) => ({ ...current, [field]: true }))
+      const latest = unsaved.current[field]
+      if (latest === text) {
+        if (saved) {
+          delete unsaved.current[field]
+        } else {
+          text.refused = true
+          setRefused((current) => ({ ...current, [field]: true }))
+        }
+      } else if (latest && saved) {
+        // A newer edit reports its own outcome; if it is refused, the task goes back to this text.
+        latest.replaced = sent
       }
     }
   }, [task, updateTask])
@@ -1129,8 +1142,9 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       void saveText('title', trimmed)
     } else {
       setTitleValue(task.title)
+      if (unsaved.current.title?.refused) forgetText('title')
     }
-  }, [canWrite, titleValue, task.title, saveText])
+  }, [canWrite, titleValue, task.title, saveText, forgetText])
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -1140,16 +1154,20 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       if (e.key === 'Escape') {
         setTitleValue(task.title)
         setEditingTitle(false)
+        // An earlier edit that is still being saved keeps its record.
+        if (unsaved.current.title?.refused) forgetText('title')
       }
     },
-    [task.title],
+    [task.title, forgetText],
   )
 
   const handleDescBlur = useCallback(() => {
     if (canWrite && descValue !== task.description) {
       void saveText('description', descValue)
+    } else if (descValue === task.description && unsaved.current.description?.refused) {
+      forgetText('description')
     }
-  }, [canWrite, descValue, task.description, saveText])
+  }, [canWrite, descValue, task.description, saveText, forgetText])
 
   return (
     <div className="group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30">

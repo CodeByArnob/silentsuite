@@ -1388,12 +1388,23 @@ function resetAccountStoresInMemory(stores: AccountStores, current: () => boolea
  * The 'elsewhere' resets of the stores that load. A store whose module fails to load (offline, a new deploy)
  * is passed on as an error once the others, the toasts among them, are reset.
  */
-async function resetAccountStoresElsewhere(current: () => boolean): Promise<void> {
-  const { stores, failure } = await importAccountStores()
-  if (!current()) return
-  resetAccountStoresInMemory(stores, current)
-  if (failure) throw failure.error
+function resetAccountStoresElsewhere(current: () => boolean): Promise<void> {
+  const reset = (async () => {
+    const { stores, failure } = await importAccountStores()
+    if (!current()) return
+    resetAccountStoresInMemory(stores, current)
+    if (failure) throw failure.error
+  })()
+  resettingElsewhere = Promise.allSettled([resettingElsewhere, reset])
+  return reset
 }
+
+/**
+ * Settles with the 'elsewhere' resets begun so far. A sign-up runs no reset and begins no account
+ * boundary of its own, so it waits for them (admitReplacement): one still loading a store would leave it
+ * the departing account's items, or clear its own later.
+ */
+let resettingElsewhere: Promise<unknown> = Promise.resolve()
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
@@ -1973,6 +1984,7 @@ function finishPendingSignOut(operation: PendingSignOut): Promise<boolean> {
 
 /** Settle any departing sign-out before a replacement can save its session. */
 async function admitReplacement(boundary: () => boolean, stillAttempting: () => boolean, login?: { fingerprint: string | undefined }): Promise<void> {
+  await resettingElsewhere
   const operation = readPendingSignOut()
   const refused = () => new Error('Device cleanup incomplete')
   if (operation === undefined || !stillAttempting()) throw refused()

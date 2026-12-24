@@ -201,7 +201,9 @@ class Credentials:
         users = self.content.setdefault("users", {})
         if username not in users:
             users[username] = {}
-        users[username]["storedSession"] = session_key.protect(stored_session, self.filename, username)
+        users[username]["storedSession"] = session_key.protect(
+            stored_session, self.filename, username, replaced=users[username].get("storedSession"),
+        )
         users[username]["serverUrl"] = server_url
         users[username]["reportGeneration"] = secrets.token_hex(16)
         # A new sign-in is a new binding; a renewal (update_session) keeps it.

@@ -14,6 +14,7 @@ import hmac
 import html
 import json
 import logging
+import os
 import secrets
 import threading
 import time
@@ -2291,7 +2292,9 @@ def _render_dashboard():
                 error = account_errors[user]
                 error_text = {
                     REAUTH_REQUIRED: REAUTH_REQUIRED_TEXT,
-                    "SessionKeyLocked": "Unlock this computer's credential store to sync this account.",
+                    "SessionKeyLocked": (
+                        "The sign-in key can't be read. Unlock the credential store or check the key file."
+                    ),
                     "SessionKeyMissing": "The sign-in key is missing. Sign in again.",
                     "SyncTimeout": "The sync request timed out.",
                     "DavUnresolvedItemsError": "Some items could not be reconciled with DAV clients.",
@@ -2404,11 +2407,16 @@ def _render_dashboard():
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
     page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
-    page = page.replace("{{SESSION_KEY_CHECKED}}", " checked" if session_key.enabled() else "")
+    # A key file turns the feature on by itself, so the box cannot turn it off.
+    key_file = bool(os.environ.get(session_key.KEY_FILE_ENV))
+    page = page.replace(
+        "{{SESSION_KEY_CHECKED}}", (" checked" if session_key.enabled() else "") + (" disabled" if key_file else ""),
+    )
     page = page.replace(
         "{{SESSION_KEY_STATUS}}",
         '<div id="sessionKeyStatus" role="status" style="font-size:12px;color:#ff8a8a;margin-top:6px;">'
-        "The credential store is locked or unavailable. Unlock it, then restart the Bridge.</div>"
+        "The sign-in key can't be used. Unlock the credential store or check the key file, "
+        "then restart the Bridge.</div>"
         if session_key.status() == "unavailable" else "",
     )
     # Last, so nothing in it (account names) is taken for another placeholder.

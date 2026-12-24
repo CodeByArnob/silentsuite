@@ -497,6 +497,37 @@ def test_switch_off_rewrites_old_format_then_deletes_the_key(data_dir, creds_pat
     assert session_keys(keyring) == {}
 
 
+def test_unreadable_settings_never_undo_the_protection(data_dir, creds_path, keyring, renewable, caplog):
+    enable(data_dir)
+    session_key.migrate(Credentials(str(creds_path)))
+    before, keys = creds_path.read_bytes(), session_keys(keyring)
+    (data_dir / "settings.json").write_text('{"sessionKeyProtection": true,}')
+    session_key.reset_cache()
+
+    with caplog.at_level(logging.WARNING):
+        session_key.migrate(Credentials(str(creds_path)))
+
+    assert creds_path.read_bytes() == before
+    assert session_keys(keyring) == keys
+    assert "settings file cannot be read" in caplog.text
+
+    # Signing in again to the same account keeps it sealed too.
+    write_legacy(creds_path, {ALICE: SESSION})
+    assert session_key.is_sealed(stored(creds_path))
+    assert restore_session(stored(creds_path)) == SESSION
+
+
+def test_malformed_key_in_the_store_reports_unavailable(data_dir, creds_path, keyring):
+    enable(data_dir)
+    service = session_key.SERVICE_PREFIX + session_key.key_id(str(creds_path), ALICE)
+    keyring.items[service, "bridge"] = "not a key"
+
+    write_legacy(creds_path, {ALICE: SESSION})
+
+    assert stored(creds_path) == SESSION
+    assert session_key.status() == "unavailable"
+
+
 def test_switch_off_interrupted_after_save_leaves_only_a_harmless_key(data_dir, creds_path, keyring):
     enable(data_dir)
     write_legacy(creds_path, {ALICE: SESSION})
@@ -848,7 +879,15 @@ def test_dashboard_says_when_the_credential_store_is_unavailable(data_dir, creds
 
     html = _render_dashboard()
 
-    assert "The credential store is locked or unavailable. Unlock it, then restart the Bridge." in html
+    assert "Unlock the credential store or check the key file, then restart the Bridge." in html
+
+
+def test_dashboard_setting_is_fixed_while_a_key_file_is_set(tmp_path, data_dir, monkeypatch):
+    from silentsuite_bridge.web import _render_dashboard
+
+    monkeypatch.setenv(session_key.KEY_FILE_ENV, str(write_key_file(tmp_path / "secret-key")))
+
+    assert 'onchange="updateSessionKeyProtection(this)" checked disabled>' in _render_dashboard()
 
 
 def test_dashboard_toggle_reports_and_reverts_a_failed_save(data_dir):

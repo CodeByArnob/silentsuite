@@ -36,6 +36,9 @@ _KEY_SIZE = 32
 _UNAVAILABLE = (
     "Session key protection is on, but the credential store is unavailable; sessions stay in the older format"
 )
+_UNREADABLE = (
+    "The settings file cannot be read, so the sign-in key setting is unknown; saved sessions keep their format"
+)
 _STILL_SEALED = "Session key protection is off, but saved sessions stay sealed until the credential store is available"
 
 _lock = threading.RLock()
@@ -58,20 +61,29 @@ class SessionKeyMissing(SessionKeyError):  # noqa: N818
 
 
 def reset_cache() -> None:
-    """Forget keys held in memory (tests and sign-out)."""
+    """Forget keys held in memory (tests)."""
     global _unavailable
     with _lock:
         _keys.clear()
         _unavailable = False
 
 
-def enabled() -> bool:
+def _switch() -> bool | None:
+    """The switch, or None when the settings cannot be read.
+
+    Unreadable is not off: a typo in settings.json must never write sealed
+    sessions back in the older format and delete their keys.
+    """
     if os.environ.get(KEY_FILE_ENV):
         return True
     try:
         return config.read_settings_strict().get(SETTING) is True
     except (config.SettingsFileError, OSError):
-        return False
+        return None
+
+
+def enabled() -> bool:
+    return _switch() is True
 
 
 def status() -> str:
@@ -191,8 +203,9 @@ def _key(kid: str, *, create: bool, fresh: bool = False) -> bytes:
         try:
             store = _store()
             key = store.create(kid) if create else store.get(kid)
-        except SessionKeyLocked:
-            _unavailable = True
+        except SessionKeyError as exc:
+            if create or isinstance(exc, SessionKeyLocked):
+                _unavailable = True
             raise
         # Cache only a key that was saved and read back.
         _keys[kid] = key
@@ -255,9 +268,18 @@ def unseal(value: str, kind: str = SESSION) -> str:
     raise SessionKeyMissing()
 
 
-def protect(session: str, creds_path: str, username: str) -> str:
-    """Seal a new session when the switch is on; otherwise keep the older format."""
-    if not session or is_sealed(session) or not enabled():
+def protect(session: str, creds_path: str, username: str, replaced=None) -> str:
+    """Seal a new session when the switch is on; otherwise keep the older format.
+
+    With unreadable settings it takes the form of the session it replaces.
+    """
+    if not session or is_sealed(session):
+        return session
+    want = _switch()
+    if want is None:
+        logger.warning(_UNREADABLE)
+        want = is_sealed(replaced)
+    if not want:
         return session
     try:
         return seal(session, creds_path, username)
@@ -299,7 +321,10 @@ def migrate(creds) -> None:
     from .radicale.creds import CREDENTIALS_LOCK
     from .session_renewal import renewal_lock
 
-    want = enabled()
+    want = _switch()
+    if want is None:
+        logger.warning(_UNREADABLE)
+        return
     if all(is_sealed(session) == want for _, session in _sessions(creds)):
         return
     # A renewal in another process compares the saved session with the one it read.

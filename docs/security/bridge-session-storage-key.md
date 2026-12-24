@@ -32,6 +32,9 @@ New behavior is opt-in and off by default:
 With neither set, Bridge behaves exactly as before and never touches the credential store for
 sessions.
 
+A settings file that cannot be read is not the same as off. Bridge then converts nothing at the
+start and logs a warning. A sign-in keeps the form of the session it replaces.
+
 ### Key creation and format
 
 - Key: 32 bytes from `os.urandom`, stored base64-encoded.
@@ -115,9 +118,10 @@ The invariant is: no `credentials.json` entry carries the marker unless its key 
 read back first.
 
 Turning the switch off reverses this at the next start: unseal, save the old format, then delete
-the key. With `SILENTSUITE_SESSION_KEY_FILE` there is no such step: after removing the variable,
-sign in again. An interruption after the save leaves an unused key, which protects nothing, is reused
-by the next sealed write for the same account and profile, and is removed at the next sign-out.
+the key. With `SILENTSUITE_SESSION_KEY_FILE` there is no such step: after setting it while
+the credential store holds the key, or removing it, sign in again. An interruption after the save leaves an unused key, which protects nothing, is reused
+by the next sealed write for the same account and profile, and is removed at a sign-out with the
+switch on.
 
 ### Credential store unavailable or locked when reading
 

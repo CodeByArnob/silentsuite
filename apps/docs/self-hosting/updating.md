@@ -37,11 +37,11 @@ that release’s tag.
 ./update.sh upgrade --version vX.Y.Z
 ```
 
-An updater from a release that does not yet pass the multi-factor
-authentication settings to the server refuses a target that does, with “The
-target changes the installed Compose services or resource bindings.” It stops
-before taking sync offline. Run that one upgrade with the staged steps below;
-later upgrades can use the command above.
+An installed updater only accepts the server settings it knows. It refuses a
+release that adds others, with “The target changes the installed Compose
+services or resource bindings.” It stops before taking sync offline. Use the
+staged steps below for that upgrade. They are needed when you move from
+`v0.5.27-beta` or earlier to a later release.
 
 For your first upgrade from an older supported release, use its installer to
 stage a published target that includes the new updater. The sibling directory

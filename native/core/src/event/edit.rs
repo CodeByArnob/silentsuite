@@ -342,7 +342,11 @@ fn separate(
         true
     });
     let mut own = new_event(draft, form, stamp)?;
-    own.copy_from(&source, &["STATUS", "TRANSP", "CLASS", "CATEGORIES"], "VALARM");
+    own.copy_from(
+        &source,
+        &["STATUS", "TRANSP", "CLASS", "CATEGORIES"],
+        "VALARM",
+    );
     let mut separated = Document::new(own);
     separated.copy_time_zones(&document);
     take_out(event, &mut document, key, stamp);
@@ -391,7 +395,12 @@ fn update_all(
         };
         repeat = rule;
         form = old_form.after(&before.span, &draft.span)?;
-        set_times(document.main_mut(), &form, moved_first, moved_first + end - start);
+        set_times(
+            document.main_mut(),
+            &form,
+            moved_first,
+            moved_first + end - start,
+        );
 
         // What names an occurrence moves along.
         let excluded: Vec<i64> = event
@@ -639,9 +648,15 @@ mod tests {
         let all = EditScope::AllOccurrences;
         let refused = Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         let content = weekly("FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4");
-        assert_eq!(change(&content, 3, all, |draft| draft.span = timed(4, 10)), refused);
+        assert_eq!(
+            change(&content, 3, all, |draft| draft.span = timed(4, 10)),
+            refused
+        );
         let monthly = weekly("FREQ=MONTHLY;BYDAY=1MO");
-        assert_eq!(change(&monthly, 1, all, |draft| draft.span = timed(2, 10)), refused);
+        assert_eq!(
+            change(&monthly, 1, all, |draft| draft.span = timed(2, 10)),
+            refused
+        );
 
         // Another time, a whole week, or other weekdays are all possible.
         let edited = change_all(&content, 3, |draft| draft.span = timed(3, 15));
@@ -718,7 +733,8 @@ mod tests {
 
     #[test]
     fn one_occurrence_can_be_deleted() {
-        let content = item(&format!("{DAILY}\n{CHANGED}")).replace(BERLIN, "W. Europe Standard Time");
+        let content =
+            item(&format!("{DAILY}\n{CHANGED}")).replace(BERLIN, "W. Europe Standard Time");
         for (day, left) in [
             (3, [(1, 10), (4, 15), (5, 10)]),
             (4, [(1, 10), (3, 10), (5, 10)]),

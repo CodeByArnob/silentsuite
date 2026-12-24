@@ -167,7 +167,9 @@ impl Component {
 
     /// Adds a line after its properties, which come before the components in it.
     pub(crate) fn add(&mut self, line: String) {
-        let inner = self.0[1..].iter().position(|line| marker(line) != Marker::None);
+        let inner = self.0[1..]
+            .iter()
+            .position(|line| marker(line) != Marker::None);
         let at = inner.map_or(self.0.len(), |at| at + 1);
         self.0.insert(at, line);
     }
@@ -233,7 +235,10 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) fn new(main: Component) -> Self {
         Self {
-            properties: vec!["VERSION:2.0".to_owned(), "PRODID:-//SilentSuite//EN".to_owned()],
+            properties: vec![
+                "VERSION:2.0".to_owned(),
+                "PRODID:-//SilentSuite//EN".to_owned(),
+            ],
             components: vec![main],
             main: 0,
         }
@@ -265,7 +270,9 @@ impl Document {
             let header = Self::new(Component::new(component)).properties;
             // A single component without anything around it.
             let whole = is(lines.first()?, &format!("BEGIN:{component}"));
-            let end = lines.iter().position(|line| is(line, &format!("END:{component}")))?;
+            let end = lines
+                .iter()
+                .position(|line| is(line, &format!("END:{component}")))?;
             if !whole || end + 1 != lines.len() {
                 return None;
             }
@@ -314,7 +321,10 @@ impl Document {
 
     /// Takes over the time zone definitions.
     pub(crate) fn copy_time_zones(&mut self, from: &Self) {
-        let zones = from.components.iter().filter(|block| block.is_a("VTIMEZONE"));
+        let zones = from
+            .components
+            .iter()
+            .filter(|block| block.is_a("VTIMEZONE"));
         let zones: Vec<Component> = zones.cloned().collect();
         self.main += zones.len();
         self.components.splice(0..0, zones);

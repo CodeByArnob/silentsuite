@@ -375,8 +375,7 @@ impl RealAccount {
             Sent::Saved => {
                 let mut view = lock(&self.view);
                 let synced = open.calendars.get_mut(&change.calendar);
-                if let Some((synced, shown)) =
-                    synced.zip(view.calendars.get_mut(&change.calendar))
+                if let Some((synced, shown)) = synced.zip(view.calendars.get_mut(&change.calendar))
                 {
                     for item in &change.items {
                         take_in(item, synced, shown);
@@ -780,7 +779,9 @@ impl Open {
     /// The server takes all items or none, and only if each is still at the revision it is based
     /// on. An error means that nothing was sent or taken.
     fn send(&self, change: &Change) -> Attempt<Sent> {
-        let manager = self.items_of(&change.calendar).map_err(|_| Failure::Other)?;
+        let manager = self
+            .items_of(&change.calendar)
+            .map_err(|_| Failure::Other)?;
         let Err(error) = manager.transaction(change.items.iter(), None) else {
             return Ok(Sent::Saved);
         };
@@ -797,7 +798,9 @@ impl Open {
 
     /// Finds out what became of a change without an answer.
     fn find(&self, change: &Change) -> Attempt<Found> {
-        let manager = self.items_of(&change.calendar).map_err(|_| Failure::Other)?;
+        let manager = self
+            .items_of(&change.calendar)
+            .map_err(|_| Failure::Other)?;
         let mut untouched = true;
         for (item, base) in change.items.iter().zip(&change.bases) {
             let current = match manager.fetch(item.uid(), None) {
@@ -882,7 +885,14 @@ fn with_stamp<T>(edit: impl FnOnce(&Stamp) -> T) -> T {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let uid = [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-");
+    let uid = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-");
     edit(&Stamp {
         uid: &uid,
         now: now(),

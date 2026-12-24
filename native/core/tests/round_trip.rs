@@ -125,7 +125,10 @@ fn an_event_from_another_client_is_shown() {
     );
 
     let uid = other_client(READER, &["add"], &event("Müller 日本", ""));
-    assert_eq!(sign_in(&client, READER, password.clone()), Ok(SignInStep::Done));
+    assert_eq!(
+        sign_in(&client, READER, password.clone()),
+        Ok(SignInStep::Done)
+    );
     let first = [(2, "Müller 日本".to_owned())];
     wait_until("the first event", || week(&client) == first);
     wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
@@ -222,7 +225,9 @@ impl Writer {
     }
 
     fn shows(&self, expected: &[(i32, &str)]) -> bool {
-        let expected = expected.iter().map(|(day, title)| (*day, (*title).to_owned()));
+        let expected = expected
+            .iter()
+            .map(|(day, title)| (*day, (*title).to_owned()));
         week(&self.client) == expected.collect::<Vec<_>>()
     }
 }
@@ -264,7 +269,9 @@ fn stored_with(line: &str) -> Value {
         let mut lines = event["content"].as_str().unwrap().split("\r\n");
         lines.any(|stored| stored == line)
     });
-    let event = found.next().unwrap_or_else(|| panic!("nothing with {line}"));
+    let event = found
+        .next()
+        .unwrap_or_else(|| panic!("nothing with {line}"));
     assert!(found.next().is_none(), "more than one with {line}");
     event
 }
@@ -372,7 +379,9 @@ fn changes_reach_the_other_client() {
         events
     };
     let expected = sorted(theirs.map(|(day, title)| (day, title.to_owned())).into());
-    app.sync_until("the other version", || sorted(week(&app.client)) == expected);
+    app.sync_until("the other version", || {
+        sorted(week(&app.client)) == expected
+    });
 
     for (title, day) in [("Theirs", 3), ("Moved", 3), ("Arzt; 日本", 2)] {
         let event = app.occurrence(title, day);
@@ -430,7 +439,12 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     // Not saved.
     let lost = Lost::requests();
     let save = save_id(app.rename(&app.open("Two", 2), "Second", ALL));
-    assert_eq!(app.retry(&save), SaveResult::Unconfirmed { save_id: save.clone() });
+    assert_eq!(
+        app.retry(&save),
+        SaveResult::Unconfirmed {
+            save_id: save.clone()
+        }
+    );
     assert_eq!(app.unconfirmed(), ["Second"]);
     drop(lost);
     assert_eq!(app.retry(&save), SaveResult::Saved);
@@ -440,7 +454,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     let lost = Lost::requests();
     let save = save_id(app.rename(&app.open("Three", 3), "Third", ALL));
     drop(lost);
-    let uid = stored_with("SUMMARY:Three")["uid"].as_str().unwrap().to_owned();
+    let uid = stored_with("SUMMARY:Three")["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
     assert_eq!(app.retry(&save), SaveResult::Conflict);
     assert!(app.unconfirmed().is_empty());
@@ -473,9 +490,8 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
         sign_in(&app.client, WRITER, password),
         Ok(SignInStep::TwoFactorNeeded)
     );
-    let confirm = |method, code: &str| {
-        block_on(app.client.confirm_two_factor(method, code.to_owned()))
-    };
+    let confirm =
+        |method, code: &str| block_on(app.client.confirm_two_factor(method, code.to_owned()));
     assert_eq!(
         confirm(TwoFactorMethod::RecoveryCode, "0000-0000-0000-0000"),
         Err(CoreError::WrongTwoFactorCode)

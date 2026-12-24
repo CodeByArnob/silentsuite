@@ -206,6 +206,14 @@ fun presentAccountDashboard(model: AccountDashboardModel, lastMeaningfulAt: Long
     return AccountDashboardPresentation(semantics.label, semantics.icon, semantics.tone, semantics.action, lastMeaningfulAt, key, model.secondaryIssues)
 }
 
+/** The first service whose network rule an all-current headline would contradict, or null. */
+fun heldServiceIndex(overall: AccountDashboardPresentation, held: List<Boolean>): Int? =
+    held.indexOf(true).takeIf { it >= 0 && overall.label == AccountDashboardLabel.SYNCED }
+
+/** A service held back by a network rule is waiting, neither current nor failed. */
+fun AccountDashboardPresentation.heldByNetwork() = copy(icon = AccountDashboardIcon.PAUSED,
+    tone = AccountDashboardTone.NEUTRAL, accessibilityKey = "$accessibilityKey:held")
+
 private fun failureSemantics(category: SyncStatusStore.FailureCategory?): Semantics = when (category) {
     SyncStatusStore.FailureCategory.AUTHENTICATION -> Semantics(AccountDashboardLabel.AUTHENTICATION, AccountDashboardIcon.WARNING, AccountDashboardTone.WARNING, AccountDashboardAction.OPEN_ACCOUNT_SETTINGS)
     SyncStatusStore.FailureCategory.PERMISSION -> Semantics(AccountDashboardLabel.PERMISSION_NEEDED, AccountDashboardIcon.PERMISSION, AccountDashboardTone.WARNING, AccountDashboardAction.FIX_PERMISSIONS)

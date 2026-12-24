@@ -237,6 +237,29 @@ class AccountDashboardStateTest {
         assertFalse(headline(success, success, success).explainsTaskApp)
     }
 
+    @Test fun `a network hold replaces an up to date headline and nothing else`() {
+        fun headline(vararg services: AccountDashboardModel) =
+            presentAccountDashboard(aggregateAccountDashboard(services.toList()), 5)
+        val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
+        val offline = AccountDashboardModel(AccountDashboardState.TRANSIENT,
+            failure = SyncStatusStore.FailureCategory.NETWORK)
+        val current = headline(success, success, success, success)
+        val notesHeld = listOf(false, false, false, true)
+
+        assertEquals(3, heldServiceIndex(current, notesHeld))
+        assertNull(heldServiceIndex(current, List(4) { false }))
+        assertNull(heldServiceIndex(headline(offline, success, success, success), notesHeld))
+
+        val held = current.heldByNetwork()
+        assertEquals(AccountDashboardIcon.PAUSED, held.icon)
+        assertEquals(AccountDashboardTone.NEUTRAL, held.tone)
+        assertEquals(AccountDashboardAction.SYNC_NOW, held.action)
+        val deduper = MeaningfulDashboardTransitionDeduper()
+        assertTrue(deduper.shouldAnnounce(current))
+        assertTrue(deduper.shouldAnnounce(held))
+        assertFalse(deduper.shouldAnnounce(held))
+    }
+
     @Test fun `restored aggregate safety never reports success for incomplete service sets`() {
         val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
         assertEquals(AccountDashboardState.NEVER_SYNCED,

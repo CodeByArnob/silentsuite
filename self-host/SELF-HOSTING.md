@@ -616,9 +616,11 @@ the physical volume mounted at `/data` and `/var/lib/postgresql/data`.
 ### Back up
 
 ```bash
+mkdir -p -m 700 ~/silentsuite-backups
 ./backup.sh backup ~/silentsuite-backups/$(date +%Y%m%d-%H%M%S)
 ```
 
+The parent directory must exist, belong to you and not be writable by anyone else.
 The destination must not exist. Work happens in a private `.partial` sibling
 that is removed on any failure and renamed into place only after every check
 passes, so a failed run never leaves something that looks like a backup.

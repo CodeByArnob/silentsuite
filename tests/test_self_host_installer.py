@@ -1648,7 +1648,7 @@ def test_the_installer_asks_whether_to_host_the_web_app(workspace, answer, hoste
 
     assert code == 0, output
     assert "Do you want to host the SilentSuite web app on this server too?" in output
-    assert "https://app.silentsuite.io" in output
+    assert "enter your server address there" in output
     assert "needs fewer resources" in output
     assert (install_dir(workspace) / "docker-compose.override.yml").exists() is hosted
     assert (f"pull {WEB_IMAGE}" in (workspace["fixtures"] / "docker.log").read_text()) is hosted

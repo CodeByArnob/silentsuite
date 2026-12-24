@@ -37,6 +37,7 @@ cleanup() {
   rm -rf -- "$FIXTURE_WORK"
 }
 trap cleanup EXIT
+trap 'printf "Upgrade fixture stopped at line %s.\n" "$LINENO" >&2' ERR
 
 retry_rejected() {
   if "$@"; then echo "Expected command to fail: $*" >&2; exit 1; fi
@@ -299,7 +300,8 @@ web_release() { web_field '{{index .Config.Labels "upgrade-fixture.release"}}'; 
 [ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
 [ "$("$FIXTURE_REAL_CURL" -fsS http://127.0.0.1:3736/login)" = "$FIXTURE_TRANSFERRED" ]
 [ "$(web_field '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}')" = "$PROXY ${WEB_PROJECT}_web " ]
-./verify.sh >/dev/null
+# verify.sh asks the running containers, not the release fixtures.
+PATH="${PATH#"$FIXTURE/bin:"}" ./verify.sh
 # The installation password the installer wrote unlocks sign-up; anything else does not.
 owner_login() {
   "$FIXTURE_REAL_CURL" -sS -o "$FIXTURE_WORK/owner-reply" -w '%{http_code}' -H 'Host: localhost' -H 'Origin: https://localhost' \

@@ -274,9 +274,9 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
   if (!inserted) throw new Error(draftNotSaved)
   check()
   generation++
-  const current = useConnectedCalendars.getState()
-  const local = current.proposals.filter(p => p.local)
-  publish(core, [...local, { uid: op.uid, body, calendarId, local: true }], false, current.unrestoredDrafts)
+  const stateAfterSave = useConnectedCalendars.getState()
+  const local = stateAfterSave.proposals.filter(p => p.local)
+  publish(core, [...local, { uid: op.uid, body, calendarId, local: true }], false, stateAfterSave.unrestoredDrafts)
   if (navigator.onLine) {
     const { useSyncStore } = await import('./use-sync-store')
     check()

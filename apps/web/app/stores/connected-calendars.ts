@@ -48,8 +48,11 @@ function associatedData(server: string, guard: OfflineQueueAccountGuard, entry: 
   return JSON.stringify([server, guard.accountFingerprint, 'external-caldav-v1', entry.collectionUid, entry.itemUid])
 }
 
-export class UnreadableConnectedDraftError extends ReplayNotConfirmedError {
-  constructor() { super('This encrypted calendar draft can no longer be opened.') }
+export class UnreadableConnectedDraftError extends Error {
+  constructor() {
+    super('This encrypted calendar draft can no longer be opened.')
+    this.name = 'UnreadableConnectedDraftError'
+  }
 }
 
 async function unpack(entry: QueueEntry, snapshot: ReplicaSnapshot, guard: OfflineQueueAccountGuard, server: string, core: Core) {
@@ -271,8 +274,9 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
   if (!inserted) throw new Error(draftNotSaved)
   check()
   generation++
-  const local = useConnectedCalendars.getState().proposals.filter(p => p.local)
-  publish(core, [...local, { uid: op.uid, body, calendarId, local: true }], false)
+  const current = useConnectedCalendars.getState()
+  const local = current.proposals.filter(p => p.local)
+  publish(core, [...local, { uid: op.uid, body, calendarId, local: true }], false, current.unrestoredDrafts)
   if (navigator.onLine) {
     const { useSyncStore } = await import('./use-sync-store')
     check()

@@ -13,12 +13,12 @@ import { EXTERNAL_CALDAV_TYPE, readReplicaRecord, type ReplicaEvent } from '@sil
 import { encodeReplicaFrame } from '../../../../../packages/core/src/etebase/external-caldav-client'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ensureEncryptedEnvelope, ensureFingerprint, openQueuePayload } from '@/app/lib/data-cache'
-import { clearAll, getAll, enqueue } from '@/app/lib/offline-queue'
+import { casStub, clearAll, getAll, enqueue } from '@/app/lib/offline-queue'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useAuthStore } from '../use-auth-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useSyncStore } from '../use-sync-store'
-import { useConnectedCalendars, resetConnectedCalendars, refreshConnectedCalendars, resolveConnectedConflict } from '../connected-calendars'
+import { useConnectedCalendars, resetConnectedCalendars, refreshConnectedCalendars, resolveConnectedConflict, dismissUnrestoredConnectedDraft } from '../connected-calendars'
 import { EtebaseRequest, ReferenceServer, makeSavedNote, respond, queueGuard, FINGERPRINT } from './web744-sdk-fixture'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 
@@ -84,6 +84,34 @@ async function discover(file = 'editable-event.ics') {
   expect(read().events).toHaveLength(1)
   return { account, cm, im, collection, header, control, event, raw, opened: read().events[0]! }
 }
+
+it('warns about an unreadable connected-calendar draft, prevents a duplicate create, and dismisses only that draft', async () => {
+  const { opened, collection } = await discover()
+  const calendarId = 'caldav:' + collection.uid
+  await native().createEvent({ title: 'Unconfirmed event', calendarId, startDate: opened.startDate, endDate: opened.endDate })
+  const [entry] = await getAll(queueGuard())
+  expect(entry?.type).toBe('replica-intent')
+  expect(entry?.rev).toBe(1)
+  const corrupted = { iv: entry!.sealed!.iv, ct: [...entry!.sealed!.ct] }
+  corrupted.ct[0] = (corrupted.ct[0]! ^ 1) & 255
+  expect(await casStub(entry!.id, entry!.rev, { sealed: corrupted }, queueGuard())).toBe(true)
+
+  await refreshConnectedCalendars()
+  const warning = read().unrestoredDrafts[0]
+  expect(warning).toMatchObject({ id: entry!.id, rev: 2, calendarId })
+  expect(read().calendars).toHaveLength(1)
+  expect(read().unavailable).toBe(false)
+  expect(read().events).toHaveLength(1)
+  await expect(native().createEvent({ title: 'Duplicate attempt', calendarId, startDate: opened.startDate, endDate: opened.endDate }))
+    .rejects.toThrow('An earlier calendar change could not be restored')
+  expect((await getAll(queueGuard())).map(item => item.id)).toEqual([entry!.id])
+
+  await dismissUnrestoredConnectedDraft(warning!)
+  expect(read().unrestoredDrafts).toEqual([])
+  expect(await getAll(queueGuard())).toEqual([])
+  await native().createEvent({ title: 'New event after review', calendarId, startDate: opened.startDate, endDate: opened.endDate })
+  expect(read().events.some(event => event.title === 'New event after review')).toBe(true)
+})
 
 it('discovers only live events, queues an encrypted title edit and retries the same SDK operation after a lost acknowledgement', async () => {
   const { opened, header, im, raw, event, cm } = await discover()

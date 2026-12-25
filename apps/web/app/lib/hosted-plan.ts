@@ -56,6 +56,11 @@ export function collectionPaused(uid: string | undefined, usage = currentUsage()
     && (usage.ownedCollections.includes(uid) || usage.incomingCollections.includes(uid))
 }
 
+/** Collections that count towards the account's own Free limit; the access level until the usage is known. */
+export function ownedCollections<T extends { uid: string; accessLevel?: number }>(rows: readonly T[], usage: FreeUsage | null) {
+  return rows.filter(row => usage?.ownedCollections.includes(row.uid) ?? row.accessLevel === 1)
+}
+
 interface Row { id: string; notebookId?: string }
 export function ownNotes<T extends Row>(notes: readonly T[], usage: FreeUsage | null) {
   return notes.filter(note => !usage?.incomingCollections.includes(note.notebookId ?? ''))

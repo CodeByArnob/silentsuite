@@ -48,13 +48,11 @@ function associatedData(server: string, guard: OfflineQueueAccountGuard, entry: 
   return JSON.stringify([server, guard.accountFingerprint, 'external-caldav-v1', entry.collectionUid, entry.itemUid])
 }
 
-export class UnreadableConnectedDraftError extends ReplayNotConfirmedError {
-  constructor() { super('This encrypted calendar draft can no longer be opened.') }
-}
+const UNREADABLE_DRAFT = 'This encrypted calendar draft can no longer be opened.'
 
 async function unpack(entry: QueueEntry, snapshot: ReplicaSnapshot, guard: OfflineQueueAccountGuard, server: string, core: Core) {
   const opened = await openQueuePayload(entry.sealed, associatedData(server, guard, entry), guard.accountEpoch)
-  if (opened.kind === 'unreadable') throw new UnreadableConnectedDraftError()
+  if (opened.kind === 'unreadable') throw new ReplayNotConfirmedError(UNREADABLE_DRAFT)
   if (opened.kind !== 'opened') throw new ReplayNotConfirmedError('Unlock the encrypted calendar draft.')
   let rev = entry.rev
   if (opened.resealed) {
@@ -199,7 +197,7 @@ export async function refreshConnectedCalendars() {
         local.push({ calendarId: entry.collectionUid!, uid: op.uid, body, local: true, held: !!entry.held || ownerHostId !== snapshot.control.ownerHostId })
       } catch (error) {
         check()
-        if (error instanceof UnreadableConnectedDraftError && typeof entry.rev === 'number') {
+        if (error instanceof Error && error.message === UNREADABLE_DRAFT && typeof entry.rev === 'number') {
           unrestoredDrafts.push({ id: entry.id, rev: entry.rev, calendarId: entry.collectionUid! })
         } else {
           unavailable = true

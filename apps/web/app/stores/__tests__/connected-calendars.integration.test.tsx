@@ -103,6 +103,7 @@ it('warns about an unreadable connected-calendar draft, prevents a duplicate cre
   expect(read().calendars).toHaveLength(1)
   expect(read().unavailable).toBe(false)
   expect(read().events).toHaveLength(1)
+  expect(read().events[0]?.linked.update).toBe(true)
   await expect(native().createEvent({ title: 'Duplicate attempt', calendarId, startDate: opened.startDate, endDate: opened.endDate }))
     .rejects.toThrow('An earlier calendar change could not be restored')
   expect((await getAll(queueGuard())).map(item => item.id)).toEqual([entry!.id])
@@ -143,6 +144,7 @@ it('discovers only live events, queues an encrypted title edit and retries the s
   resetConnectedCalendars() // Restart with only the IndexedDB record and encrypted server objects.
   await refreshConnectedCalendars()
   expect(read().events[0]?.title).toBe('Review private draft')
+  expect(read().unrestoredDrafts).toEqual([])
   await useEtebaseStore.getState().replayQueuedMutation(entry!, queueGuard())
   // Simulate interruption between remote commit and removal of the local queue row.
   expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)

@@ -96,6 +96,7 @@ export async function dismissUnrestoredConnectedDraft(draft: UnrestoredDraft) {
     await refreshConnectedCalendars()
     throw new Error('The encrypted calendar draft changed. Refresh and review it again.')
   }
+  generation++
   useConnectedCalendars.setState(state => ({
     unrestoredDrafts: state.unrestoredDrafts.filter(item => item.id !== draft.id || item.rev !== draft.rev),
   }))

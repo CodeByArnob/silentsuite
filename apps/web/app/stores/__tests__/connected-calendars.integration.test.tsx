@@ -108,12 +108,19 @@ it('warns about an unreadable connected-calendar draft, prevents a duplicate cre
     .rejects.toThrow('An earlier calendar change could not be restored')
   expect((await getAll(queueGuard())).map(item => item.id)).toEqual([entry!.id])
 
+  // Editing another event keeps the warning, and dismissing it keeps that edit.
+  server.offline = true
+  await native().updateEvent(read().events[0]!.id, { title: 'Edited meanwhile' }, read().events[0]!)
+  expect(read().unrestoredDrafts).toEqual([warning])
+
   const status = renderWithIntl(<ConnectedCalendarStatus />)
   expect(screen.getByText(/An unconfirmed calendar change could not be restored/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(read().unrestoredDrafts).toEqual([]))
   status.unmount()
-  expect(await getAll(queueGuard())).toEqual([])
+  expect((await getAll(queueGuard())).map(item => item.id)).not.toContain(entry!.id)
+  expect(await getAll(queueGuard())).toHaveLength(1)
+  expect(read().proposals).toHaveLength(1)
   await native().createEvent({ title: 'New event after review', calendarId, startDate: opened.startDate, endDate: opened.endDate })
   expect(read().events.some(event => event.title === 'New event after review')).toBe(true)
 })

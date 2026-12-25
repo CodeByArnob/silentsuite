@@ -1007,6 +1007,8 @@
   "CalendarViewsConnected": {
     "label": "Connected calendars",
     "unavailable": "Connected calendars could not be refreshed.",
+    "unrestoredDraft": "An unconfirmed calendar change could not be restored. Check this calendar before creating another event.",
+    "dismissError": "Could not dismiss this draft. Sync and try again.",
     "lastConfirmed": "Last confirmed exchange {date}",
     "awaitingFirst": "Awaiting first exchange",
     "controlStates": {

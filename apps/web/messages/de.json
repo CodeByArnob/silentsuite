@@ -1007,6 +1007,8 @@
   "CalendarViewsConnected": {
     "label": "Verbundene Kalender",
     "unavailable": "Verbundene Kalender konnten nicht aktualisiert werden.",
+    "unrestoredDraft": "Eine nicht bestätigte Kalenderänderung konnte nicht wiederhergestellt werden. Prüfen Sie diesen Kalender, bevor Sie einen weiteren Termin erstellen.",
+    "dismissError": "Der Entwurf konnte nicht verworfen werden. Synchronisieren Sie und versuchen Sie es erneut.",
     "lastConfirmed": "Letzter bestätigter Austausch {date}",
     "awaitingFirst": "Warte auf ersten Austausch",
     "controlStates": {

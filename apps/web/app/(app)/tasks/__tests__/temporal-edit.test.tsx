@@ -404,6 +404,108 @@ describe('Task due time and reminder', () => {
   const alarm = (...lines: string[]) => ['BEGIN:VALARM', 'ACTION:DISPLAY', ...lines, 'END:VALARM']
   const type = (dialog: HTMLElement, value: string) =>
     fireEvent.change(within(dialog).getByLabelText('Due time'), { target: { value } })
+  it.each([false, true])('saves a title without requiring edits to untouched dates (sync: %s)', async (sync) => {
+    const due = 'DUE;VALUE=DATE:20260601'
+    const task = seedTask([sync ? 'DTSTART;VALUE=DATE:20260530' : START_LINE, due])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    if (sync) {
+      const current = deserializeTask(vcalendar([START_LINE, DUE_LINE]))
+      act(() => useTaskStore.getState().syncFromRemote([{ ...current, listId: task.listId }]))
+    }
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+    const { lines } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain('SUMMARY:New title')
+    expect(lines).toContain(START_LINE)
+    expect(lines).toContain(sync ? DUE_LINE : due)
+  })
+
+  it('does not claim a reminder still exists after another device removes it', () => {
+    const task = seedTask([DUE_LINE, ...alarm('TRIGGER;RELATED=END:-PT15M')])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, unknownComponents: [] }]))
+    expect(within(dialog).queryByText('Reminder set in another app')).toBeNull()
+  })
+
+  it('keeps a synced alarm even if only its description changed', async () => {
+    const trigger = 'TRIGGER;RELATED=END:-PT15M'
+    const task = seedTask([DUE_LINE, ...alarm(trigger, 'DESCRIPTION:Old')])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const changed = alarm(trigger, 'DESCRIPTION:New')
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, unknownComponents: [changed] }]))
+    type(dialog, '')
+    const { saved } = await saveAndReadContent(dialog, updateItem)
+    expect(saved.unknownComponents).toEqual([changed])
+  })
+
+  it('changes only the trigger of a simple imported reminder', async () => {
+    const extra = ['DESCRIPTION:Call the office', 'X-KEEP:yes']
+    seedTask([DUE_LINE, ...alarm('TRIGGER;RELATED=END:-PT15M', ...extra)])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    fireEvent.change(within(dialog).getByLabelText('Reminder'), { target: { value: '60' } })
+    const { saved } = await saveAndReadContent(dialog, updateItem)
+    expect(saved.unknownComponents).toEqual([alarm('TRIGGER;RELATED=END:-PT1H', ...extra)])
+  })
+
+  it('keeps new alarms synced while a first due time is being entered', async () => {
+    const task = seedTask(['DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const absolute = alarm('TRIGGER;VALUE=DATE-TIME:20260601T090000Z')
+    const audio = ['BEGIN:VALARM', 'ACTION:AUDIO', 'TRIGGER;RELATED=END:-PT15M', 'END:VALARM']
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, unknownComponents: [absolute, audio] }]))
+    type(dialog, '18:00')
+    const { saved } = await saveAndReadContent(dialog, updateItem)
+    expect(saved.unknownComponents).toEqual([absolute, audio])
+  })
+
+  it('does not restore a start removed on another device when adding a due time', async () => {
+    const task = seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, start_date: null, start_ical: undefined }]))
+    type(dialog, '18:00')
+    const { content } = await saveAndReadContent(dialog, updateItem)
+    expect(content).not.toContain('DTSTART')
+  })
+
+  it('keeps a single repeating alarm intact when moving a due time', async () => {
+    const repeated = alarm('TRIGGER;RELATED=END:-PT15M', 'DESCRIPTION:Keep this', 'REPEAT:6', 'DURATION:PT5M')
+    seedTask([DUE_LINE, ...repeated])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    expect(within(dialog).getByText('Reminder set in another app')).toBeInTheDocument()
+    type(dialog, '18:00')
+    const { saved } = await saveAndReadContent(dialog, updateItem)
+    expect(saved.unknownComponents).toEqual([repeated])
+  })
+
+  it('keeps a timed due when the start has a non-midnight time', () => {
+    seedTask([`DTSTART:${utc(2026, 5, 30, 8)}`, DUE_LINE])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const time = within(dialog).getByLabelText('Due time')
+    const original = (time as HTMLInputElement).value
+    type(dialog, '')
+    fireEvent.blur(time)
+    expect(time).toHaveValue(original)
+  })
+
+  it('requires a timed due when adding a due date to a timed series', async () => {
+    seedTask([START_LINE, 'RRULE:FREQ=WEEKLY'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-06-05' } })
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+    type(dialog, '18:00')
+    const { lines } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain(START_LINE)
+    expect(lines.some(line => line.startsWith('DUE;TZID=Europe/Berlin:20260605T'))).toBe(true)
+  })
 
   it('adds a time with a reminder, and gives the start date the same form', async () => {
     seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])

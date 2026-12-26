@@ -32,7 +32,7 @@ function addDays(date: Date, days: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
 }
 
-const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
 
 export function TaskDatePicker({
   value,
@@ -158,7 +158,7 @@ export function TaskDatePicker({
     setView({ year: next.getFullYear(), month: next.getMonth() })
   }
 
-  const quickPickClass = `rounded-full border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] transition-colors hover:border-emerald-500/60 hover:text-emerald-600 dark:hover:text-emerald-400 ${focusRing}`
+  const quickPickClass = `rounded-full border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] transition-colors hover:border-[rgb(var(--primary-text))] hover:text-[rgb(var(--primary-text))] ${focusRing}`
   const selectClass = `rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm font-semibold text-[rgb(var(--foreground))] ${focusRing}`
 
   return (
@@ -172,7 +172,7 @@ export function TaskDatePicker({
         aria-label={`${t('openCalendar')}: ${fieldLabel}`}
         title={t('openCalendar')}
         onClick={() => (open ? close(false) : openPicker())}
-        className={`flex shrink-0 items-center justify-center self-stretch rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-[rgb(var(--muted))] transition-colors hover:border-emerald-500/60 hover:text-emerald-600 dark:hover:text-emerald-400 max-md:min-h-[44px] max-md:min-w-[44px] disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+        className={`flex shrink-0 items-center justify-center self-stretch rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--primary-text))] hover:text-[rgb(var(--primary-text))] max-md:min-h-[44px] max-md:min-w-[44px] disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
       >
         <CalendarDays className="h-4 w-4" aria-hidden="true" />
       </button>
@@ -202,7 +202,7 @@ export function TaskDatePicker({
                 type="button"
                 aria-label={t('previousMonth')}
                 onClick={() => stepMonth(-1)}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[rgb(var(--muted))] transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400 ${focusRing}`}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--primary))]/10 hover:text-[rgb(var(--primary-text))] ${focusRing}`}
               >
                 <ChevronLeft className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -230,7 +230,7 @@ export function TaskDatePicker({
                 type="button"
                 aria-label={t('nextMonth')}
                 onClick={() => stepMonth(1)}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[rgb(var(--muted))] transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400 ${focusRing}`}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--primary))]/10 hover:text-[rgb(var(--primary-text))] ${focusRing}`}
               >
                 <ChevronRight className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -277,17 +277,17 @@ export function TaskDatePicker({
                         onClick={() => pick(date)}
                         className={`relative mx-auto flex h-10 w-10 items-center justify-center rounded-full text-sm transition-colors max-sm:h-11 max-sm:w-11 ${focusRing} ${
                           isSelected
-                            ? 'bg-emerald-600 font-semibold text-white hover:bg-emerald-500'
+                            ? 'bg-[rgb(var(--primary-strong))] font-semibold text-white hover:bg-[rgb(var(--primary-strong-hover))]'
                             : isToday
-                              ? 'font-semibold text-emerald-600 ring-1 ring-inset ring-emerald-500/70 hover:bg-emerald-500/10 dark:text-emerald-400'
+                              ? 'font-semibold text-[rgb(var(--primary-text))] ring-1 ring-inset ring-[rgb(var(--primary))]/70 hover:bg-[rgb(var(--primary))]/10'
                               : inMonth
-                                ? 'text-[rgb(var(--foreground))] hover:bg-emerald-500/10'
-                                : 'text-[rgb(var(--muted))] opacity-50 hover:bg-emerald-500/10 hover:opacity-100'
+                                ? 'text-[rgb(var(--foreground))] hover:bg-[rgb(var(--primary))]/10'
+                                : 'text-[rgb(var(--muted))] opacity-50 hover:bg-[rgb(var(--primary))]/10 hover:opacity-100'
                         }`}
                       >
                         {date.getDate()}
                         {isToday && !isSelected && (
-                          <span aria-hidden="true" className="absolute bottom-1 h-1 w-1 rounded-full bg-emerald-500" />
+                          <span aria-hidden="true" className="absolute bottom-1 h-1 w-1 rounded-full bg-current" />
                         )}
                       </button>
                     )
